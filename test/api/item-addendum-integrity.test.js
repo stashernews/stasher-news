@@ -1,5 +1,5 @@
 /* eslint-env jest */
-// Real-DB integrity for the post-window addendum (2026-10-04 spec):
+// Real-DB integrity for the post-window addendum:
 // concurrency (row lock + revision token), money-path isolation, atomic
 // rollback, deletion interplay, and monerowall gating through the real wall
 // loader. Mirrors test/engine/payInItemUpdate.test.js fixture style; the

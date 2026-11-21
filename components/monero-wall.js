@@ -23,7 +23,7 @@ export default function MoneroWallPanel ({ item }) {
 
   // TipModal calls this the moment a payment is DETECTED (0-conf). Entitlement
   // now counts DETECTED tips, so one refetch flips the wall — no persisted
-  // pending state needed (2026-09-22 spec).
+  // pending state needed.
   const onDetected = useCallback(() => {
     client.refetchQueries({ include: ['Item'] }).catch(() => {})
   }, [client])

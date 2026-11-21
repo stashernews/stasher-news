@@ -1,5 +1,5 @@
 // api/resolvers/item-addendum.js
-// Post-window addenda (2026-10-04 spec): a free, owner-only save of the single
+// Post-window addenda: a free, owner-only save of the single
 // informational edit below a locked original. Deliberately NOT the payIn
 // engine: no PayIn, no fee, no quota, no upload paid-flag writes; the original
 // text/url/title, their ItemUpload pins, and any deferred ITEM_UPDATE are

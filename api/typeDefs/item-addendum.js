@@ -1,6 +1,6 @@
 import { gql } from 'graphql-tag'
 
-// Post-window addenda (2026-10-04 spec). The save path carries only the
+// Post-window addenda. The save path carries only the
 // addendum triple — original-content and monetary fields are unreachable by
 // construction (see test/api/item-addendum.test.js schema surface test).
 export default gql`

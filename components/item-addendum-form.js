@@ -8,7 +8,7 @@ import { itemAddendumSchema } from '@/lib/validate'
 import { submitItemAddendum, EXPIRED_FULL_EDIT_MESSAGE } from '@/lib/item-addendum'
 import { MAX_ITEM_ADDENDUM_LENGTH } from '@/lib/constants'
 
-// The free, post-window addendum editor (2026-10-04 spec). Deliberately not
+// The free, post-window addendum editor. Deliberately not
 // FeeButton/ItemButtonBar/useItemSubmit: this save never costs anything and
 // never touches the original item. Empty text is an intentional clear; the
 // Form clears the local draft after a successful submit.

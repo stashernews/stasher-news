@@ -1,7 +1,7 @@
 import Text from './text'
 import { UNKNOWN_LINK_REL } from '@/lib/constants'
 
-// Post-window addendum (2026-10-04 spec): the single informational edit below
+// Post-window addendum: the single informational edit below
 // a locked original, separated by a divider with an absolute last-edited time.
 // Server and client both render the same deterministic `YYYY-MM-DD HH:mm UTC`
 // string — no relative times, no locale-dependent hydration mismatch. Content

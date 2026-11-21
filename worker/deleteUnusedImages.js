@@ -56,7 +56,7 @@ export async function deleteUnusedImages ({ models, boss }) {
           JOIN "Item" ON "Item".id = "ItemAddendumUpload"."itemId"
           WHERE "ItemAddendumUpload"."uploadId" = "Upload".id
             AND "Item"."deletedAt" IS NULL))
-      -- pinned by a server-side draft (2026-09-22 spec): pins are derived from
+      -- pinned by a server-side draft: pins are derived from
       -- the draft text's media URLs; stale drafts (90d) are deleted by
       -- abandonStaleDrafts, which drops the pins and lets the next sweep reap.
       AND NOT EXISTS (SELECT * FROM draft_upload WHERE draft_upload.upload_id = "Upload".id)

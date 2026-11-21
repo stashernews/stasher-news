@@ -1,9 +1,8 @@
 /* eslint-env jest */
 
-// Real-DB end-to-end tests for the quest-system quotas (spec
-// 2026-09-23-daily-quests, rev 3): getInitial must treat the flat one-tier
-// quotas and banked/expired StreakReward POST/REPLY rows exactly as the quota
-// helpers compute them.
+// Real-DB end-to-end tests for the quest-system quotas: getInitial must
+// treat the flat one-tier quotas and banked/expired StreakReward POST/REPLY
+// rows exactly as the quota helpers compute them.
 
 import { PrismaClient } from '@prisma/client'
 import { getInitial } from '@/api/payIn/types/itemCreate'

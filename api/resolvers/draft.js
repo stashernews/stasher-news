@@ -1,5 +1,5 @@
 // api/resolvers/draft.js
-// Server-side drafts (2026-09-22 spec): owner-scoped CRUD with caps and
+// Server-side drafts: owner-scoped CRUD with caps and
 // derived media pins. No Item, no PayIn, no money path — publish flows through
 // the existing createItem mutation.
 import { MAX_POST_TEXT_LENGTH } from '@/lib/constants'

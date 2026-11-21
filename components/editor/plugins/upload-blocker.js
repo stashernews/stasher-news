@@ -31,7 +31,7 @@ export function hasText (transfer) {
   )
 }
 
-// Registration for the post-window addendum editor (2026-10-04 spec): new
+// Registration for the post-window addendum editor: new
 // Stasher file uploads are disabled — picker, clipboard files, drops, and the
 // upload shortcut — while links, embeds, and existing media URLs keep working.
 // The full FileUploadPlugin is unmounted in this mode, so there is no upload

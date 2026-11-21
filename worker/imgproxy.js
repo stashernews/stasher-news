@@ -116,8 +116,8 @@ export async function imgproxy ({ data: { id, forceFetch = false }, models }) {
   }
 
   let imgproxyUrls = {}
-  // addendum text feeds the same media pipeline as the original body (2026-10-04
-  // spec): reused uploads in an addendum need preview metadata. Both source
+  // addendum text feeds the same media pipeline as the original body, so
+  // reused uploads in an addendum need preview metadata. Both source
   // fields are read; neither is rewritten.
   const mediaText = [item.text, item.addendumText].filter(Boolean).join('\n\n')
   if (mediaText) {

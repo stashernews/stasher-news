@@ -2164,7 +2164,7 @@ test('N-conf callback for a height-NULL DETECTED downvote does NOT flip CONFIRME
 })
 
 test('0-conf race vs poll-insert: pid-map claim wins but the ObservedDownvote insert loses (conflict no-op)', async () => {
-  // Spec-mandated race case: the webhook's pid-map claim UPDATE wins (rowCount 1)
+  // Required race case: the webhook's pid-map claim UPDATE wins (rowCount 1)
   // while the observer poll already inserted the ObservedDownvote row, so the
   // ON CONFLICT ("txHash","paymentId") DO NOTHING insert returns no row. The tx
   // must return BEFORE the item fetch — no penalty side effects, no error, 200.

@@ -43,7 +43,7 @@ export default function PostEdit ({ ssrData }) {
     ? <div className='text-muted fw-bold font-monospace mt-1'><Countdown date={editThreshold} /></div>
     : null
 
-  // Post-window addendum (2026-10-04 spec): the original is locked; the author
+  // Post-window addendum: the original is locked; the author
   // gets only the free 200-character addendum editor below the locked body.
   // (A window that expired while the full editor was open stays on the full
   // form above — see fullEditExpired.)

@@ -1,5 +1,5 @@
 /* eslint-env jest */
-// Real-DB integrity for post-window addendum media (2026-10-04 spec):
+// Real-DB integrity for post-window addendum media:
 // the unreferenced-media sweep must honor addendum pins ONLY when no upload
 // fee is outstanding (paid, or free-tier ≤10MB from a registered user) — a
 // never-paid fee-bearing upload keeps its existing abandonment → sweep

@@ -212,7 +212,7 @@ export function tipStatusCopy (state) {
 }
 
 // Success copy for both the callback-driven and poll-driven success paths.
-// Unlock mode sets 0-conf expectations (2026-09-22 spec): the wall's refetch
+// Unlock mode sets 0-conf expectations: the wall's refetch
 // grants entitlement at DETECTED, so the post is already open behind the modal
 // when this view shows — confirmation merely continues in the background. A
 // sub-price contribution counts immediately too, and unlocks the post the

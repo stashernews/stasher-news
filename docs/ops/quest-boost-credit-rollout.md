@@ -2,7 +2,6 @@
 
 Date: 2026-10-06
 Branch: `quest-boost-credit` — tip at time of writing: `1246a6db` (`1246a6db161ad871579501e056d5b73d7064223b`)
-Source spec: `~/Stasher-local/ops-docs/specs/2026-10-05-quest-rebalance-boost-credit.md`
 
 Housekeeping: `docs/ops/` is gitignored (`.gitignore:35`); this runbook is
 force-added there as its first tracked file, so the convention break stays
