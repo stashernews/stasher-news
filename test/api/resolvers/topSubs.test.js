@@ -4,7 +4,7 @@
 // fixtures tracked + removed.
 
 import { PrismaClient } from '@prisma/client'
-import { topSubs } from '@/api/resolvers/sub'
+import resolvers, { topSubs } from '@/api/resolvers/sub'
 import { SUB_SORTS } from '@/lib/constants'
 
 // api/resolvers/sub.js transitively imports lexical/server deps (ESM-only).
@@ -61,8 +61,20 @@ async function createSub (userId, name) {
   return rows[0].id
 }
 
-async function createPostInSub (userId, subName) {
-  const item = await prisma.item.create({ data: { userId, title: 'topsubs test post', status: 'ACTIVE', subName } })
+async function createPostInSub (userId, subName, subNames) {
+  // fork-style membership: modern posts carry turfs in Item."subNames"
+  // (+ ItemSub rows); the legacy Item."subName" column stays NULL for them
+  const item = await prisma.item.create({ data: { userId, title: 'topsubs test post', status: 'ACTIVE', subNames: subNames ?? [subName] } })
+  created.items.push(item.id)
+  return item
+}
+
+async function createCommentInSub (userId, post) {
+  // comments have no subNames of their own — they inherit the thread's
+  // turfs through the root post (mirrors api/monero attribution SQL)
+  const item = await prisma.item.create({
+    data: { userId, title: 'topsubs test comment', status: 'ACTIVE', parentId: post.id, rootId: post.id }
+  })
   created.items.push(item.id)
   return item
 }
@@ -274,5 +286,107 @@ describe('topSubs reads live observations', () => {
   test('SUB_SORTS no longer includes revenue', async () => {
     expect(SUB_SORTS).not.toContain('revenue')
     expect(SUB_SORTS).toEqual(['stacked', 'spent', 'items'])
+  })
+
+  test('stacked counts tips on fork-style posts (subNames array, legacy subName NULL)', async () => {
+    const owner = await createUser()
+    await createSub(owner, 'topsubs-forkstyle')
+    const post = await createPostInSub(owner, 'topsubs-forkstyle')
+    const acct = await createAccount(owner)
+
+    await createTip({ postId: post.id, recipientAccountId: acct.id, piconeros: 7000000000n, confirmedAt: T })
+
+    const { subs } = await topSubs(null, { query: ALL_SUBS_QUERY, ...RANGE, by: 'stacked', limit: 50 }, { models: prisma, me: null })
+    const sub = subs.find(s => s.name === 'topsubs-forkstyle')
+    expect(sub.stacked).toBe(7000000000n)
+  })
+
+  test('stacked attributes comment tips to the thread turf via the root post', async () => {
+    const owner = await createUser()
+    await createSub(owner, 'topsubs-comment')
+    const post = await createPostInSub(owner, 'topsubs-comment')
+    const comment = await createCommentInSub(owner, post)
+    const acct = await createAccount(owner)
+
+    await createTip({ postId: comment.id, recipientAccountId: acct.id, piconeros: 2000000000n, confirmedAt: T })
+
+    const { subs } = await topSubs(null, { query: ALL_SUBS_QUERY, ...RANGE, by: 'stacked', limit: 50 }, { models: prisma, me: null })
+    const sub = subs.find(s => s.name === 'topsubs-comment')
+    expect(sub.stacked).toBe(2000000000n)
+  })
+
+  test('multi-turf posts count tips toward their first turf only', async () => {
+    const owner = await createUser()
+    await createSub(owner, 'topsubs-multi-a')
+    await createSub(owner, 'topsubs-multi-b')
+    const post = await createPostInSub(owner, null, ['topsubs-multi-a', 'topsubs-multi-b'])
+    const acct = await createAccount(owner)
+
+    await createTip({ postId: post.id, recipientAccountId: acct.id, piconeros: 4000000000n, confirmedAt: T })
+
+    const { subs } = await topSubs(null, { query: ALL_SUBS_QUERY, ...RANGE, by: 'stacked', limit: 50 }, { models: prisma, me: null })
+    const a = subs.find(s => s.name === 'topsubs-multi-a')
+    const b = subs.find(s => s.name === 'topsubs-multi-b')
+    expect(a.stacked).toBe(4000000000n)
+    expect(b.stacked).toBe(0n)
+  })
+
+  test('spent and items attribute comment activity to the thread turf via the root post', async () => {
+    const owner = await createUser()
+    await createSub(owner, 'topsubs-comment-activity')
+    const post = await createPostInSub(owner, 'topsubs-comment-activity')
+    const comment = await createCommentInSub(owner, post)
+
+    // covers the remaining attribution sites on the comment path: the
+    // downvote CTE, the posting-fee CTE, and the fee-gated items count
+    await createDownvote({ postId: comment.id, downvoterId: owner, piconeros: 400000000n, confirmedAt: T })
+    await createPostingFee({ userId: owner, postId: comment.id, piconeros: 100000000n, confirmedAt: T })
+
+    const { subs } = await topSubs(null, { query: ALL_SUBS_QUERY, ...RANGE, by: 'spent', limit: 50 }, { models: prisma, me: null })
+    const sub = subs.find(s => s.name === 'topsubs-comment-activity')
+    expect(sub.spent).toBe(500000000n)
+    expect(Number(sub.nitems)).toBe(1)
+  })
+
+  test('tips on turf-less (frontpage) posts count toward no turf', async () => {
+    const owner = await createUser()
+    await createSub(owner, 'topsubs-frontpage')
+    const post = await prisma.item.create({ data: { userId: owner, title: 'topsubs frontpage post', status: 'ACTIVE', subNames: [] } })
+    created.items.push(post.id)
+    const acct = await createAccount(owner)
+
+    await createTip({ postId: post.id, recipientAccountId: acct.id, piconeros: 6000000000n, confirmedAt: T })
+
+    const { subs } = await topSubs(null, { query: ALL_SUBS_QUERY, ...RANGE, by: 'stacked', limit: 50 }, { models: prisma, me: null })
+    const sub = subs.find(s => s.name === 'topsubs-frontpage')
+    expect(sub.stacked).toBe(0n)
+  })
+
+  test('subLatestPost sees subNames and legacy posts, newest first, null when empty', async () => {
+    const owner = await createUser()
+    await createSub(owner, 'topsubs-latest')
+    const forkStyle = await createPostInSub(owner, 'topsubs-latest')
+    const legacyOlder = await prisma.item.create({
+      data: { userId: owner, title: 'topsubs legacy older', status: 'ACTIVE', subName: 'topsubs-latest', createdAt: new Date(T.getTime() - 3600000) }
+    })
+    created.items.push(legacyOlder.id)
+
+    // fork-style membership row is newer than the legacy row and wins
+    let latest = await resolvers.Query.subLatestPost(null, { name: 'topsubs-latest' }, { models: prisma, me: null })
+    expect(latest).toEqual(forkStyle.createdAt)
+
+    // a sub whose only row carries the legacy column is still visible
+    await createSub(owner, 'topsubs-latest-legacy')
+    const legacyOnly = await prisma.item.create({
+      data: { userId: owner, title: 'topsubs legacy only', status: 'ACTIVE', subName: 'topsubs-latest-legacy', createdAt: new Date(T.getTime() + 3600000) }
+    })
+    created.items.push(legacyOnly.id)
+    latest = await resolvers.Query.subLatestPost(null, { name: 'topsubs-latest-legacy' }, { models: prisma, me: null })
+    expect(latest).toEqual(legacyOnly.createdAt)
+
+    await createSub(owner, 'topsubs-latest-empty')
+    // resolver returns undefined when no rows (GraphQL serializes it to null),
+    // matching the old findFirst behavior
+    expect(await resolvers.Query.subLatestPost(null, { name: 'topsubs-latest-empty' }, { models: prisma, me: null })).toBeUndefined()
   })
 })

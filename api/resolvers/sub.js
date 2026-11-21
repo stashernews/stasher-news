@@ -97,27 +97,30 @@ export async function topSubs (parent, { query, cursor, when, from, to, limit, b
     sub_stacked AS (
       SELECT user_subs.name, sum(t.piconeros)::bigint AS stacked
       FROM user_subs
-      JOIN "Item" i ON i."subName" = user_subs.name
-      JOIN "ObservedTip" t ON t."postId" = i.id
-      WHERE t.state = 'CONFIRMED'
+      JOIN "ObservedTip" t ON t.state = 'CONFIRMED'
         AND t."confirmedAt" AT TIME ZONE 'UTC' >= ${fromDate}::timestamptz
         AND t."confirmedAt" AT TIME ZONE 'UTC' <= ${toDate}::timestamptz
+      JOIN "Item" i ON i.id = t."postId"
+      LEFT JOIN "Item" r ON r.id = i."rootId"
+      WHERE COALESCE(r."subNames"[1], i."subNames"[1], i."subName") = user_subs.name
       GROUP BY user_subs.name
     ),
     sub_spent AS (
       SELECT user_subs.name, sum(x.piconeros)::bigint AS spent
       FROM user_subs
       JOIN (
-        SELECT i."subName" AS name, d.piconeros
+        SELECT COALESCE(r."subNames"[1], i."subNames"[1], i."subName") AS name, d.piconeros
         FROM "ObservedDownvote" d
         JOIN "Item" i ON i.id = d."postId"
+        LEFT JOIN "Item" r ON r.id = i."rootId"
         WHERE d.state = 'CONFIRMED'
           AND d."confirmedAt" AT TIME ZONE 'UTC' >= ${fromDate}::timestamptz
           AND d."confirmedAt" AT TIME ZONE 'UTC' <= ${toDate}::timestamptz
         UNION ALL
-        SELECT i."subName" AS name, f.piconeros
+        SELECT COALESCE(r."subNames"[1], i."subNames"[1], i."subName") AS name, f.piconeros
         FROM "FeeObservation" f
         JOIN "Item" i ON i.id = f."postId"
+        LEFT JOIN "Item" r ON r.id = i."rootId"
         WHERE f.state = 'CONFIRMED' AND f."feeType" = 'POSTING'
           AND f."confirmedAt" AT TIME ZONE 'UTC' >= ${fromDate}::timestamptz
           AND f."confirmedAt" AT TIME ZONE 'UTC' <= ${toDate}::timestamptz
@@ -133,15 +136,21 @@ export async function topSubs (parent, { query, cursor, when, from, to, limit, b
     ),
     -- counts items whose posting-fee PayIn is PAID (Item.feePayInId); free
     -- posts (feePayInId null) are excluded, paid comments may count - this
-    -- is a fee-gated items count, not all posts in the sub
+    -- is a fee-gated items count, not all posts in the sub.
+    -- Items are attributed to turfs via COALESCE(root.subNames[1],
+    -- item.subNames[1], legacy subName): comments carry no subNames of their
+    -- own (they inherit the thread's turfs through the root post) and modern
+    -- posts leave the legacy subName column NULL. Mirrors the attribution
+    -- used by api/monero (ranking.js, downvote.js, selfTip.js, zap.js).
     sub_items AS (
       SELECT user_subs.name, count(*)::int AS nitems
       FROM user_subs
-      JOIN "Item" i ON i."subName" = user_subs.name
-      JOIN "PayIn" p ON p.id = i."feePayInId"
-      WHERE p."payInType" = 'ITEM_CREATE' AND p."payInState" = 'PAID'
+      JOIN "PayIn" p ON p."payInType" = 'ITEM_CREATE' AND p."payInState" = 'PAID'
         AND p."payInStateChangedAt" AT TIME ZONE 'UTC' >= ${fromDate}::timestamptz
         AND p."payInStateChangedAt" AT TIME ZONE 'UTC' <= ${toDate}::timestamptz
+      JOIN "Item" i ON i."feePayInId" = p.id
+      LEFT JOIN "Item" r ON r.id = i."rootId"
+      WHERE COALESCE(r."subNames"[1], i."subNames"[1], i."subName") = user_subs.name
       GROUP BY user_subs.name
     ),${subRevenueCte}
     sub_stats AS (
@@ -246,14 +255,15 @@ export default {
       }))
     },
     subLatestPost: async (parent, { name }, { models, me }) => {
-      const latest = await models.item.findFirst({
-        where: {
-          subName: name
-        },
-        orderBy: {
-          createdAt: 'desc'
-        }
-      })
+      // subNames membership like the feeds; the legacy subName column is kept
+      // as a fallback so any legacy row stays visible, mirroring topSubs
+      const [latest] = await models.$queryRaw`
+        SELECT i.created_at AS "createdAt"
+        FROM "Item" i
+        WHERE i."subNames" @> ARRAY[${name}]::CITEXT[]
+          OR i."subName" = ${name}::CITEXT
+        ORDER BY i.created_at DESC
+        LIMIT 1`
 
       return latest?.createdAt
     },

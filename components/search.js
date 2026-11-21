@@ -19,10 +19,6 @@ import { searchSchema } from '@/lib/validate'
 import { usePrefix } from './territory-domains'
 import { ITEM_SORT_LABELS, sortLabelToKey } from '@/lib/constants'
 
-const ITEM_SORT_KEY_BY_LABEL = Object.fromEntries(
-  Object.entries(ITEM_SORT_LABELS).map(([key, label]) => [label, key])
-)
-
 export default function Search ({ sub }) {
   const router = useRouter()
   const { me } = useMe()
@@ -108,7 +104,7 @@ export default function Search ({ sub }) {
                       by
                       <Select
                         groupClassName='mx-2 mb-0'
-                        onChange={(formik, e) => search({ ...formik?.values, sort: ITEM_SORT_KEY_BY_LABEL[e.target.value] ?? e.target.value })}
+                        onChange={(formik, e) => search({ ...formik?.values, sort: e.target.value })}
                         name='sort'
                         size='sm'
                         overrideValue={ITEM_SORT_LABELS[sort] ?? sort}

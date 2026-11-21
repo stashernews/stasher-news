@@ -3,7 +3,7 @@ import Items from '@/components/items'
 import { useRouter } from 'next/router'
 import { USER, USER_WITH_ITEMS } from '@/fragments/users'
 import { useQuery } from '@apollo/client/react'
-import { COMMENT_TYPE_QUERY, ITEM_SORTS, ITEM_TYPES_USER, WHENS } from '@/lib/constants'
+import { COMMENT_TYPE_QUERY, ITEM_SORTS, ITEM_SORT_LABELS, ITEM_TYPES_USER, WHENS, sortLabelToKey } from '@/lib/constants'
 import PageLoading from '@/components/page-loading'
 import Custom404 from '../404'
 import { UserLayout } from '.'
@@ -59,6 +59,9 @@ function UserItemsHeader ({ type, name }) {
   const router = useRouter()
   async function select (values) {
     let { type, ...query } = values
+    // formik may hold the display label (overrideValue) — normalize it back
+    // to the URL sort key (e.g. 'uptips' -> 'sats')
+    query.by = sortLabelToKey(query.by)
     if (!type || type === 'all' || !ITEM_TYPES_USER.includes(type)) type = 'all'
     if (!query.by || query.by === 'new' || !ITEM_SORTS.includes(query.by)) delete query.by
     if (!query.when || query.when === 'forever' || !WHENS.includes(query.when) || query.when === 'forever') delete query.when
@@ -95,8 +98,8 @@ function UserItemsHeader ({ type, name }) {
             groupClassName='mb-0 mx-2'
             name='by'
             size='sm'
-            overrideValue={by}
-            items={['new', ...ITEM_SORTS]}
+            overrideValue={ITEM_SORT_LABELS[by] ?? by}
+            items={['new', ...ITEM_SORTS.map(v => ITEM_SORT_LABELS[v] ?? v)]}
             onChange={(formik, e) => select({ ...formik?.values, by: e.target.value })}
           />
           for

@@ -1,12 +1,8 @@
 import { useRouter } from 'next/router'
 import { Form, Select, DatePicker } from './form'
-import { ITEM_SORTS, ITEM_SORT_LABELS, SUB_SORTS, USER_SORTS, WHENS, sortLabelToKey } from '@/lib/constants'
+import { ITEM_SORTS, ITEM_SORT_LABELS, SUB_SORTS, SUB_SORT_LABELS, USER_SORTS, USER_SORT_LABELS, WHENS, sortLabelToKey } from '@/lib/constants'
 import { whenToFrom } from '@/lib/time'
 import { usePrefix } from './territory-domains'
-
-const ITEM_SORT_KEY_BY_LABEL = Object.fromEntries(
-  Object.entries(ITEM_SORT_LABELS).map(([key, label]) => [label, key])
-)
 
 export default function TopHeader ({ sub, cat }) {
   const router = useRouter()
@@ -59,17 +55,17 @@ export default function TopHeader ({ sub, cat }) {
               name='what'
               size='sm'
               overrideValue={what}
-              items={router?.query?.sub ? ['posts', 'comments'] : ['posts', 'comments', { label: 'stashers', value: 'stackers' }, 'cowboys', 'territories']}
+              items={router?.query?.sub ? ['posts', 'comments'] : ['posts', 'comments', { label: 'stashers', value: 'stackers' }, { label: 'flames', value: 'cowboys' }, { label: 'turfs', value: 'territories' }]}
             />
             {cat !== 'cowboys' &&
               <>
                 by
                 <Select
                   groupClassName='mx-2 mb-0'
-                  onChange={(formik, e) => top({ ...formik?.values, by: ITEM_SORT_KEY_BY_LABEL[e.target.value] ?? e.target.value })}
+                  onChange={(formik, e) => top({ ...formik?.values, by: e.target.value })}
                   name='by'
                   size='sm'
-                  overrideValue={ITEM_SORT_LABELS[by] ?? by}
+                  overrideValue={ITEM_SORT_LABELS[by] ?? USER_SORT_LABELS[by] ?? SUB_SORT_LABELS[by] ?? by}
                   items={sortItemsForCategory(cat)}
                 />
                 for
@@ -108,9 +104,11 @@ export default function TopHeader ({ sub, cat }) {
 function sortItemsForCategory (cat) {
   switch (cat) {
     case 'stackers':
-      return USER_SORTS
+      // display 'stashed'; top()'s sortLabelToKey maps it back to the
+      // 'stacked' URL key
+      return USER_SORTS.map(v => USER_SORT_LABELS[v] ?? v)
     case 'territories':
-      return SUB_SORTS
+      return SUB_SORTS.map(v => SUB_SORT_LABELS[v] ?? v)
     default:
       return ITEM_SORTS.map(v => ITEM_SORT_LABELS[v] ?? v)
   }
