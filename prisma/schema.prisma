@@ -1723,7 +1723,11 @@ model ObservedTip {
   exclusionReason    TipExclusionReason?
   txPrivateKey       String?
   webhookEventId     String?
+  // Invoice creation time for tips, not payment time: order by paidAt.
   detectedAt         DateTime            @default(now())
+  // Set by the PENDING -> DETECTED claim. NULL while unpaid, on excluded
+  // self-tips, and on rows claimed by a build without the column.
+  paidAt             DateTime?
   confirmedAt        DateTime?
   amountVerifiedAt   DateTime?
 

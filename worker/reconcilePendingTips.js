@@ -130,14 +130,16 @@ async function claimTip ({ models, apply, tip, tx, amount, direct, isExcluded })
     // The NOT EXISTS is the duplicate-hash guard: a hash already credited to
     // another tip loses the claim here (0 rows, recovered stays false) — the
     // tip is left PENDING and expires at PENDING_EXPIRY_MS like any never-paid
-    // tip (the webhook's detection claim guards the same class).
+    // tip (the webhook's detection claim guards the same class). paidAt is the
+    // recovery time: later than the payment after a missed webhook, never
+    // earlier.
     let recovered = false
     await models.$transaction(async (txdb) => {
       const claimed = await txdb.$executeRaw`
         UPDATE "ObservedTip"
         SET state = 'DETECTED', "txHash" = ${tx.hash},
             height = ${tx.height ?? null}, piconeros = ${amount}, confirmations = 0,
-            "amountVerifiedAt" = NOW()
+            "amountVerifiedAt" = NOW(), "paidAt" = NOW()
         WHERE id = ${tip.id} AND state = 'PENDING'
           AND NOT EXISTS (
             SELECT 1 FROM "ObservedTip" o

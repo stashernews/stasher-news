@@ -92,7 +92,7 @@ test('recovers a PENDING tip whose payment_id appears in the lws re-scan (PENDIN
   expect(rankSet.vals).toContain(700000000n)
 })
 
-test('the DETECTED recovery claim stamps amountVerifiedAt (lws-scanned by construction)', async () => {
+test('the DETECTED recovery claim stamps amountVerifiedAt (lws-scanned by construction) and paidAt', async () => {
   const t = tip({ id: 1n })
   const account = { id: 7, address: 'ADDR', status: 'ACTIVE', viewKey: { ciphertext: Buffer.alloc(0) } }
   const lws = {
@@ -124,6 +124,8 @@ test('the DETECTED recovery claim stamps amountVerifiedAt (lws-scanned by constr
   const detected = execs.find(e => e.sql.includes("state = 'DETECTED'") && e.sql.includes("state = 'PENDING'"))
   expect(detected).toBeDefined()
   expect(detected.sql).toContain('"amountVerifiedAt" = NOW()')
+  // Curator timing ranks by paidAt; detectedAt is the invoice time.
+  expect(detected.sql).toContain('"paidAt" = NOW()')
 })
 
 test('the DETECTED recovery claim carries the duplicate-txHash guard (NOT EXISTS, global unique)', async () => {
@@ -616,6 +618,7 @@ test('fallback recovers a PENDING tip when lws serves the sender-side pid (raw-d
   const detected = execs.find(e => e.sql.includes("state = 'DETECTED'"))
   expect(detected).toBeDefined()
   expect(detected.vals).toContain('b9c84119f7275b39')
+  expect(detected.sql).toContain('"paidAt" = NOW()')
   expect(alert).toHaveBeenCalledWith('warn', 'lws payment-id misattribution recovered',
     expect.stringContaining('1 tip(s) recovered by raw-decrypt fallback'),
     expect.objectContaining({ dedupeKey: 'lws-pid-misattribution' }))

@@ -344,7 +344,7 @@ export async function handleWebhook (req, res, models = prisma, monero = lwsClie
             SET state = 'DETECTED', "txHash" = ${verifiedHash},
                 height = ${verifiedHeight},
                 piconeros = ${piconeros}, confirmations = 0,
-                "amountVerifiedAt" = ${verifiedAt}
+                "amountVerifiedAt" = ${verifiedAt}, "paidAt" = NOW()
             WHERE id = ${tip.id} AND state = 'PENDING'
               AND NOT EXISTS (
                 SELECT 1 FROM "ObservedTip" o

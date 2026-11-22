@@ -2,7 +2,7 @@
 
 // Curator rewards v2 (worker/curatorShares.js computeCuratorShares with
 // formula 'V2'): the top-two-thirds cut, accuracy, per-payment minimum, the
-// LEGACY timing multiplier ranked by detectedAt, per-(curator, item) amount
+// LEGACY timing multiplier ranked by payment time, per-(curator, item) amount
 // grouping, the share cap and seed-neutral trust below a floor of 1.0.
 //
 // Real-DB integration test. Every scenario seeds into its own week far in the
@@ -53,7 +53,8 @@ async function createPost (userId, weightedVotes, createdAt) {
   return item.id
 }
 
-async function tip (tipperId, postId, piconeros, detectedAt, confirmedAt = detectedAt) {
+// detectedAt is the invoice time; paidAt is NULL on rows from before the column.
+async function tip (tipperId, postId, piconeros, paidAt, { detectedAt = paidAt, confirmedAt = paidAt } = {}) {
   const row = await prisma.observedTip.create({
     data: {
       postId,
@@ -64,6 +65,7 @@ async function tip (tipperId, postId, piconeros, detectedAt, confirmedAt = detec
       piconeros,
       state: 'CONFIRMED',
       detectedAt,
+      paidAt,
       confirmedAt
     }
   })
@@ -317,18 +319,45 @@ describe('V2 shares', () => {
     expect(curatorOf(result, first).post).toEqual({ hitItems: 1, tippedItems: 2 })
   })
 
-  test('timing ranks follow detectedAt, not confirmedAt', async () => {
+  test('timing ranks follow the payment, not the invoice: a late-paid invoice is not the first tipper', async () => {
     const w = nextWindow()
     const author = await createUser()
     const post = await createPost(author, 50, w.at(0))
-    const seenFirst = await createUser()
-    const confirmedFirst = await createUser()
-    await tip(seenFirst, post, TIP, w.at(10), w.at(30))
-    await tip(confirmedFirst, post, TIP, w.at(20), w.at(25))
+    const paidFirst = await createUser()
+    const legacy = await createUser()
+    const lateInvoice = await createUser()
+    // Invoice opened first, paid last.
+    await tip(lateInvoice, post, TIP, w.at(40), { detectedAt: w.at(1), confirmedAt: w.at(45) })
+    // Paid before confirming later than the legacy row: paidAt wins over confirmedAt.
+    await tip(paidFirst, post, TIP, w.at(10), { confirmedAt: w.at(30) })
+    // A row from before paidAt existed ranks by confirmedAt.
+    await tip(legacy, post, TIP, null, { detectedAt: w.at(0), confirmedAt: w.at(20) })
 
     const result = await v2(w)
 
-    expect(Number(shareOf(result, confirmedFirst)) / Number(shareOf(result, seenFirst))).toBeCloseTo(early(2) / early(1), 4)
+    const ratio = userId => Number(shareOf(result, userId)) / Number(shareOf(result, paidFirst))
+    expect(ratio(legacy)).toBeCloseTo(early(2) / early(1), 4)
+    expect(ratio(lateInvoice)).toBeCloseTo(early(3) / early(1), 4)
+  })
+
+  test('an account\'s first tip on an item is its first payment, not its first invoice', async () => {
+    const w = nextWindow()
+    const author = await createUser()
+    const post = await createPost(author, 50, w.at(0))
+    const curator = await createUser()
+    const later = await createUser()
+    await tip(curator, post, TIP, w.at(40), { detectedAt: w.at(0) })
+    await tip(curator, post, TIP, w.at(6), { detectedAt: w.at(5) })
+    // Paid between curator's payments, invoiced after both of them.
+    await tip(later, post, 2n * TIP, w.at(10), { detectedAt: w.at(50) })
+
+    const result = await v2(w)
+
+    // Only payment order interleaves later between curator's payments: later's
+    // first payment takes item rank 2, dragging curator's second payment down
+    // to rank 2 as well. Invoice order would rank later last, leaving both of
+    // curator's tips at rank 1 (ratio early(2) / early(1)).
+    expect(Number(shareOf(result, later)) / Number(shareOf(result, curator))).toBeCloseTo(2 * early(2) / (early(1) + early(2)), 4)
   })
 
   test('splitting a tip into pieces earns the same as one tip of the total', async () => {
