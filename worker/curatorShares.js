@@ -512,9 +512,10 @@ async function compute (models, periodStart, periodEnd, poolPiconeros, minPayout
 //   τ      = Σ_k amt_k · m(rank_k) / a_ui, the amount-weighted timing, with
 //            LEGACY's early-tipper multiplier m(r) = 1 + 2 / LN(r + e - 1)
 //            (3.0 for the first account, falling slowly towards 1). Ranks
-//            follow detectedAt (confirmedAt ties within a block), each account
-//            counts once per item, and a top-up takes the rank at the time it
-//            was paid;
+//            follow the payment time (paidAt; confirmedAt for rows from before
+//            the column), never detectedAt, which is the invoice time. Each
+//            account counts once per item, and a top-up takes the rank at the
+//            time it was paid;
 //   A(u,c) = qualifying items u tipped with an eligible tip ÷ all period items
 //            u tipped in c (tips below the minimum count here, never as hits);
 //   trust and H are the LEGACY trust multiplier and handicap, except that
@@ -566,7 +567,8 @@ async function computeV2Prospects (models, periodStart, periodEnd, {
       WHERE rank <= CEIL(item_count * ${V2_QUALIFYING_NUMERATOR}::INT / ${V2_QUALIFYING_DENOMINATOR}::NUMERIC)
     ),
     period_tips AS (
-      SELECT t.id, t."tipperId" AS "userId", t."postId" AS "itemId", t.piconeros, t."detectedAt",
+      SELECT t.id, t."tipperId" AS "userId", t."postId" AS "itemId", t.piconeros,
+        COALESCE(t."paidAt", t."confirmedAt") AS paid_at,
         pi."parentId", pi.turf
       FROM "ObservedTip" t
       JOIN period_items pi ON pi.id = t."postId"
@@ -578,14 +580,14 @@ async function computeV2Prospects (models, periodStart, periodEnd, {
     ),
     eligible_tips AS (
       SELECT period_tips.*,
-        ROW_NUMBER() OVER (PARTITION BY "userId", "itemId" ORDER BY "detectedAt", id) AS user_tip_number
+        ROW_NUMBER() OVER (PARTITION BY "userId", "itemId" ORDER BY paid_at, id) AS user_tip_number
       FROM period_tips
       WHERE piconeros >= ${minTipPiconeros}::BIGINT
     ),
     timed_tips AS (
       SELECT eligible_tips.*,
         SUM(CASE WHEN user_tip_number = 1 THEN 1 ELSE 0 END) OVER (
-          PARTITION BY "itemId" ORDER BY "detectedAt", id ROWS UNBOUNDED PRECEDING
+          PARTITION BY "itemId" ORDER BY paid_at, id ROWS UNBOUNDED PRECEDING
         ) AS tip_rank
       FROM eligible_tips
     ),

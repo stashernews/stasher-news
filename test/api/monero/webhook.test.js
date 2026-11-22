@@ -293,6 +293,9 @@ test('flips PENDING -> DETECTED at 0 confirmations and runs the ranking delta', 
   const sqlOf = call => Array.isArray(call[0]) ? call[0].join('') : call[0].text
   const raws = [...execRaw.mock.calls.map(sqlOf), ...queryRaw.mock.calls.map(sqlOf)]
   expect(raws.some(sql => sql.includes('"rankPiconeros"'))).toBe(true)
+  // The claim stamps the payment time; detectedAt stays the invoice time.
+  const claim = raws.find(sql => sql.includes("SET state = 'DETECTED'"))
+  expect(claim).toContain('"paidAt" = NOW()')
 })
 
 test('does NOT apply ranking delta when the conditional claim loses (race with reconcile sweep)', async () => {
