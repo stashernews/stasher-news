@@ -6,7 +6,7 @@ import { createReconciliationCheckpoint, scanRawPaymentIds, prioritizeRecentTran
 import { getReconciliationRawReader } from '@/worker/reconciliationRawTransactions'
 import { applyTipDetected } from '@/api/monero/ranking'
 import { shouldExcludeTip, resolveItemSubName } from '@/api/monero/selfTip'
-import { RECONCILE_PENDING_AGE_MS, PENDING_EXPIRY_MS } from '@/lib/constants'
+import { RECONCILE_PENDING_AGE_MS, PENDING_EXPIRY_MS, PENDING_EXPIRY_BACKSTOP_MS, CHAIN_TIP_MAX_AGE_MS } from '@/lib/constants'
 import { alert } from '@/lib/alert'
 import { isUniqueViolation } from '@/lib/error'
 import { moneroPendingTips, moneroTipsRecoveredTotal, moneroTipsExpiredTotal } from '@/lib/metrics'
@@ -20,7 +20,8 @@ import { moneroPendingTips, moneroTipsRecoveredTotal, moneroTipsExpiredTotal } f
 // older than RECONCILE_PENDING_AGE_MS, re-scans the author account via lws
 // get_address_txs, and if the payment_id is on chain, performs the same PENDING->DETECTED
 // transition the webhook receiver would have (atomic claim + applyTipDetected). Tips that
-// were never paid are expired after PENDING_EXPIRY_MS so the table cannot grow unbounded.
+// were never paid are expired after PENDING_EXPIRY_MS (once the lws scan is current with the
+// chain tip, see Pass 3) so the table cannot grow unbounded.
 //
 // Race safety: a tip could be recovered here AND by a belated webhook at the same instant.
 // The recovery uses an atomic conditional UPDATE (... WHERE state = 'PENDING') inside a
@@ -58,6 +59,10 @@ import { moneroPendingTips, moneroTipsRecoveredTotal, moneroTipsExpiredTotal } f
 // they mean lws's stored rows are corrupt, not that webhooks were missed.
 const RECONCILE_RECOVERED_WARN = Number(process.env.RECONCILE_RECOVERED_WARN) || 1
 const RECONCILE_RECOVERED_CRITICAL = Number(process.env.RECONCILE_RECOVERED_CRITICAL) || 10
+
+// An account's scan counts as current when lws has scanned to within this many
+// blocks of the cached monerod chain tip (normal scanner lag is 0-1 blocks).
+const SCAN_LAG_TOLERANCE_BLOCKS = 3
 
 // Fixed classification for raw-lookup failures. Only the reader's typed codes
 // are surfaced; every other failure (transport/HTTP/RPC/view-key) collapses to
@@ -254,6 +259,19 @@ export async function runReconcilePendingTipsOnce ({
   const now = Date.now()
   const reconcileBefore = new Date(now - RECONCILE_PENDING_AGE_MS)
   const expireBefore = new Date(now - PENDING_EXPIRY_MS)
+  const backstopBefore = new Date(now - PENDING_EXPIRY_BACKSTOP_MS)
+
+  // The monerod tip cached by confirmFinalizer; null when missing or older than
+  // CHAIN_TIP_MAX_AGE_MS. Read once per run, only if a tip is old enough to expire.
+  let chainTip
+  async function freshChainTip () {
+    if (chainTip === undefined) {
+      const row = await models.chainState.findUnique({ where: { id: 1 } })
+      const fresh = row && now - new Date(row.updatedAt).getTime() < CHAIN_TIP_MAX_AGE_MS
+      chainTip = fresh ? row.chainHeight : null
+    }
+    return chainTip
+  }
 
   const eligible = await models.observedTip.findMany({
     where: { state: 'PENDING', detectedAt: { lt: reconcileBefore } },
@@ -288,9 +306,11 @@ export async function runReconcilePendingTipsOnce ({
     const unscannable = !account.viewKey || account.status !== 'ACTIVE'
     const byPid = new Map()
     let scanTxs = []
+    let scannedHeight = null
     if (!unscannable) {
       const resp = await client.getAddressTxs(account, 0, null)
       scanTxs = resp.transactions || []
+      scannedHeight = resp.scanned_block_height
       for (const tx of scanTxs) {
         if (tx.payment_id) byPid.set(String(tx.payment_id).toLowerCase(), tx)
       }
@@ -351,10 +371,25 @@ export async function runReconcilePendingTipsOnce ({
       }
     }
 
-    // Pass 3 — expire the still-unmatched, now past PENDING_EXPIRY_MS.
-    for (const tip of unmatched) {
-      if (fallbackClaimed.has(tip.id)) continue
-      if (tip.detectedAt >= expireBefore) continue
+    // Pass 3 — expire the still-unmatched, now past PENDING_EXPIRY_MS. A payment
+    // missing from the scan proves nonpayment only once lws has scanned up to the
+    // chain tip. While it lags (stalled scanner, monerod unreachable, an account
+    // catching up) expiry waits, up to PENDING_EXPIRY_BACKSTOP_MS. Unscannable
+    // accounts can never be scanned again, so their tips expire on time.
+    const due = unmatched.filter(tip => !fallbackClaimed.has(tip.id) && tip.detectedAt < expireBefore)
+    let scanCurrent = true
+    if (due.length && !unscannable) {
+      const height = await freshChainTip()
+      scanCurrent = height != null && Number.isFinite(scannedHeight) &&
+        scannedHeight >= height - SCAN_LAG_TOLERANCE_BLOCKS
+      if (!scanCurrent) {
+        alert('warn', 'tip expiry deferred: lws scan behind chain tip',
+          `account ${account.id}: lws scanned ${scannedHeight ?? 'unknown'}, chain tip ${height ?? 'unknown or stale'}; ${due.length} unpaid tip(s) kept PENDING`,
+          { dedupeKey: 'reconcile-expiry-scan-lag' })
+      }
+    }
+    for (const tip of due) {
+      if (!scanCurrent && tip.detectedAt >= backstopBefore) continue
       await models.observedTip.updateMany({
         where: { id: tip.id, state: 'PENDING' },
         data: { state: 'EXPIRED' }
