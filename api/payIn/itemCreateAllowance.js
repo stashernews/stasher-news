@@ -18,7 +18,7 @@ import { USER_ID } from '@/lib/constants'
 //   - anonymous callers additionally get a low hourly bucket (they pay the
 //     highest fees and can never clear the pending cap by paying);
 //   - authenticated users additionally get a DB-backed cap on concurrent
-//     PENDING_FEE items (mirrors the 20-pending-tips cap in initiateTipCore).
+//     PENDING_FEE items (mirrors the per-tipper pending-tips cap in initiateTipCore).
 //
 // All limits are env-overridable (audit follow-up #4): this site's audience
 // concentrates on VPN/CGNAT egress where many users share an IP, so ops needs
