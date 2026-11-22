@@ -7,7 +7,7 @@ import { buildMoneroUri } from '../monero/uri'
 import { isPrimaryAddress } from '../monero/primaryAddress'
 import { classifyViewKey } from '../monero/viewKeyCheck'
 import { LwsHttpError } from '../monero/lwsClient'
-import { REQUIRED_CONFIRMATIONS } from '@/lib/constants'
+import { REQUIRED_CONFIRMATIONS, MAX_PENDING_TIPS_PER_TIPPER, MAX_PENDING_ANON_TIPS_PER_POST } from '@/lib/constants'
 import { maybeGrantVerifiedBadge } from '@/api/verifiedBadge'
 import { GqlAuthenticationError, GqlInputError } from '@/lib/error'
 import { rateLimit } from '@/lib/rate-limit'
@@ -51,10 +51,18 @@ export async function initiateTipCore ({ postId, amount, models, monero, me, hea
   const ipRl = rateLimit({ key: `tip:${clientIp(headers)}`, limit: 10, windowMs: 60_000 })
   if (!ipRl.allowed) throw new GqlInputError('too many tips initiated, try again shortly')
 
+  // Count only this tipper's unpaid invoices on the post (tipperId null = the
+  // shared anonymous pool), never everyone's: see MAX_PENDING_TIPS_PER_TIPPER.
+  const tipperId = me?.id ?? null
   const pending = await models.observedTip.count({
-    where: { postId: id, state: 'PENDING' }
+    where: { postId: id, state: 'PENDING', tipperId }
   })
-  if (pending >= 20) throw new GqlInputError('too many pending tips on this post, try again later')
+  if (tipperId == null && pending >= MAX_PENDING_ANON_TIPS_PER_POST) {
+    throw new GqlInputError('too many pending anonymous tips on this post, try again later')
+  }
+  if (tipperId != null && pending >= MAX_PENDING_TIPS_PER_TIPPER) {
+    throw new GqlInputError('you have too many unpaid tips on this post, pay one or try again later')
+  }
 
   const config = await models.platformFeeConfig.findUnique({ where: { id: 1 } })
   if (!config) throw new GqlInputError('fee config not initialized')
@@ -112,7 +120,7 @@ export async function initiateTipCore ({ postId, amount, models, monero, me, hea
     data: {
       txHash: 'pending-' + paymentId,
       postId: id,
-      tipperId: me?.id ?? null,
+      tipperId,
       recipientAccountId: account.id,
       recipientMajor: null,
       recipientMinor: null,

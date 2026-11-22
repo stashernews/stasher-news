@@ -284,10 +284,9 @@ test('expires a PENDING tip with no matching payment after PENDING_EXPIRY_MS (->
   expect(expiredWhere).toEqual({ id: 2n, state: 'PENDING' })
 })
 
-test('expires a PENDING tip older than 24h (PENDING_EXPIRY_MS default)', async () => {
-  // 2 days is inside the old 7-day default but past the 24h default: unpaid
-  // tips must not linger longer than downvote pid-maps or fee reservations.
-  const expiredDate = new Date(Date.now() - (2 * 24 * 60 * 60 * 1000))
+test('expires a PENDING tip older than 2h (PENDING_EXPIRY_MS default)', async () => {
+  // 3 hours is inside the old 24h default but past the 2h default, so the unpaid invoice expires.
+  const expiredDate = new Date(Date.now() - (3 * 60 * 60 * 1000))
   const t = tip({ id: 5n, detectedAt: expiredDate })
   const account = { id: 7, address: 'ADDR', status: 'ACTIVE', viewKey: {} }
   const lws = { getAddressTxs: async () => ({ transactions: [], blockchain_height: 110 }) }

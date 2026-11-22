@@ -20,6 +20,7 @@ import { PrismaClient } from '@prisma/client'
 import resolvers from '@/api/resolvers/monero'
 import { LwsHttpError } from '@/api/monero/lwsClient'
 import { sweepFakeRewardsWallets } from '../../helpers/sweepRewardsWallets'
+import { MAX_PENDING_TIPS_PER_TIPPER, MAX_PENDING_ANON_TIPS_PER_POST } from '@/lib/constants'
 
 process.env.VIEWKEY_MASTER_KEY = Buffer.from('a'.repeat(32)).toString('base64')
 process.env.MONERO_NETWORK = 'stagenet'
@@ -583,6 +584,36 @@ describe('Mutation.initiateTip', () => {
 
     expect(result.uri).toContain('tx_amount=0.0001')
     expect(result.uri).not.toMatch(/tx_amount=100000000/)
+  })
+
+  test('signed-in tippers have their own pending cap, separate from the anonymous pool', async () => {
+    const authorId = await createUser()
+    const { acct } = await registerFor(authorId)
+    const post = await createPost(authorId)
+    await prisma.observedTip.createMany({
+      data: Array.from({ length: MAX_PENDING_ANON_TIPS_PER_POST }, (_, i) => ({
+        txHash: `pending-cap-${post.id}-${i}`,
+        postId: post.id,
+        tipperId: null,
+        recipientAccountId: acct.id,
+        paymentId: `cap-${post.id}-${i}`,
+        piconeros: 1000000000n,
+        state: 'PENDING'
+      }))
+    })
+    // own IP bucket so the 10/min per-IP limit never interferes
+    const tip = (me) => resolvers.Mutation.initiateTip(null, { postId: String(post.id), amount: '1000000000' },
+      { me, models: prisma, monero: makeMockLws(), headers: { 'x-forwarded-for': '203.0.113.7' } })
+
+    await expect(tip(undefined)).rejects.toThrow(/too many pending anonymous tips/i)
+
+    const tipperId = await createUser()
+    for (let i = 0; i < MAX_PENDING_TIPS_PER_TIPPER; i++) await tip({ id: tipperId })
+    await expect(tip({ id: tipperId })).rejects.toThrow(/too many unpaid tips/i)
+
+    // one tipper's cap does not limit another tipper
+    const otherId = await createUser()
+    await expect(tip({ id: otherId })).resolves.toHaveProperty('paymentId')
   })
 })
 
