@@ -26,6 +26,9 @@ beforeEach(() => { jest.clearAllMocks() })
 
 const STALE = new Date(Date.now() - (RECONCILE_PENDING_AGE_MS + 60_000))
 const FRESH = new Date()
+// confirmFinalizer's cached monerod tip. Expiry requires the lws scan to have
+// reached it, so expiry tests serve scanned_block_height at or above it.
+const CHAIN_TIP = { findUnique: async () => ({ chainHeight: 110, updatedAt: new Date() }) }
 
 function tip (overrides) {
   return {
@@ -269,7 +272,7 @@ test('expires a PENDING tip with no matching payment after PENDING_EXPIRY_MS (->
   const expiredDate = new Date(Date.now() - (8 * 24 * 60 * 60 * 1000))
   const t = tip({ id: 2n, detectedAt: expiredDate })
   const account = { id: 7, address: 'ADDR', status: 'ACTIVE', viewKey: {} }
-  const lws = { getAddressTxs: async () => ({ transactions: [], blockchain_height: 110 }) }
+  const lws = { getAddressTxs: async () => ({ transactions: [], blockchain_height: 110, scanned_block_height: 110 }) }
   let expiredWhere = null
   const models = {
     observedTip: {
@@ -277,6 +280,7 @@ test('expires a PENDING tip with no matching payment after PENDING_EXPIRY_MS (->
       updateMany: async ({ where }) => { expiredWhere = where; return { count: 1 } }
     },
     moneroAccount: { findMany: async () => [account] },
+    chainState: CHAIN_TIP,
     $transaction: async () => {}
   }
   const out = await runReconcilePendingTipsOnce({ models, lwsClient: lws, apply: async () => {} })
@@ -285,11 +289,11 @@ test('expires a PENDING tip with no matching payment after PENDING_EXPIRY_MS (->
 })
 
 test('expires a PENDING tip older than 2h (PENDING_EXPIRY_MS default)', async () => {
-  // 3 hours is inside the old 24h default but past the 2h default, so the unpaid invoice expires.
+  // 3 hours is past the 2h default, so the unpaid invoice expires.
   const expiredDate = new Date(Date.now() - (3 * 60 * 60 * 1000))
   const t = tip({ id: 5n, detectedAt: expiredDate })
   const account = { id: 7, address: 'ADDR', status: 'ACTIVE', viewKey: {} }
-  const lws = { getAddressTxs: async () => ({ transactions: [], blockchain_height: 110 }) }
+  const lws = { getAddressTxs: async () => ({ transactions: [], blockchain_height: 110, scanned_block_height: 110 }) }
   let expiredWhere = null
   const models = {
     observedTip: {
@@ -297,6 +301,7 @@ test('expires a PENDING tip older than 2h (PENDING_EXPIRY_MS default)', async ()
       updateMany: async ({ where }) => { expiredWhere = where; return { count: 1 } }
     },
     moneroAccount: { findMany: async () => [account] },
+    chainState: CHAIN_TIP,
     $transaction: async () => {}
   }
   const out = await runReconcilePendingTipsOnce({ models, lwsClient: lws, apply: async () => {} })
@@ -304,6 +309,29 @@ test('expires a PENDING tip older than 2h (PENDING_EXPIRY_MS default)', async ()
   expect(expiredWhere).toEqual({ id: 5n, state: 'PENDING' })
 })
 
+const HOUR_MS = 60 * 60 * 1000
+test.each([
+  ['the lws scan lags the chain tip', { scanned: 100, chainAgeMs: 0, tipAgeMs: 3 * HOUR_MS, expired: 0 }],
+  ['the chain tip is stale (monerod unreachable)', { scanned: 110, chainAgeMs: 20 * 60_000, tipAgeMs: 3 * HOUR_MS, expired: 0 }],
+  ['lws reports no scanned height', { scanned: undefined, chainAgeMs: 0, tipAgeMs: 3 * HOUR_MS, expired: 0 }],
+  ['the scan lags but the tip is past the 24h backstop', { scanned: 100, chainAgeMs: 0, tipAgeMs: 25 * HOUR_MS, expired: 1 }]
+])('an unpaid tip past 2h stays PENDING while nonpayment is unproven: %s', async (_, c) => {
+  const t = tip({ id: 70n, detectedAt: new Date(Date.now() - c.tipAgeMs) })
+  const account = { id: 7, address: 'ADDR', status: 'ACTIVE', viewKey: {}, subaddresses: [] }
+  const lws = { getAddressTxs: async () => ({ transactions: [], blockchain_height: 110, scanned_block_height: c.scanned }) }
+  const updateMany = jest.fn(async () => ({ count: 1 }))
+  const models = {
+    observedTip: { findMany: async () => [t], updateMany },
+    moneroAccount: { findMany: async () => [account] },
+    chainState: { findUnique: async () => ({ chainHeight: 110, updatedAt: new Date(Date.now() - c.chainAgeMs) }) },
+    $transaction: async () => {}
+  }
+  const out = await runReconcilePendingTipsOnce({ models, lwsClient: lws, apply: async () => {} })
+  expect(out.expired).toBe(c.expired)
+  expect(updateMany).toHaveBeenCalledTimes(c.expired)
+  expect(alert).toHaveBeenCalledWith('warn', 'tip expiry deferred: lws scan behind chain tip',
+    expect.any(String), { dedupeKey: 'reconcile-expiry-scan-lag' })
+})
 test('never calls lws for an account without a viewKey, but still expires its PENDING tips (soft-deleted account)', async () => {
   const expiredDate = new Date(Date.now() - (8 * 24 * 60 * 60 * 1000))
   const t = tip({ id: 4n, detectedAt: expiredDate })
@@ -440,7 +468,7 @@ test('a normal recovered tip still detects (exclusion check passes it through)',
 })
 
 test('does NOT alert on a large pool of unpaid young tips (cry-wolf regression pin)', async () => {
-  // 12 abandoned checkouts past reconcile age but inside the 24h expiry window:
+  // 12 abandoned checkouts past reconcile age but inside the 2h expiry window:
   // nothing on chain, so nothing is recovered — no alert may fire.
   const t = tips(12)
   const account = { id: 7, address: 'ADDR', status: 'ACTIVE', viewKey: {}, subaddresses: [] }
@@ -504,7 +532,7 @@ test('fires a critical alert when a large batch of tips is recovered (webhook ou
 test('run counters tick monero_tips_recovered_total / monero_tips_expired_total', async () => {
   moneroTipsRecoveredTotal.reset()
   moneroTipsExpiredTotal.reset()
-  // One recoverable tip + one unpaid tip past the 24h expiry window
+  // One recoverable tip + one unpaid tip past the 2h expiry window
   // (unpaid = its paymentId is absent from the lws scan).
   const t = [
     tip({ id: 20n }),
@@ -514,12 +542,14 @@ test('run counters tick monero_tips_recovered_total / monero_tips_expired_total'
   const lws = {
     getAddressTxs: async () => ({
       transactions: [{ hash: 'deadbeef', height: 100, payment_id: 'AABBCCDD11223344', piconeros: 1000000000n, spent_outputs: [{ sender: { maj_i: 4, min_i: 2 } }] }],
-      blockchain_height: 110
+      blockchain_height: 110,
+      scanned_block_height: 110
     })
   }
   const models = {
     observedTip: { findMany: async () => t, updateMany: async () => ({ count: 1 }) },
     moneroAccount: { findMany: async () => [account] },
+    chainState: CHAIN_TIP,
     $transaction: async (fn) => { await fn({ $executeRaw: async () => 1 }) }
   }
   const out = await runReconcilePendingTipsOnce({ models, lwsClient: lws, apply: async () => 700000000n })
@@ -753,13 +783,15 @@ test('fallback that runs clean still expires genuinely unpaid tips', async () =>
     getAddressTxs: async () => ({
       // one tx on the account whose (wrong) pid matches nothing we issued
       transactions: [{ hash: 'cafebabe', height: 100, payment_id: 'd048685749d57220', piconeros: 1000000000n, spent_outputs: [] }],
-      blockchain_height: 110
+      blockchain_height: 110,
+      scanned_block_height: 110
     })
   }
   let expiredWhere = null
   const models = {
     observedTip: { findMany: async () => [t], updateMany: async ({ where }) => { expiredWhere = where; return { count: 1 } } },
     moneroAccount: { findMany: async () => [account] },
+    chainState: CHAIN_TIP,
     $transaction: async () => {}
   }
   const out = await runReconcilePendingTipsOnce({ models, lwsClient: lws, daemonClient: fx.daemon, apply: async () => {} })
@@ -811,7 +843,7 @@ test('a partial raw response recovers a proven tip but defers expiry of the unma
 test('zero raw candidates is a complete pass with no RPC (unpaid tips still expire)', async () => {
   const t = tip({ id: 52n, paymentId: 'ffffffffffffffff', detectedAt: new Date(Date.now() - (2 * 24 * 60 * 60 * 1000)) })
   const account = { id: 7, address: 'ADDR', status: 'ACTIVE', viewKey: {}, subaddresses: [] }
-  const lws = { getAddressTxs: async () => ({ transactions: [], blockchain_height: 110 }) }
+  const lws = { getAddressTxs: async () => ({ transactions: [], blockchain_height: 110, scanned_block_height: 110 }) }
   let expiredWhere = null
   const models = {
     observedTip: {
@@ -819,6 +851,7 @@ test('zero raw candidates is a complete pass with no RPC (unpaid tips still expi
       updateMany: async ({ where }) => { expiredWhere = where; return { count: 1 } }
     },
     moneroAccount: { findMany: async () => [account] },
+    chainState: CHAIN_TIP,
     $transaction: async () => {}
   }
   const rawReader = { read: jest.fn(async () => { throw new Error('must not be called') }) }
@@ -854,11 +887,12 @@ test('account-local freshness: a warm reader re-joins cached raw bytes to the CU
   const models1 = {
     observedTip: { findMany: async () => [decoy], updateMany: async () => ({ count: 1 }) },
     moneroAccount: { findMany: async () => [account] },
+    chainState: CHAIN_TIP,
     $transaction: async () => {}
   }
   const first = await runReconcilePendingTipsOnce({
     models: models1,
-    lwsClient: { getAddressTxs: async () => ({ transactions: [row()], blockchain_height: 110 }) },
+    lwsClient: { getAddressTxs: async () => ({ transactions: [row()], blockchain_height: 110, scanned_block_height: 110 }) },
     rawReader,
     apply: async () => {}
   })
@@ -872,6 +906,7 @@ test('account-local freshness: a warm reader re-joins cached raw bytes to the CU
   const models2 = {
     observedTip: { findMany: async () => [fresh], updateMany: async () => ({ count: 0 }) },
     moneroAccount: { findMany: async () => [account] },
+    chainState: CHAIN_TIP,
     $transaction: async (fn) => {
       await fn({
         $executeRaw: async (...args) => {
@@ -882,7 +917,7 @@ test('account-local freshness: a warm reader re-joins cached raw bytes to the CU
       })
     }
   }
-  const lws2 = { getAddressTxs: async () => ({ transactions: [row({ height: 222, piconeros: 2500000000n })], blockchain_height: 300 }) }
+  const lws2 = { getAddressTxs: async () => ({ transactions: [row({ height: 222, piconeros: 2500000000n })], blockchain_height: 300, scanned_block_height: 300 }) }
   const second = await runReconcilePendingTipsOnce({ models: models2, lwsClient: lws2, rawReader, apply: async () => 700000000n })
   expect(second).toEqual({ recovered: 1, expired: 0, excluded: 0, pidFallback: 1 })
   expect(daemon.getTransactions).toHaveBeenCalledTimes(1) // warm cache: no second RPC
@@ -914,12 +949,14 @@ test('a hash removed from the current lws scan cannot mint a receipt from cached
   const models1 = {
     observedTip: { findMany: async () => [decoy], updateMany: async () => ({ count: 1 }) },
     moneroAccount: { findMany: async () => [account] },
+    chainState: CHAIN_TIP,
     $transaction: async () => {}
   }
   const lws1 = {
     getAddressTxs: async () => ({
       transactions: [{ hash: txHash, height: 3216990, payment_id: servedPid, piconeros: 1000000000n, spent_outputs: [] }],
-      blockchain_height: 3217000
+      blockchain_height: 3217000,
+      scanned_block_height: 3217000
     })
   }
   const first = await runReconcilePendingTipsOnce({ models: models1, lwsClient: lws1, rawReader, apply: async () => {} })
@@ -933,9 +970,10 @@ test('a hash removed from the current lws scan cannot mint a receipt from cached
   const models2 = {
     observedTip: { findMany: async () => [trap], updateMany: async () => ({ count: 0 }) },
     moneroAccount: { findMany: async () => [account] },
+    chainState: CHAIN_TIP,
     $transaction: async () => {}
   }
-  const lws2 = { getAddressTxs: async () => ({ transactions: [], blockchain_height: 3217000 }) }
+  const lws2 = { getAddressTxs: async () => ({ transactions: [], blockchain_height: 3217000, scanned_block_height: 3217000 }) }
   const second = await runReconcilePendingTipsOnce({
     models: models2, lwsClient: lws2, rawReader, apply: async () => { claimed.push(trap.id) }
   })
@@ -989,11 +1027,12 @@ test('raw acquisition summary logs counts only — no hashes, keys, or payloads'
 test('fallback is skipped entirely when no daemon is injected (legacy callers keep today\'s behavior)', async () => {
   const t = tip({ id: 34n, detectedAt: new Date(Date.now() - (2 * 24 * 60 * 60 * 1000)) })
   const account = { id: 7, address: 'ADDR', status: 'ACTIVE', viewKey: {}, subaddresses: [] }
-  const lws = { getAddressTxs: async () => ({ transactions: [], blockchain_height: 110 }) }
+  const lws = { getAddressTxs: async () => ({ transactions: [], blockchain_height: 110, scanned_block_height: 110 }) }
   let expiredWhere = null
   const models = {
     observedTip: { findMany: async () => [t], updateMany: async ({ where }) => { expiredWhere = where; return { count: 1 } } },
     moneroAccount: { findMany: async () => [account] },
+    chainState: CHAIN_TIP,
     $transaction: async () => {}
   }
   const out = await runReconcilePendingTipsOnce({ models, lwsClient: lws, apply: async () => {} })
