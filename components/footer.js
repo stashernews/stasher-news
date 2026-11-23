@@ -107,7 +107,6 @@ export default function Footer ({ links = true }) {
 
   const [disableLiveComments, toggleLiveComments] = useLiveCommentsToggle()
 
-
   const DarkModeIcon = darkMode ? Sun : Moon
   const GlitchIcon = animationEnabled ? No : Prism
   const LiveIcon = disableLiveComments ? Live : NoLive
@@ -166,6 +165,11 @@ export default function Footer ({ links = true }) {
               </a>
             </div>
           </>}
+        <small className='d-flex justify-content-center align-items-center text-muted flex-wrap mb-1'>
+          <a className={styles.contrastLink} href='http://stasheruxpuutnaijysjflsfqlymsgvmaid4qbsor3besh7fovfz46ad.onion' target='_blank' rel='noreferrer'>
+            onion
+          </a>
+        </small>
         <small className='d-flex justify-content-center align-items-center text-muted flex-wrap'>
           <a className={`${styles.contrastLink} d-flex align-items-center`} href='https://github.com/stashernews/stasher-news' target='_blank' rel='noreferrer'>
             source <Github width={20} height={20} className='mx-1' />
