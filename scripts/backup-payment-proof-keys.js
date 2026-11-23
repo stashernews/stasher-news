@@ -17,8 +17,8 @@
 // (scripts/backup-master-key.sh + the offsite masterkey leg are a DIFFERENT
 // escrow): the operator must choose this TX escrow's location, prove the
 // offsite leg actually transports AND decrypts it, and establish
-// retention/decryptability before protected writers are enabled. See
-// docs/ops/rewards-payment-proofs.md.
+// retention/decryptability before protected writers are enabled. See the
+// internal rewards-payment-proofs runbook.
 //
 // Secrecy and integrity mechanics:
 //   - the backup document exists ONLY in memory and reaches gpg ONLY via

@@ -1,5 +1,5 @@
-# Onion mirror overlay — the 5th file in the live chain (runbook:
-# docs/onion-mirror.md). Attach on key day ONLY, after the vanity keys are
+# Onion mirror overlay — the 5th file in the live chain (internal
+# runbook). Attach on key day ONLY, after the vanity keys are
 # staged into the onion_tordata volume: tor mints a random address if the
 # HiddenServiceDir is empty at first start.
 #   docker compose -f docker-compose.yml -f docker-compose.volumes.yml \
@@ -25,7 +25,7 @@ services:
     # circuit degradation is tor-side and restarting this container cannot
     # fix it (2026-11-17: ~26h false-unhealthy while inbound traffic was
     # served fine). True end-to-end needs an external onion-ping; the manual
-    # SOCKS fetch stays in docs/onion-mirror.md section 8 for diagnostics.
+    # SOCKS fetch stays in the internal onion-mirror runbook section 8 for diagnostics.
     healthcheck:
       test: ["CMD", "curl", "-sf", "http://127.0.0.1:8081/api/health"]
       interval: 1m
@@ -47,7 +47,7 @@ services:
   # Onion-Location header in Caddyfile.prod. ':?' fails loudly if unset.
   caddy:
     environment:
-      - ONION_HOST=${ONION_HOST:?set ONION_HOST (the mirror's .onion address, no scheme) — see docs/onion-mirror.md}
+      - ONION_HOST=${ONION_HOST:?set ONION_HOST (the mirror's .onion address, no scheme) — see the onion-mirror runbook}
 
   # extends the base app service: the login redirect allowlist compares
   # absolute callbacks against the mirror origin (lib/safe-url.js
@@ -55,7 +55,7 @@ services:
   # source as caddy. Attaching this overlay recreates the app on key day.
   app:
     environment:
-      - ONION_HOST=${ONION_HOST:?set ONION_HOST (the mirror's .onion address, no scheme) — see docs/onion-mirror.md}
+      - ONION_HOST=${ONION_HOST:?set ONION_HOST (the mirror's .onion address, no scheme) — see the onion-mirror runbook}
 
   # LOCAL-ONLY vanity miner. Profile-gated so a plain `up` (VPS included)
   # can never start it. Runs on a workstation, never the VPS (domains-caddy

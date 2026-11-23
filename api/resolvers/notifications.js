@@ -277,7 +277,7 @@ export default {
       }
 
       // The author's own post was disqualified from the contributor pool by an
-      // operator (docs/ops/rewards-contributor-disqualification.md). Shows the
+      // operator (internal rewards-contributor-disqualification runbook). Shows the
       // reason, never who decided it. Not gated by noteEarning: it is a notice
       // about their content, not income.
       queries.push(

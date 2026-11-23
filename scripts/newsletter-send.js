@@ -11,7 +11,7 @@
 // atomic against a concurrent campaign job / second operator run, and the
 // cadence check stops weeks of accumulated drafts being released back to back.
 //
-// VPS: use the loader-wrapped compose-run form from docs/ops/newsletter-runbook.md.
+// VPS: use the loader-wrapped compose-run form from the internal newsletter runbook.
 
 import { PrismaClient } from '@prisma/client'
 import { sendBroadcast } from '@/lib/newsletter'

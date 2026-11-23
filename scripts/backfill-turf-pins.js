@@ -1,6 +1,6 @@
 // One-time legacy pin backfill. Stop all app/worker writers; run --check
 // before --apply. Mapping JSON: { "itemId": "canonicalTurfName" }.
-// Cutover, blockers and rollback: docs/ops/turf-pin-cutover.md.
+// Cutover, blockers and rollback: internal turf-pin-cutover runbook.
 
 import { PrismaClient } from '@prisma/client'
 import { readFile } from 'node:fs/promises'

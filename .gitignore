@@ -107,6 +107,7 @@ ADMIN-GUIDE.md
 /.media-runtime/
 
 # dev docs (kept locally in ~/Stasher-local/ops-docs)
+docs/onion-mirror.md
 docs/plans/
 docs/specs/
 docs/future/

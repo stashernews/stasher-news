@@ -6,7 +6,7 @@
 //     scripts/newsletter-preview.js
 //   ... --days 14 --site https://stasher.news --out /tmp/newsletter-preview.html
 //
-// VPS: use the loader-wrapped compose-run form from docs/ops/newsletter-runbook.md.
+// VPS: use the loader-wrapped compose-run form from the internal newsletter runbook.
 // Reads no secrets (no decryption, no Resend call) and prints no addresses.
 
 import { writeFile } from 'node:fs/promises'

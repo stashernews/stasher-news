@@ -8,7 +8,7 @@
 //   docker exec -w /app app npx tsx --tsconfig jsconfig.json \
 //     scripts/newsletter-sync.js --apply
 //
-// VPS: use the loader-wrapped compose-run form from docs/ops/newsletter-runbook.md
+// VPS: use the loader-wrapped compose-run form from the internal newsletter runbook
 // (bare docker exec does not inherit the SOPS loader's exported secrets).
 //
 // Addresses are never printed. Output is counts only. Idempotent: re-running

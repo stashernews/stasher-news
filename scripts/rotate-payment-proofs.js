@@ -19,7 +19,7 @@
 // NEVER passes, accepts or prints key material: there is no key argument, the
 // registry is read from the loader-exported env, and nothing is ever generated
 // to stdout. Provisioning a new version is an operator edit of the SOPS env
-// (see docs/ops/rewards-payment-proofs.md) — not this script's job. Output is
+// (see the internal rewards-payment-proofs runbook) — not this script's job. Output is
 // fixed labels, counts, version numbers, proof/journal ids and fixed issue
 // codes only. Exit codes: 0 clean, 1 usage/config refusal, 2 completed with
 // reported issues/conflicts, 3 unexpected failure (fixed generic label; raw
