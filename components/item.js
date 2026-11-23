@@ -29,6 +29,7 @@ import Boost from './boost-button'
 import MoneroWallRatingBadge from './monero-wall-rating-badge'
 import { useMe } from './me'
 import { SearchText } from './text'
+import { CreatorRewardIcon, CreatorRewardLabel } from './creator-reward'
 
 export function onItemClick (e, router, item) {
   const viewedAt = commentsViewedAt(item.id)
@@ -142,6 +143,7 @@ export default function Item ({
             >
               {item.searchTitle ? <SearchTitle title={item.searchTitle} /> : item.title}
               {item.pollCost && <PollIndicator item={item} />}
+              <CreatorRewardIcon reward={item.creatorReward} />
               {item.bounty > 0 &&
                 <span className={styles.icon}>
                   <ActionTooltip notForm overlayText={`${piconerosToMXmr(BigInt(item.bounty) * 1000n)} ${item.bountyPaidTo?.length ? ' paid' : ' bounty'}`}>
@@ -166,6 +168,7 @@ export default function Item ({
             pinPosition={pinPosition}
             {...props}
           />
+          {full && <CreatorRewardLabel reward={item.creatorReward} />}
           {!full && embed?.provider === 'youtube' && <Embed src={item.url} {...embed} />}
           {!full && !noMedia && <CardMedia item={item} onClick={(e) => onItemClick(e, router, item)} />}
           {belowTitle}

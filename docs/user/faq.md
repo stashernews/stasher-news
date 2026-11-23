@@ -70,9 +70,9 @@ To earn XMR via [tips](#tips) from fellow stashers peer-to-peer, you need to [at
 
 Stashers can also earn XMR via weekly rewards. Stasher News distributes a share of the revenue it collects from posting and comment fees, turf fees, paid boosts and tips to wallet-less authors (plus all downvotes and donations) back to the stashers who curated the best content of the week: the tippers of the top-ranked posts and comments. Distribution happens every Monday at 00:00 UTC, and payouts are sent on-chain to your attached wallet.
 
-**3. Contributor rewards**
+**3. Creator rewards**
 
-Authors can earn too. Contributor rewards set aside a share of the weekly rewards budget for the best original text posts and posts with your own uploaded media. The budget and qualifying requirements can change, and rewards depend on available funds. See [How do contributor rewards work?](#how-do-contributor-rewards-work) for the rules. The [rewards page](/rewards) shows contributor rewards when enabled and clearly labels shadow mode, where results are recorded but nothing is paid.
+Authors can earn too. Creator rewards set aside a share of the weekly rewards budget for the best original text posts and posts with your own uploaded media. The budget and qualifying requirements can change, and rewards depend on available funds. See [How do creator rewards work?](#how-do-creator-rewards-work) for the rules. The [rewards page](/rewards) shows creator rewards when enabled and clearly labels shadow mode, where results are recorded but nothing is paid.
 
 **4. Referrals**
 
@@ -86,13 +86,13 @@ Founding a turf is the last way to put XMR to work, though it is not a recommend
 
 ---
 
-### How do contributor rewards work?
+### How do creator rewards work?
 
-Contributor rewards recognize original text posts and posts with your own uploaded media. Link posts, polls and bounties aren't eligible. You need an attached wallet, and your account must meet the minimum age requirement when you post.
+Creator rewards recognize original text posts and posts with your own uploaded media. Link posts, polls and bounties aren't eligible. You need an attached wallet, and your account must meet the minimum age requirement when you post.
 
 Posts need qualifying tips from enough trusted stashers during their tip window. Trusted tips and discussion determine which posts rank highest. Limits on individual tippers help prevent a single large tip from deciding the result. Post length can affect the reward amount, but it does not decide who wins. Each author's best qualifying post competes for the available places. Plagiarized or wholesale AI-generated posts are disqualified.
 
-Posts are assessed after their tip windows close, so rewards do not arrive immediately after posting. In active mode, awards are included in the weekly distribution. In shadow mode, rankings are recorded without payments. The [rewards page](/rewards) shows the mode and recorded results when contributor rewards are enabled. Qualifying requirements, award limits and budget settings may be adjusted.
+Posts are assessed after their tip windows close, so rewards do not arrive immediately after posting. In active mode, awards are included in the weekly distribution. In shadow mode, rankings are recorded without payments. The [rewards page](/rewards) shows the mode and recorded results when creator rewards are enabled. Winning posts carry a gold quill, and the [creator rewards archive](/rewards/creators) lists every past winner. Qualifying requirements, award limits and budget settings may be adjusted.
 
 Scores aren't published. Focus on writing something worth reading rather than chasing a number.
 

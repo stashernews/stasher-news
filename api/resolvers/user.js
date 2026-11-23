@@ -19,6 +19,7 @@ import { GqlAuthenticationError, GqlAuthorizationError, GqlInputError } from '@/
 import { processCrop } from '@/lib/imgproxy'
 import { payInTypesSql } from '../payIn/lib/sql'
 import { Prisma } from '@prisma/client'
+import { countCreatorRewards } from '@/lib/creatorRewards'
 import { enabledAuthMethods } from '@/lib/authProviderEnv'
 import { authMethodLinks } from '@/lib/authMethods'
 import { phraseFingerprint } from '@/lib/recoveryPhrase'
@@ -1220,6 +1221,13 @@ export default {
         FROM "Streak" WHERE "userId" = ${user.id}
         AND type = 'FLAME'`
       return max
+    },
+    creatorRewards: async (user, args, { models, me }) => {
+      if (user.hideBadges && (!me || me.id !== user.id)) {
+        return null
+      }
+
+      return await countCreatorRewards(models, user.id)
     },
     isContributor: async (user, args, { me }) => {
       // lazy init contributors only once

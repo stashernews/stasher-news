@@ -29,6 +29,7 @@ import GithubIcon from '@/svgs/github-fill.svg'
 import TwitterIcon from '@/svgs/twitter-fill.svg'
 import { UNKNOWN_LINK_REL } from '@/lib/constants'
 import ItemPopover from './item-popover'
+import { CreatorRewardShowcase } from './creator-reward'
 
 const MEDIA_URL = process.env.NEXT_PUBLIC_MEDIA_URL || `https://${process.env.NEXT_PUBLIC_MEDIA_DOMAIN}`
 
@@ -36,8 +37,9 @@ export default function UserHeader ({ user }) {
   const router = useRouter()
 
   const pathParts = router.asPath.split('/')
-  const activeKey = pathParts[2] === 'territories' ? 'territories' : pathParts.length === 2 ? 'bio' : 'items'
+  const activeKey = ['territories', 'rewarded'].includes(pathParts[2]) ? pathParts[2] : pathParts.length === 2 ? 'bio' : 'items'
   const showTerritoriesTab = activeKey === 'territories' || user.nterritories > 0
+  const showRewardedTab = activeKey === 'rewarded' || user.optional.creatorRewards > 0
 
   return (
     <>
@@ -66,6 +68,13 @@ export default function UserHeader ({ user }) {
                 unitSingular: 'turf',
                 unitPlural: 'turfs'
               })}
+            </Nav.Link>
+          </Nav.Item>
+        )}
+        {showRewardedTab && (
+          <Nav.Item>
+            <Nav.Link as={Link} href={'/' + user.name + '/rewarded'} eventKey='rewarded'>
+              {user.optional.creatorRewards == null ? 'rewarded' : `${user.optional.creatorRewards} rewarded`}
             </Nav.Link>
           </Nav.Item>
         )}
@@ -271,14 +280,17 @@ function HeaderHeader ({ user }) {
               )
             : <span>never</span>}
           </small>
-          {user.optional.maxStreak !== null &&
-            <div className={styles.bestFlame}>
-              {user.optional.bestFlameTier != null &&
-                <FlameLevel tier={user.optional.bestFlameTier} height={56} label='highest flame reached' />}
-              <small className='text-muted' title='longest streak'>
-                <b className='text-reset'>{user.optional.maxStreak}</b> {user.optional.maxStreak === 1 ? 'day' : 'days'}
-              </small>
-            </div>}
+          <div className={styles.showcases}>
+            {user.optional.maxStreak !== null &&
+              <div className={styles.bestFlame}>
+                {user.optional.bestFlameTier != null &&
+                  <FlameLevel tier={user.optional.bestFlameTier} height={56} label='highest flame reached' />}
+                <small className='text-muted' title='longest streak'>
+                  <b className='text-reset'>{user.optional.maxStreak}</b> {user.optional.maxStreak === 1 ? 'day' : 'days'}
+                </small>
+              </div>}
+            <CreatorRewardShowcase user={user} />
+          </div>
           {user.optional.isContributor &&
             <small className='text-muted d-flex align-items-center'>
               <CodeIcon className='me-1' height={16} width={16} /> verified stasher.news contributor

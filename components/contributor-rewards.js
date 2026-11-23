@@ -1,6 +1,8 @@
 import Link from 'next/link'
 import { piconerosToMXmr } from '@/lib/format'
 import { contributorSectionModel } from '@/lib/contributorPoolCopy'
+import { CreatorQuill } from './creator-reward'
+import styles from './creator-reward.module.css'
 
 function ItemLink ({ item }) {
   return (
@@ -10,18 +12,22 @@ function ItemLink ({ item }) {
   )
 }
 
-// Contributor rewards on /rewards. Hidden when the mode is OFF.
+// Creator rewards (the contributor pool) on /rewards. Hidden when the mode is OFF.
 export default function ContributorRewards ({ pool }) {
   const model = contributorSectionModel(pool)
   if (!model) return null
 
   return (
     <div className='my-3 text-center'>
-      <h5 className='text-muted'>Contributor rewards</h5>
+      <h5 className='text-muted'>Creator rewards</h5>
       <p className='text-muted mb-1'>{model.intro}</p>
       <p className='text-muted'>
         <small>
-          <Link href='/faq#how-do-contributor-rewards-work' className='text-info'>how contributor rewards work</Link>
+          <Link href='/faq#how-do-creator-rewards-work' className='text-info'>how creator rewards work</Link>
+          <span className='mx-2'>·</span>
+          <Link href='/rewards/creators' className={styles.archiveLink}>
+            <CreatorQuill size={14} /> past winners archive
+          </Link>
         </small>
       </p>
       {model.candidates.length > 0 && (

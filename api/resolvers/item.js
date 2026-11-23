@@ -1213,6 +1213,10 @@ export default {
 
   Item: {
     excerpt: excerptResolver,
+    creatorReward: async (item, args, { creatorRewardLoader }) => {
+      if (item.parentId != null || !creatorRewardLoader) return null
+      return await creatorRewardLoader.load(Number(item.id))
+    },
     text: async (item, args, ctx) => {
       if (item.parentId != null) {
         // Monerowall-covered discussion: a locked viewer gets no comment text

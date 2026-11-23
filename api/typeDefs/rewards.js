@@ -7,6 +7,31 @@ export default gql`
     curatorBudget: CuratorBudget!
     contributorPool: ContributorPool!
     rewardsPoolHealth: RewardsPoolHealth!
+    creatorRewards(name: String, cursor: String): CreatorRewards!
+  }
+
+  # A post's latest awarded creator (contributor pool) reward. weekStart is the
+  # UTC Monday of the week the post was published.
+  type CreatorReward {
+    rank: Int!
+    weekStart: Date!
+  }
+
+  # windowStart/windowEnd: the run's scoring window, posts created in
+  # [windowStart, windowEnd). awardedAt: the distribution's period end (the
+  # run that awarded it; its transfers may still be sending).
+  type CreatorRewardWin {
+    rank: Int!
+    weekStart: Date!
+    windowStart: Date!
+    windowEnd: Date!
+    awardedAt: Date!
+    item: Item
+  }
+
+  type CreatorRewards {
+    cursor: String
+    wins: [CreatorRewardWin!]!
   }
 
   # Public pool health. The reserve is never published (a large advertised

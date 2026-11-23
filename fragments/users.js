@@ -196,6 +196,7 @@ export const USER_FIELDS = gql`
       maxStreak
       bestFlameTier
       isContributor
+      creatorRewards
       githubId
       nostrAuthPubkey
       twitterId
@@ -365,3 +366,25 @@ export const MY_SUBSCRIBED_SUBS = gql`
     }
   }
 `
+
+export const USER_WITH_CREATOR_REWARDS = gql`
+  ${USER_FIELDS}
+  ${ITEM_FIELDS}
+  query UserWithCreatorRewards($name: String!, $cursor: String) {
+    user(name: $name) {
+      ...UserFields
+    }
+    creatorRewards(name: $name, cursor: $cursor) {
+      cursor
+      wins {
+        rank
+        weekStart
+        windowStart
+        windowEnd
+        awardedAt
+        item {
+          ...ItemFields
+        }
+      }
+    }
+  }`

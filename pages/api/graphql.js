@@ -17,6 +17,7 @@ import { lexicalStateLoader } from '@/lib/lexical/server/loader'
 import { createMoneroWallLoader, createRootItemLoader } from '@/lib/monero-wall/loader'
 import { createMoneroWallRatingLoader } from '@/lib/monero-wall/rating-loader'
 import { createUserLoader, createSubLoader } from '@/api/loaders'
+import { createCreatorRewardLoader } from '@/lib/creatorRewards'
 import { lwsClient } from '@/api/monero/lwsClient'
 import { rateLimit } from '@/lib/rate-limit'
 import { clientIp } from '@/lib/client-ip'
@@ -104,6 +105,7 @@ const apolloHandler = startServerAndCreateNextHandler(apolloServer, {
       lexicalStateLoader: lexicalStateLoader({ me, userLoader, models }),
       moneroWallLoader,
       rootItemLoader: createRootItemLoader({ models }),
+      creatorRewardLoader: createCreatorRewardLoader(models),
       moneroWallRatingLoader: createMoneroWallRatingLoader({ models, me, moneroWallLoader })
     }
   }

@@ -1,5 +1,5 @@
 import gql from 'graphql-tag'
-import { ITEM_FULL_FIELDS } from './items'
+import { ITEM_FIELDS, ITEM_FULL_FIELDS } from './items'
 
 export const REWARDS = gql`
   query rewards($when: String) {
@@ -35,6 +35,24 @@ export const ME_REWARDS = gql`
         item {
           ...ItemFullFields
           text
+        }
+      }
+    }
+  }`
+
+export const CREATOR_REWARDS = gql`
+  ${ITEM_FIELDS}
+  query creatorRewards($name: String, $cursor: String) {
+    creatorRewards(name: $name, cursor: $cursor) {
+      cursor
+      wins {
+        rank
+        weekStart
+        windowStart
+        windowEnd
+        awardedAt
+        item {
+          ...ItemFields
         }
       }
     }

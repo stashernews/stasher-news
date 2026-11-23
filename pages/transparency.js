@@ -379,10 +379,10 @@ export default function Transparency ({ ssrData }) {
                           </div>
                           {d.contributorPoolMode != null && d.contributorPoolMode !== 'OFF' && (
                             <div className='d-flex flex-wrap justify-content-between align-items-start ms-2 mt-1'>
-                              <Stat label='Contributor mode' value={d.contributorPoolMode} sub={d.contributorPoolMode === 'SHADOW' ? 'recorded, nothing paid' : undefined} />
-                              <Stat label='Contributor target' value={xmrOrDash(d.contributorTargetPiconeros)} />
-                              <Stat label='Contributor budget' value={xmrOrDash(d.contributorBudgetPiconeros)} sub='applied' />
-                              <Stat label='Contributor paid' value={xmrOrDash(d.contributorDistributedPiconeros)} />
+                              <Stat label='Creator mode' value={d.contributorPoolMode} sub={d.contributorPoolMode === 'SHADOW' ? 'recorded, nothing paid' : undefined} />
+                              <Stat label='Creator target' value={xmrOrDash(d.contributorTargetPiconeros)} />
+                              <Stat label='Creator budget' value={xmrOrDash(d.contributorBudgetPiconeros)} sub='applied' />
+                              <Stat label='Creator amount awarded' value={xmrOrDash(d.contributorDistributedPiconeros)} />
                             </div>
                           )}
                           {(d.breakerTripped || makeup > 0n) && (

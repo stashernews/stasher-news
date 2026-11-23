@@ -242,6 +242,7 @@ export default gql`
     hasWallet: Boolean
     maxStreak: Int
     isContributor: Boolean
+    creatorRewards: Int
     githubId: String
     twitterId: String
     nostrAuthPubkey: String

@@ -8,6 +8,10 @@ export const ITEM_FIELDS = gql`
   fragment ItemFields on Item {
     id
     parentId
+    creatorReward {
+      rank
+      weekStart
+    }
     createdAt
     deletedAt
     title

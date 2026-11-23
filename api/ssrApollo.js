@@ -19,6 +19,7 @@ import { lexicalStateLoader } from '@/lib/lexical/server/loader'
 import { createMoneroWallLoader, createRootItemLoader } from '@/lib/monero-wall/loader'
 import { createMoneroWallRatingLoader } from '@/lib/monero-wall/rating-loader'
 import { createUserLoader, createSubLoader } from '@/api/loaders'
+import { createCreatorRewardLoader } from '@/lib/creatorRewards'
 import { getDomainBranding, SN_MAIN_DOMAIN } from '@/lib/domains'
 import { lwsClient } from './monero/lwsClient'
 import { logWarn, logError } from '@/lib/logger'
@@ -54,6 +55,7 @@ export default async function getSSRApolloClient ({ req, res, me = null }) {
           lexicalStateLoader: lexicalStateLoader({ me: viewer, userLoader, models }),
           moneroWallLoader,
           rootItemLoader: createRootItemLoader({ models }),
+          creatorRewardLoader: createCreatorRewardLoader(models),
           moneroWallRatingLoader: createMoneroWallRatingLoader({ models, me: viewer, moneroWallLoader })
         }
       })()

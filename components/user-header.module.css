@@ -46,6 +46,12 @@
     color: var(--bs-light);
     border-radius: 0 .25rem 0 0;
 }
+.showcases {
+  display: flex;
+  align-items: flex-end;
+  gap: 24px;
+}
+
 .bestFlame {
   margin: 8px 0 0 -7px;
   display: flex;

@@ -139,6 +139,7 @@ export default gql`
 
   type Item {
     id: ID!
+    creatorReward: CreatorReward
     createdAt: Date!
     updatedAt: Date!
     deletedAt: Date

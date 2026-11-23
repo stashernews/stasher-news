@@ -305,7 +305,7 @@ function EarnNotification ({ n }) {
         </NoteHeader>
         {n.sources &&
           <div style={{ fontSize: '80%', color: 'var(--theme-grey)' }}>
-            {n.sources.posts > 0 && <span>{piconerosToMXmr(BigInt(n.sources.posts))} for original posts (contributor rewards)</span>}
+            {n.sources.posts > 0 && <span>{piconerosToMXmr(BigInt(n.sources.posts))} for original posts (creator rewards)</span>}
             {n.sources.comments > 0 && <span>{n.sources.posts > 0 && ' \\ '}{piconerosToMXmr(BigInt(n.sources.comments))} for top comments</span>}
             {n.sources.tipPosts > 0 && <span>{(n.sources.comments > 0 || n.sources.posts > 0) && ' \\ '}{piconerosToMXmr(BigInt(n.sources.tipPosts))} for tipping top posts early</span>}
             {n.sources.tipComments > 0 && <span>{(n.sources.comments > 0 || n.sources.posts > 0 || n.sources.tipPosts > 0) && ' \\ '}{piconerosToMXmr(BigInt(n.sources.tipComments))} for tipping top comments early</span>}
@@ -696,7 +696,7 @@ const DISQUALIFIED_REASONS = {
   PLAGIARISM: 'it appears to be copied from another source',
   AI_GENERATED: 'it appears to be AI-generated',
   RULES: 'it does not follow the site rules',
-  OTHER: 'it does not meet the contributor rules'
+  OTHER: 'it does not meet the creator reward rules'
 }
 
 function ContributorDisqualified ({ n }) {
@@ -704,7 +704,7 @@ function ContributorDisqualified ({ n }) {
   return (
     <>
       <NoteHeader color='warning'>
-        this post is not eligible for contributor rewards{why ? `: ${why}` : ''}
+        this post is not eligible for creator rewards{why ? `: ${why}` : ''}
       </NoteHeader>
       <NoteItem item={n.item} />
     </>

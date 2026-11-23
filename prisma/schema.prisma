@@ -479,6 +479,7 @@ model Earn {
   @@index([createdAt, userId], map: "Earn.created_at_userId_index")
   @@index([userId], map: "Earn.userId_index")
   @@index([distributionId], map: "Earn.distributionId_index")
+  @@index([typeId, type], map: "Earn.typeId_type_index")
 }
 
 model Invite {

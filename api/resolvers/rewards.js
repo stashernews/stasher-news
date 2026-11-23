@@ -1,5 +1,7 @@
 import { amountSchema, validateSchema } from '@/lib/validate'
-import { getItem } from './item'
+import { getItem, getItemsById } from './item'
+import { decodeCursor, LIMIT, nextCursorEncoded } from '@/lib/cursor'
+import { attachCreatorRewardItems, listCreatorRewards } from '@/lib/creatorRewards'
 import { GqlInputError } from '@/lib/error'
 import pay from '../payIn'
 import { getNextRewardsPool, readNextRewardsPool, rewardsFromInflow } from '@/lib/rewardsPool'
@@ -508,6 +510,18 @@ export default {
       await getCachedCuratorBudget(models),
     rewardsPoolHealth: async (parent, args, { models }) =>
       await getCachedPoolHealth(models),
+    creatorRewards: async (parent, { name, cursor }, { me, models }) => {
+      const decoded = decodeCursor(cursor)
+      let userId = null
+      if (name) {
+        const user = await models.user.findUnique({ where: { name }, select: { id: true } })
+        if (!user) return { cursor: null, wins: [] }
+        userId = user.id
+      }
+      const rows = await listCreatorRewards(models, { userId, offset: decoded.offset, limit: LIMIT })
+      const wins = await attachCreatorRewardItems(rows, ids => getItemsById(ids, { me, models }))
+      return { cursor: rows.length === LIMIT ? nextCursorEncoded(decoded) : null, wins }
+    },
     meRewards: async (parent, { when }, { me, models }) => {
       if (!me) {
         return null
