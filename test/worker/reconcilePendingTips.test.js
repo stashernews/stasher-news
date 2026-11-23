@@ -288,9 +288,9 @@ test('expires a PENDING tip with no matching payment after PENDING_EXPIRY_MS (->
   expect(expiredWhere).toEqual({ id: 2n, state: 'PENDING' })
 })
 
-test('expires a PENDING tip older than 2h (PENDING_EXPIRY_MS default)', async () => {
-  // 3 hours is past the 2h default, so the unpaid invoice expires.
-  const expiredDate = new Date(Date.now() - (3 * 60 * 60 * 1000))
+test('expires a PENDING tip older than 6h (PENDING_EXPIRY_MS default)', async () => {
+  // 7 hours is past the 6h default, so the unpaid invoice expires.
+  const expiredDate = new Date(Date.now() - (7 * 60 * 60 * 1000))
   const t = tip({ id: 5n, detectedAt: expiredDate })
   const account = { id: 7, address: 'ADDR', status: 'ACTIVE', viewKey: {} }
   const lws = { getAddressTxs: async () => ({ transactions: [], blockchain_height: 110, scanned_block_height: 110 }) }
@@ -311,11 +311,11 @@ test('expires a PENDING tip older than 2h (PENDING_EXPIRY_MS default)', async ()
 
 const HOUR_MS = 60 * 60 * 1000
 test.each([
-  ['the lws scan lags the chain tip', { scanned: 100, chainAgeMs: 0, tipAgeMs: 3 * HOUR_MS, expired: 0 }],
-  ['the chain tip is stale (monerod unreachable)', { scanned: 110, chainAgeMs: 20 * 60_000, tipAgeMs: 3 * HOUR_MS, expired: 0 }],
-  ['lws reports no scanned height', { scanned: undefined, chainAgeMs: 0, tipAgeMs: 3 * HOUR_MS, expired: 0 }],
+  ['the lws scan lags the chain tip', { scanned: 100, chainAgeMs: 0, tipAgeMs: 7 * HOUR_MS, expired: 0 }],
+  ['the chain tip is stale (monerod unreachable)', { scanned: 110, chainAgeMs: 20 * 60_000, tipAgeMs: 7 * HOUR_MS, expired: 0 }],
+  ['lws reports no scanned height', { scanned: undefined, chainAgeMs: 0, tipAgeMs: 7 * HOUR_MS, expired: 0 }],
   ['the scan lags but the tip is past the 24h backstop', { scanned: 100, chainAgeMs: 0, tipAgeMs: 25 * HOUR_MS, expired: 1 }]
-])('an unpaid tip past 2h stays PENDING while nonpayment is unproven: %s', async (_, c) => {
+])('an unpaid tip past 6h stays PENDING while nonpayment is unproven: %s', async (_, c) => {
   const t = tip({ id: 70n, detectedAt: new Date(Date.now() - c.tipAgeMs) })
   const account = { id: 7, address: 'ADDR', status: 'ACTIVE', viewKey: {}, subaddresses: [] }
   const lws = { getAddressTxs: async () => ({ transactions: [], blockchain_height: 110, scanned_block_height: c.scanned }) }
@@ -468,7 +468,7 @@ test('a normal recovered tip still detects (exclusion check passes it through)',
 })
 
 test('does NOT alert on a large pool of unpaid young tips (cry-wolf regression pin)', async () => {
-  // 12 abandoned checkouts past reconcile age but inside the 2h expiry window:
+  // 12 abandoned checkouts past reconcile age but inside the 6h expiry window:
   // nothing on chain, so nothing is recovered — no alert may fire.
   const t = tips(12)
   const account = { id: 7, address: 'ADDR', status: 'ACTIVE', viewKey: {}, subaddresses: [] }
@@ -532,7 +532,7 @@ test('fires a critical alert when a large batch of tips is recovered (webhook ou
 test('run counters tick monero_tips_recovered_total / monero_tips_expired_total', async () => {
   moneroTipsRecoveredTotal.reset()
   moneroTipsExpiredTotal.reset()
-  // One recoverable tip + one unpaid tip past the 2h expiry window
+  // One recoverable tip + one unpaid tip past the 6h expiry window
   // (unpaid = its paymentId is absent from the lws scan).
   const t = [
     tip({ id: 20n }),
