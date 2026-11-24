@@ -92,7 +92,7 @@ Creator rewards recognize original text posts and posts with your own uploaded m
 
 Posts need qualifying tips from enough trusted stashers during their tip window. Trusted tips and discussion determine which posts rank highest. Limits on individual tippers help prevent a single large tip from deciding the result. Post length can affect the reward amount, but it does not decide who wins. Each author's best qualifying post competes for the available places. Plagiarized or wholesale AI-generated posts are disqualified.
 
-Posts are assessed after their tip windows close, so rewards do not arrive immediately after posting. In active mode, awards are included in the weekly distribution. In shadow mode, rankings are recorded without payments. The [rewards page](/rewards) shows the mode and recorded results when creator rewards are enabled. Winning posts carry a gold quill, and the [creator rewards archive](/rewards/creators) lists every past winner. Qualifying requirements, award limits and budget settings may be adjusted.
+Posts are assessed after their tip windows close, so rewards do not arrive immediately after posting. In active mode, awards are included in the weekly distribution. Winning posts carry a gold quill, and the [creator rewards archive](/rewards/creators) lists every past winner. Qualifying requirements, award limits and budget settings may be adjusted.
 
 Scores aren't published. Focus on writing something worth reading rather than chasing a number.
 
