@@ -16,9 +16,9 @@ import {
   readTrustWeighting
 } from '@/worker/curatorBudget'
 import { budgetMinTipPiconeros, resolveCuratorShareConfig, resolveExcludedCuratorIds } from '@/worker/curatorShares'
-import { resolveContributorPoolConfig } from '@/lib/contributorPool'
 import { nextUtcWeekStart } from '@/lib/utcWeek'
-import { decideContributorMode, selectContributorCandidates, selectContributorWinners, prepareContributorRun } from '@/worker/contributorPoolRun'
+import { decideContributorMode, selectContributorWinners, prepareContributorRun } from '@/worker/contributorPoolRun'
+import { readContributorDecision, selectNextContributorRun } from '@/lib/contributorNextRun'
 import { isSerializationFailure, withSavepoint } from '@/lib/rewardsPlanning'
 
 const DAY_MS = 24 * 60 * 60 * 1000
@@ -358,22 +358,9 @@ function lastContributorRun (row) {
   }
 }
 
-async function readContributorMode (models) {
-  const config = await models.platformFeeConfig.findUnique({ where: { id: 1 } })
-  const resolved = resolveContributorPoolConfig(config)
-  let mode = resolved.ok ? resolved.mode : 'OFF'
-  // ACTIVE only pays while the curator budget is ACTIVE too; otherwise the run
-  // behaves as SHADOW (a planning fallback on the day cannot be known here).
-  if (mode === 'ACTIVE') {
-    const curator = resolveCuratorBudgetConfig(config)
-    if (!curator.ok || curator.mode !== 'ACTIVE') mode = 'SHADOW'
-  }
-  return { config, resolved, mode }
-}
-
 async function loadContributorPool (models) {
-  const { config, resolved, mode } = await readContributorMode(models)
-  if (mode === 'OFF') return { mode, lastRun: null, candidates: [] }
+  const decision = await readContributorDecision(models)
+  if (decision.effectiveMode === 'OFF') return { mode: 'OFF', lastRun: null, candidates: [] }
 
   const row = await models.rewardDistribution.findFirst({
     where: { contributorPoolMode: { in: ['SHADOW', 'ACTIVE'] } },
@@ -383,16 +370,12 @@ async function loadContributorPool (models) {
   let candidates = []
   try {
     // Heavy read on a public page: cached for CONTRIBUTOR_POOL_STALE_MS.
-    const selection = await selectContributorCandidates(models, {
-      weekStart: nextMondayUtc(),
-      decision: { configuredMode: resolved.mode, effectiveMode: mode, resolved },
-      excludedCuratorIds: resolveExcludedCuratorIds(config.distributionExcludedCuratorIds)
-    })
+    const selection = await selectNextContributorRun(models, decision)
     candidates = selection.winners.map((w, i) => ({ rank: i + 1, itemId: w.itemId }))
   } catch (err) {
     logError({ err: err?.message }, 'rewards: contributor candidates unavailable')
   }
-  return { mode, lastRun: lastContributorRun(row), candidates }
+  return { mode: decision.effectiveMode, lastRun: lastContributorRun(row), candidates }
 }
 
 // `lastRun` and `candidates` resolve concurrently: share one refresh in flight.
@@ -503,7 +486,7 @@ export default {
     // Cheap on purpose (one config row): the post form asks only for the mode.
     // lastRun and candidates are resolved lazily and cached below.
     contributorPool: async (parent, args, { models }) =>
-      ({ mode: (await readContributorMode(models)).mode }),
+      ({ mode: (await readContributorDecision(models)).effectiveMode }),
     rewards: async (parent, { when }, { models }) =>
       when ? await getRewards(when, models) : await getCachedActiveRewards(10000, models),
     curatorBudget: async (parent, args, { models }) =>
