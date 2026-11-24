@@ -13,6 +13,7 @@ import { adminTreasury } from '@/lib/admin/treasury'
 import { GraphQLScalarType } from 'graphql'
 import { readContributorPost, readDisqualifiedContributorPosts, setContributorEligibility } from '@/lib/admin/contributor-eligibility'
 import { readContributorRuns, readContributorSnapshot } from '@/lib/admin/contributor-snapshots'
+import { readContributorNextRun } from '@/lib/admin/contributor-next-run'
 
 export { adminEnvironment }
 
@@ -38,6 +39,7 @@ export default {
     adminContributorRuns: (_, args, { models }) => readContributorRuns(models, args),
     adminDisqualifiedContributorPosts: (_, args, { models }) => readDisqualifiedContributorPosts(models, args),
     adminContributorSnapshot: (_, { id }, { models }) => readContributorSnapshot(models, id),
+    adminContributorNextRun: (_, args, { models }) => readContributorNextRun(models),
     adminOverview: (_, args, { models }) => adminOverview(models),
     adminTreasury: (_, args, { models }) => adminTreasury(models),
     adminSections: async (_, args, { models }) => {

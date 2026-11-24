@@ -19,6 +19,14 @@ export const CONTRIBUTOR_SNAPSHOT = gql`query ContributorSnapshot($id: Int!) {
     posts { itemId authorId title authorName available turf rank qualifies tippers trustedTippers trustedTipperAccounts { id name } base breadth commenters commentMultiplier score words lengthMultiplier weight rawShare share trims { rule piconeros } }
   }
 }`
+export const CONTRIBUTOR_NEXT_RUN = gql`query ContributorNextRun {
+  adminContributorNextRun {
+    mode configuredMode windowStart windowEnd catchUpWeeks
+    candidates eligible qualifying nearMisses warnings
+    exclusions { reason count }
+    posts { itemId authorId title authorName available turf rank qualifies tippers trustedTippers base breadth commenters commentMultiplier score words lengthMultiplier weight rawShare share trims { rule piconeros } trustedTipperAccounts { id name } }
+  }
+}`
 export const SET_CONTRIBUTOR_ELIGIBILITY = gql`mutation SetContributorEligibility($id: Int!, $expectedVersion: String!, $disqualified: Boolean!, $disqualificationReason: AdminContributorReason, $note: String, $notifyAuthor: Boolean!, $reason: String!) {
   adminSetContributorEligibility(id: $id, expectedVersion: $expectedVersion, disqualified: $disqualified, disqualificationReason: $disqualificationReason, note: $note, notifyAuthor: $notifyAuthor, reason: $reason) { applyId applied alertDelivered error }
 }`

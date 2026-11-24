@@ -41,11 +41,20 @@ export default gql`
     funding: AdminContributorFunding, allocation: AdminContributorAllocation
     appliedBudget: String, distributedAmount: String, posts: [AdminContributorScoredPost!]!
   }
+  type AdminContributorNextRun {
+    mode: String!, configuredMode: String!
+    windowStart: String, windowEnd: String, catchUpWeeks: Int
+    candidates: Int, eligible: Int, qualifying: Int, nearMisses: Int
+    exclusions: [AdminContributorExclusion!]!
+    warnings: [String!]!
+    posts: [AdminContributorScoredPost!]!
+  }
   extend type Query {
     adminContributorPost(id: Int!): AdminContributorPost
     adminContributorRuns(beforeId: Int): AdminContributorRunPage!
     adminDisqualifiedContributorPosts(after: String): AdminDisqualifiedContributorPage!
     adminContributorSnapshot(id: Int!): AdminContributorSnapshot
+    adminContributorNextRun: AdminContributorNextRun!
   }
   extend type Mutation {
     adminSetContributorEligibility(id: Int!, expectedVersion: String!, disqualified: Boolean!,

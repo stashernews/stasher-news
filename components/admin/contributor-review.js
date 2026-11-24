@@ -2,6 +2,7 @@ import { useCallback, useState } from 'react'
 import ContributorEligibility from './contributor-eligibility'
 import ContributorDisqualified from './contributor-disqualified'
 import ContributorSnapshots from './contributor-snapshots'
+import ContributorNextRun from './contributor-next-run'
 
 export default function ContributorReview ({ client, refreshRevision = 0, onCommitted, disabled, onActivityChange }) {
   const [selectedPostId, setSelectedPostId] = useState(null)
@@ -16,6 +17,7 @@ export default function ContributorReview ({ client, refreshRevision = 0, onComm
   return (
     <>
       <ContributorEligibility client={client} selectedPostId={selectedPostId} selectionRevision={selectionRevision} onCommitted={committed} disabled={disabled} onActivityChange={activity} />
+      <ContributorNextRun client={client} revision={`${refreshRevision}:${listRevision}`} onSelectPost={select} disabled={disabled || active} />
       <ContributorDisqualified client={client} onSelectPost={select} revision={`${refreshRevision}:${listRevision}`} disabled={disabled || active} />
       <ContributorSnapshots client={client} onSelectPost={select} revision={refreshRevision} disabled={disabled || active} />
     </>

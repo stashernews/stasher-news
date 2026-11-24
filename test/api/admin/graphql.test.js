@@ -76,6 +76,7 @@ test('the public GraphQL schema has none of the new admin queries or mutations',
 test.each([
   '{ adminContributorPost(id: 7) { note version } }',
   '{ adminContributorSnapshot(id: 7) { posts { score } } }',
+  '{ adminContributorNextRun { mode } }',
   'mutation { adminSetContributorEligibility(id: 7, expectedVersion: "x", disqualified: false, reason: "review") { applied } }',
   '{ contributorPool { candidates { score } } }',
   '{ contributorPool { candidates { trustedTipperAccounts { id name } } } }',

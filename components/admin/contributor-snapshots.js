@@ -7,7 +7,7 @@ const missing = value => value ?? 'Not recorded'
 const amount = value => value == null ? 'Not recorded' : piconerosToXmr(BigInt(value))
 const metricLabels = { tippers: 'Counting tippers', trustedTippers: 'Trusted tippers', base: 'Tip base after caps and downvotes', breadth: 'Breadth multiplier', commenters: 'Counted trusted commenters', commentMultiplier: 'Comment multiplier', score: 'Score', words: 'Effective words', lengthMultiplier: 'Length multiplier', weight: 'Payout weight' }
 
-function ScoringBreakdown ({ post, onSelectPost, disabled }) {
+export function ScoringBreakdown ({ post, onSelectPost, disabled }) {
   const accounts = post.trustedTipperAccounts
   return (
     <details>
