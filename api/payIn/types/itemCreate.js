@@ -117,9 +117,9 @@ export async function getInitial (models, args, { me }) {
   // piconeros=0 -> payInState=PAID; the post's VISIBILITY is gated independently by
   // Item.feeStatus (set in onBegin), which the rewardsWalletObserver flips PENDING_FEE ->
   // FEE_PAID when it observes the fee output.
-  // Comments are free within the daily freebie quota (1/day low-rep, 3/day
-  // established, +1 per quest completed today, +1 while the flame shows cycle
-  // day 3); beyond it each comment costs the flat comment fee (see below).
+  // Comments are free while the author has quota left: the weekly free reply
+  // plus any banked REPLY credits from daily ops and the flame ladder; beyond
+  // it each comment costs the flat comment fee (see below).
   const beneficiaries = []
   let uploadFeesPiconeros = 0n
   if (args.uploadIds?.length) {
@@ -171,10 +171,9 @@ export async function getInitial (models, args, { me }) {
   }
 
   if (args.parentId) {
-    // StasherNews comment fee: comments are free while the author has
-    // freebies left (1/day low-rep, 3/day established, +1 per quest completed
-    // today, +1 while the flame shows cycle day 3, resetting 00:00 UTC); beyond
-    // the quota each comment costs the flat comment fee (commentFeePiconeros,
+    // StasherNews comment fee: comments are free while the author has quota
+    // left (the weekly free reply plus any banked REPLY credits); beyond it
+    // each comment costs the flat comment fee (commentFeePiconeros,
     // the operator-tunable flat comment fee)
     // to the platform rewards wallet, observed by the rewardsWalletObserver like
     // the posting fee. The fee is FLAT — it never scales with the root post's

@@ -345,12 +345,15 @@ export default {
 
       if (meFull.noteQuests) {
         // Quest completions ride the bell (web push is optional/env-gated, so
-        // the bell is the durable surface); gated by the same setting.
+        // the bell is the durable surface); gated by the same setting. A day's
+        // two completions produce ONE entry, and only once the pair is clear:
+        // that is the confirmation that the day's single reply banked.
         queries.push(
-          `(SELECT id::text, created_at AS "sortTime", 0::INTEGER as "earnedPiconeros", 'QuestComplete' AS type
+          `(SELECT min(id)::text, max(created_at) AS "sortTime", 0::INTEGER as "earnedPiconeros", 'QuestComplete' AS type
           FROM "QuestCompletion"
           WHERE "userId" = $1
           AND created_at < $2
+          GROUP BY "day" HAVING count(*) >= 2
           ORDER BY "sortTime" DESC
           LIMIT ${LIMIT})`
         )

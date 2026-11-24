@@ -1,8 +1,8 @@
-import { MAX_BANKED_REPLIES, QUEST_REPLY_REWARDS } from '@/lib/quests'
+import { DAILY_OPS_REPLY_REWARD, MAX_BANKED_REPLIES } from '@/lib/quests'
 import { questDay } from '@/lib/questClock'
 import { resolveDraw } from '@/api/quests/draw'
 import { completionsFor } from '@/api/quests/completions'
-import { notifyFlameAdvanced, notifyQuestCompleted } from '@/lib/webPush'
+import { notifyDailyOpsCompleted, notifyFlameAdvanced } from '@/lib/webPush'
 import { advanceQuestStreak } from '@/worker/streak'
 import { lockRewardUser } from '@/api/quests/boost-credit'
 
@@ -11,15 +11,21 @@ import { lockRewardUser } from '@/api/quests/boost-credit'
 const LOOKBACK_MS = 10 * 60 * 1000
 const TRANSACTION_OPTIONS = { maxWait: 5000, timeout: 15000 }
 
-// Completion and flame-independent reply credits commit together. The user
-// lock serializes both the duplicate check and the existing reward cap.
+// Completion and the day's single reply credit commit together. The user lock
+// serializes the duplicate check, the cleared-day check, and the bank cap.
+// Nothing banks for a half-cleared day: the reward lands with the completion
+// that makes the pair.
 async function recordQuestCompletion ({ models, userId, day, quest }) {
   return await models.$transaction(async tx => {
-    if (!await lockRewardUser(tx, userId)) return false
+    if (!await lockRewardUser(tx, userId)) return null
     const completionKey = { userId, day: new Date(`${day}T00:00:00.000Z`), quest }
-    if (await tx.questCompletion.findUnique({ where: { userId_day_quest: completionKey } })) return false
+    if (await tx.questCompletion.findUnique({ where: { userId_day_quest: completionKey } })) return null
     await tx.questCompletion.create({ data: completionKey })
-    for (let i = 0; i < (QUEST_REPLY_REWARDS[quest] ?? 1); i++) {
+    const [{ count }] = await tx.$queryRaw`
+      SELECT count(*)::int AS count FROM "QuestCompletion"
+      WHERE "userId" = ${userId} AND day = ${completionKey.day}`
+    if (count < 2) return { cleared: false }
+    for (let i = 0; i < DAILY_OPS_REPLY_REWARD; i++) {
       await tx.$queryRaw`
         INSERT INTO "StreakReward" ("userId", "streakId", created_at, "grantedAt", "expiresAt", "type")
         SELECT ${userId},
@@ -31,7 +37,7 @@ async function recordQuestCompletion ({ models, userId, day, quest }) {
                WHERE r."userId" = ${userId} AND r."type" = 'REPLY'
                  AND r."consumedAt" IS NULL AND r."expiresAt" > now_utc()) < ${MAX_BANKED_REPLIES}`
     }
-    return true
+    return { cleared: true }
   }, TRANSACTION_OPTIONS)
 }
 
@@ -39,7 +45,8 @@ async function recordQuestCompletion ({ models, userId, day, quest }) {
  * Detect quest completions for today's draw and record them.
  * Candidates = users with a qualifying action in the lookback window; the
  * draw is deterministic, so no per-day state is needed for the check itself.
- * The insert is the idempotency guard AND the notification trigger.
+ * The insert is the idempotency guard; the completion that makes the pair is
+ * the reward and notification trigger.
  */
 export async function sweepQuestCompletions ({ models, now = new Date(), userIds } = {}) {
   const dayNow = questDay(now)
@@ -109,13 +116,14 @@ export async function sweepQuestCompletions ({ models, now = new Date(), userIds
     const done = await completionsFor(models, { userId, day, draw })
     for (const quest of [draw.upvote, draw.drawn]) {
       if (!done[quest]) continue
-      const recorded = await recordQuestCompletion({ models, userId, day, quest })
-      if (recorded) notifyQuestCompleted(userId, quest).catch(console.error)
+      const result = await recordQuestCompletion({ models, userId, day, quest })
+      if (result?.cleared) notifyDailyOpsCompleted(userId).catch(console.error)
     }
   }
 
-  // A crash here cannot lose banked quest credits: they already committed
-  // atomically with their completions, independently of flame advancement.
+  // A crash here cannot lose the day's banked reply: it already committed
+  // atomically with the completion that cleared the pair, independently of
+  // flame advancement.
   await advanceClearedDays({ models, days: [...new Set([...days, ...lateObserved.map(l => l.day)])], userIds })
 }
 

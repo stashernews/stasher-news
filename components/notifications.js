@@ -30,7 +30,7 @@ import { LongCountdown } from './countdown'
 import { nextBillingWithGrace } from '@/lib/territory'
 import { commentSubTreeRootId } from '@/lib/item'
 import { COPY } from '@/lib/rebrand-copy'
-import { FLAME_UP_COPY, questTitle, QUEST_REPLY_REWARDS } from '@/lib/quests'
+import { DAILY_OPS_COMPLETE_COPY, FLAME_UP_COPY } from '@/lib/quests'
 import LinkToContext from './link-to-context'
 import { Badge, Button } from 'react-bootstrap'
 import { useToast } from './toast'
@@ -268,14 +268,13 @@ function FlameDay ({ n }) {
   )
 }
 
-function QuestComplete ({ n }) {
-  const amount = QUEST_REPLY_REWARDS[n.quest] ?? 1
+function QuestComplete () {
   return (
     <div className='d-flex'>
       <div style={{ fontSize: '2.6rem', lineHeight: '40px', fontWeight: 700, color: '#fada5e', width: 40, textAlign: 'center' }}>!</div>
       <div className='ms-1 p-1'>
         <span className='fw-bold'>quest complete</span>
-        <div><small style={{ lineHeight: '140%', display: 'inline-block' }}>{questTitle(n.quest)} · +{amount} {amount === 1 ? 'reply' : 'replies'} banked</small></div>
+        <div><small style={{ lineHeight: '140%', display: 'inline-block' }}>{DAILY_OPS_COMPLETE_COPY}</small></div>
       </div>
     </div>
   )

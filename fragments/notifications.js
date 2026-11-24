@@ -86,7 +86,6 @@ export const NOTIFICATIONS = gql`
         ... on QuestComplete {
           id
           sortTime
-          quest
         }
         ... on FlameDay {
           id

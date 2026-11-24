@@ -1,13 +1,13 @@
 /* eslint-env jest */
 import { PrismaClient } from '@prisma/client'
 import { advanceQuestStreak, evaluateQuestStreaks } from '@/worker/streak'
-import { utcDay, QUEST, drawFor, FLAME_TOP_TIER, MAX_BANKED_BOOSTS } from '@/lib/quests'
+import { utcDay, QUEST, drawFor, FLAME_TOP_TIER, MAX_BANKED_BOOSTS, MAX_BANKED_POSTS, MAX_BANKED_REPLIES } from '@/lib/quests'
 import { sweepQuestCompletions } from '@/worker/quests'
 import { notifyShieldUsed, notifyFlameAdvanced } from '@/lib/webPush'
 
 jest.mock('../../lib/webPush', () => ({
   notifyFlameAdvanced: jest.fn(() => Promise.resolve()),
-  notifyQuestCompleted: jest.fn(() => Promise.resolve()),
+  notifyDailyOpsCompleted: jest.fn(() => Promise.resolve()),
   notifyShieldUsed: jest.fn(() => Promise.resolve()),
   notifyStreakLost: jest.fn(() => Promise.resolve())
 }))
@@ -153,12 +153,12 @@ test('a catch-up grant stops at the cap mid-loop and still advances the marker',
   const userId = await mkUser(10)
   await mkStreak(userId, { rewardLevel: 8, goldActive: true }) // marker lags two levels
   await prisma.streakReward.createMany({
-    data: Array.from({ length: 10 }, () => ({
+    data: Array.from({ length: MAX_BANKED_REPLIES }, () => ({
       userId, type: 'REPLY', expiresAt: new Date(Date.now() + 86_400_000)
     }))
   })
   await prisma.streakReward.createMany({
-    data: Array.from({ length: 5 }, () => ({
+    data: Array.from({ length: MAX_BANKED_POSTS }, () => ({
       userId, type: 'POST', expiresAt: new Date(Date.now() + 86_400_000)
     }))
   })
@@ -171,8 +171,8 @@ test('a catch-up grant stops at the cap mid-loop and still advances the marker',
   await evaluateQuestStreaks({ models: prisma })
   // the loop spans levels 9 (boost, held), 10 (reply, capped), 11 (goldflame):
   // every rung is suppressed, but the marker and the shield still move
-  expect(await prisma.streakReward.count({ where: { userId, type: 'REPLY' } })).toBe(10)
-  expect(await prisma.streakReward.count({ where: { userId, type: 'POST' } })).toBe(5)
+  expect(await prisma.streakReward.count({ where: { userId, type: 'REPLY' } })).toBe(MAX_BANKED_REPLIES)
+  expect(await prisma.streakReward.count({ where: { userId, type: 'POST' } })).toBe(MAX_BANKED_POSTS)
   expect(await prisma.streakReward.count({ where: { userId, type: 'BOOST' } })).toBe(MAX_BANKED_BOOSTS)
   const [s] = await prisma.streak.findMany({ where: { userId } })
   expect(s.rewardLevel).toBe(11)

@@ -340,6 +340,9 @@
 .stealth-rebrand .qm-nm { flex: 1; min-width: 0; font-size: 0.78rem; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .stealth-rebrand .qm-rw { flex: none; font-size: 0.68rem; color: var(--bs-primary); }
 .stealth-rebrand .qm-rw.completed { color: #6fd08c; font-weight: 600; }
+.stealth-rebrand .qm-rw.qm-pending { color: var(--stealth-muted); }
+.stealth-rebrand .qm-dayrw { font-size: 0.64rem; color: var(--stealth-muted); padding: 3px 0 1px 33px; }
+.stealth-rebrand .qm-dayrw b { color: var(--bs-primary); font-weight: 600; }
 .stealth-rebrand .qm-flame { margin-top: 7px; padding-top: 7px; border-top: 1px solid var(--stealth-border); }
 .stealth-rebrand .qm-flab { font-size: 0.64rem; letter-spacing: 0.1em; text-transform: uppercase; color: var(--bs-body-color); margin-bottom: 22px; }
 .stealth-rebrand .qm-flab b { color: var(--bs-primary); }

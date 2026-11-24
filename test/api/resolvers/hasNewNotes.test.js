@@ -54,14 +54,14 @@ function mkCtx ({ tripTable, noteQuests = true, streakRow } = {}) {
   }
 }
 
-test('a quest completion since lastChecked trips the bell', async () => {
+test('a cleared quest day since lastChecked trips the bell', async () => {
   await expect(hasNewNotes(null, {}, mkCtx({ tripTable: 'QuestCompletion' }))).resolves.toBe(true)
 })
 
 // M5 (2026-09-26 review): the bell must respect the same noteQuests setting
 // the notifications dropdown gates on — otherwise it rings for entries the
 // dropdown then hides.
-test('a quest completion is silent when noteQuests is off', async () => {
+test('a cleared quest day is silent when noteQuests is off', async () => {
   await expect(hasNewNotes(null, {}, mkCtx({ tripTable: 'QuestCompletion', noteQuests: false }))).resolves.toBe(false)
 })
 

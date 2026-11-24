@@ -1,5 +1,5 @@
 /* eslint-env jest */
-import { QUEST, QUEST_POOL, BOOST_QUEST_LAST_DAY, utcDay, drawFor, cycleDay, flamePosition, ladderRewardForLevel, flameTierForLevel, flameTierForWeek, flameUpTierForLevel, isFlameUpWeek, FLAME_TOP_TIER, ladderCopyFor, questTitle, QUEST_REPLY_REWARDS, MAX_BANKED_REPLIES, BOOST_CREDIT_PICONEROS, BOOST_CREDIT_EXPIRY_DAYS, MAX_BANKED_BOOSTS } from '@/lib/quests'
+import { QUEST, QUEST_POOL, BOOST_QUEST_LAST_DAY, utcDay, drawFor, cycleDay, flamePosition, ladderRewardForLevel, flameTierForLevel, flameTierForWeek, flameUpTierForLevel, isFlameUpWeek, FLAME_TOP_TIER, ladderCopyFor, questTitle, DAILY_OPS_REPLY_REWARD, DAILY_OPS_COMPLETE_COPY, MAX_BANKED_REPLIES, MAX_BANKED_POSTS, BOOST_CREDIT_PICONEROS, BOOST_CREDIT_EXPIRY_DAYS, MAX_BANKED_BOOSTS } from '@/lib/quests'
 
 // The first day the drawn quest can no longer be BOOST (the cutover itself).
 // Falls back to an ancient date so a missing constant fails assertions below
@@ -147,9 +147,11 @@ test('day 1 banks a reply at every week\'s restart, not just a run\'s first', ()
   expect(ladderRewardForLevel(15)).toBe('reply')
 })
 
-test('all quest completions reward one reply and the bank cap is ten', () => {
-  expect(Object.values(QUEST_REPLY_REWARDS)).toEqual([1, 1, 1, 1])
-  expect(MAX_BANKED_REPLIES).toBe(10)
+test('clearing both daily quests banks one reply; the bank caps are seven replies and three posts', () => {
+  expect(DAILY_OPS_REPLY_REWARD).toBe(1)
+  expect(DAILY_OPS_COMPLETE_COPY).toBe('Daily Ops quests complete! · +1 reply banked')
+  expect(MAX_BANKED_REPLIES).toBe(7)
+  expect(MAX_BANKED_POSTS).toBe(3)
 })
 
 test('rev 4 copy: the day 1 tooltip reads free reply, em-dash free', () => {

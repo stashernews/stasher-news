@@ -151,7 +151,7 @@ Badges next to a stasher's name signal activity:
 
 ### What are daily ops?
 
-Two quests are drawn every day at 00:00 UTC: the first is always "send an upvote" (the upvote arrow is a tip), and the second is one of: be the first responder to a post with no replies yet, or post or comment anywhere. Every completed daily quest banks one free reply credit. Clearing both quests advances your flame.
+Two quests are drawn every day at 00:00 UTC: the first is always "send an upvote" (the upvote arrow is a tip), and the second is one of: be the first responder to a post with no replies yet, or post or comment anywhere. Clearing both quests banks one free reply credit and advances your flame; a single completed quest banks nothing until the other is done.
 
 Clearing both quests keeps your flame alive. The flame runs in 7-day cycles, and every day you keep your flame alive earns perks for your account. Miss a day and the run ends, dropping you back to day 1, unless the golden flame shield is armed: the shield absorbs one missed day, your flame holds on as a regular flame, and the shield is gone until it arms again on a future cycle's day 4.
 
@@ -167,7 +167,7 @@ Days 2 and 6 of every week bank a boost credit worth 0.25 mXMR of ranking on you
 
 Every stasher gets one free reply per week (resetting every Monday at 00:00 UTC) and one free post per month. On top of that, daily ops bank extra reply and post credits you can spend later.
 
-You can bank up to 10 free replies and 5 free posts. Existing reply balances above 10 are kept in full; new grants pause until fewer than 10 unexpired, unused replies remain. Suppressed grants are not saved for later. Reply and post credits keep their existing one-month expiry, and your base free allowance is spent first. You can see your remaining replies and posts on your own profile page.
+You can bank up to 7 free replies and 3 free posts. Existing reply balances above 7 and post balances above 3 are kept in full; new grants pause until fewer than 7 replies or 3 posts remain unexpired and unused. Suppressed grants are not saved for later. Reply and post credits keep their existing one-month expiry, and your base free allowance is spent first. You can see your remaining replies and posts on your own profile page.
 
 ---
 

@@ -610,17 +610,20 @@ export default {
         return true
       }
 
-      // quest complete + flame day bell entries derive from quest completions
-      // — gated by the same noteQuests setting as the notifications list
+      // quest complete + flame day bell entries derive from cleared quest
+      // pairs — a half-cleared day has no entry, so it must not ring the bell.
+      // Gated by the same noteQuests setting as the notifications list
       // (api/resolvers/notifications.js), or the bell rings for entries the
-      // dropdown then hides (M5, 2026-09-26 review).
+      // dropdown then hides.
       if (user.noteQuests) {
         const [newQuest] = await models.$queryRaw`
           SELECT EXISTS(
-            SELECT *
-            FROM "QuestCompletion"
-            WHERE "QuestCompletion"."userId" = ${me.id}
-            AND "QuestCompletion"."created_at" > ${lastChecked})`
+            SELECT 1
+            FROM "QuestCompletion" q
+            WHERE q."userId" = ${me.id}
+              AND q."created_at" > ${lastChecked}
+              AND (SELECT count(*) FROM "QuestCompletion" c
+                   WHERE c."userId" = q."userId" AND c."day" = q."day") >= 2)`
         if (newQuest.exists) {
           foundNotes()
           return true

@@ -4,7 +4,7 @@ import { useMe } from './me'
 import { BadgeTooltip } from './badge'
 import FlameLevel from './flame-level'
 import { flameTierAccent } from '@/lib/flame-tiers'
-import { flameTierForWeek, isFlameUpWeek, ladderCopyFor, QUEST, QUEST_REPLY_REWARDS, questTitle } from '@/lib/quests'
+import { flameTierForWeek, isFlameUpWeek, ladderCopyFor, QUEST, questTitle } from '@/lib/quests'
 
 // Daily quests module. Rendered ONLY on the
 // viewer's own profile. Every flame day carries a
@@ -40,17 +40,21 @@ export default function QuestsModule () {
       <div className='qm-q'>
         <span className={classNames('qm-ic', p.questUpvoteComplete && 'on')}><UpArrow /></span>
         <span className='qm-nm'>send an upvote</span>
-        <span className={classNames('qm-rw', p.questUpvoteComplete && 'completed')}>
-          {p.questUpvoteComplete ? 'Completed!' : `Reward: ${replyReward(QUEST_REPLY_REWARDS[QUEST.UPVOTE])}`}
+        <span className={classNames('qm-rw', p.questUpvoteComplete ? 'completed' : 'qm-pending')}>
+          {p.questUpvoteComplete ? 'Completed!' : 'In progress'}
         </span>
       </div>
       <div className='qm-q'>
         <span className={classNames('qm-ic', p.questDrawnComplete && 'on')}><DrawnIcon type={p.questDrawnType} /></span>
         <span className='qm-nm'>{questTitle(p.questDrawnType)}</span>
-        <span className={classNames('qm-rw', p.questDrawnComplete && 'completed')}>
-          {p.questDrawnComplete ? 'Completed!' : `Reward: ${replyReward(QUEST_REPLY_REWARDS[p.questDrawnType] ?? 1)}`}
+        <span className={classNames('qm-rw', p.questDrawnComplete ? 'completed' : 'qm-pending')}>
+          {p.questDrawnComplete ? 'Completed!' : 'In progress'}
         </span>
       </div>
+
+      {!todayCleared && (
+        <div className='qm-dayrw'>clear both quests <b>· +1 reply</b></div>
+      )}
 
       <div className={classNames('qm-flame', gold && 'gold')} style={flameTierAccent(tier) ?? undefined}>
         <BadgeTooltip overlayText='the flame is earned by completing your daily ops. keep it alive to earn a perk every day.'>
@@ -111,10 +115,6 @@ export function markersFor (week) {
   if (isFlameUpWeek(week)) return { ...MARKERS_EVEN, 7: <FlameLevel tier={flameTierForWeek(week)} height={15} /> }
   return week % 2 === 1 ? MARKERS_ODD : MARKERS_EVEN
 }
-
-// Rev 4: every reward rung reads as an icon; the reward label derives from
-// the shared map so card, bell and push can never disagree.
-const replyReward = n => `+${n} ${n === 1 ? 'reply' : 'replies'}`
 
 const UpArrow = () => (
   <svg viewBox='0 0 24 24' fill='none' stroke='currentColor' strokeWidth='2.2' strokeLinecap='round' strokeLinejoin='round'><path d='M12 4l8 10h-5v6H9v-6H4z' /></svg>
