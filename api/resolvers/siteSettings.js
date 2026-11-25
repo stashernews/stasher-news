@@ -1,5 +1,6 @@
 import { getSiteSettings } from '@/lib/siteSettings'
 import { getCachedPlatformFeeConfig } from '@/api/monero/postingFee'
+import { isOnionOriginUrl } from '@/lib/safe-url'
 
 export default {
   Query: {
@@ -11,8 +12,10 @@ export default {
         'anonPostFeeMultiplier', 'anonCommentFeeMultiplier', 'itemSpamIntervalMinutes',
         'spamEscalationNumerator', 'spamEscalationDenominator'
       ]
+      const onionHost = process.env.ONION_HOST?.trim().toLowerCase()
       return {
         ...Object.fromEntries(keys.map(key => [key, settings[key]])),
+        onionHost: isOnionOriginUrl(`http://${onionHost}`, onionHost) ? onionHost : null,
         postingFeeFloorPiconeros: fees?.postingFeeFloorPiconeros ?? 1000000000n,
         commentFeePiconeros: fees?.commentFeePiconeros ?? 600000000n
       }

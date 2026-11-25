@@ -1,4 +1,5 @@
 import DataLoader from 'dataloader'
+import { getItemsById } from '@/api/resolvers/item'
 
 export function createUserLoader (models) {
   return new DataLoader(async (ids) => {
@@ -13,5 +14,14 @@ export function createSubLoader (models) {
     const subs = await models.sub.findMany({ where: { name: { in: [...names] } } })
     const subMap = new Map(subs.map(s => [s.name, s]))
     return names.map(name => subMap.get(name) || null)
+  })
+}
+
+// items as the viewer may see them, batched for quote cards across a feed
+export function createQuotedItemLoader ({ models, me }) {
+  return new DataLoader(async (ids) => {
+    const items = await getItemsById(ids, { me, models })
+    const itemMap = new Map(items.map(item => [Number(item.id), item]))
+    return ids.map(id => itemMap.get(Number(id)) || null)
   })
 }

@@ -55,6 +55,8 @@ import { alert } from '@/lib/alert'
 import { applySubFeeReceipt } from '@/api/monero/subFeeObservation'
 import { moneroUriAmountPiconeros } from '@/lib/format'
 
+process.env.NEXT_PUBLIC_URL ??= 'https://stasher.news'
+
 // itemUpdate.js statically imports @/lib/lexical/server/mentions (ESM-only
 // mdast-util-from-markdown) and @/api/resolvers/item (getItem), neither of
 // which getInitial exercises — stub both like payInItemCreate.test.js.
@@ -301,6 +303,37 @@ test('pay("ITEM_UPDATE", ...) returns the ITEM_CREATE payIn on the result item, 
   // the edit itself landed
   const item = await prisma.item.findUnique({ where: { id: itemId } })
   expect(item.text).toBe('edited body')
+})
+
+test('a URL-only edit refreshes an existing mention once when it becomes a quote', async () => {
+  const userId = await createUser()
+  const targetAuthorId = await createUser()
+  const { id: itemId } = await createRootPost(userId)
+  const { id: targetId } = await createRootPost(targetAuthorId)
+  const url = `${process.env.NEXT_PUBLIC_URL}/items/${targetId}`
+  const originalMention = await prisma.itemMention.create({
+    data: { referrerId: itemId, refereeId: targetId, createdAt: new Date('2026-01-01') }
+  })
+  getItem.mockResolvedValue({ id: itemId, payIn: null })
+
+  const quoteEdit = await pay('ITEM_UPDATE', { id: String(itemId), userId, url }, { me: { id: userId } })
+  created.payIns.push(quoteEdit.id)
+  const quotedPost = await prisma.item.findUnique({
+    where: { id: itemId },
+    include: { itemReferrers: true }
+  })
+  expect(quotedPost.url).toBe(url)
+  expect(quotedPost.itemReferrers).toEqual([
+    expect.objectContaining({ id: originalMention.id, refereeId: targetId, createdAt: quotedPost.updatedAt })
+  ])
+  expect(quotedPost.updatedAt).not.toEqual(originalMention.createdAt)
+
+  const titleEdit = await pay(
+    'ITEM_UPDATE', { id: String(itemId), userId, title: 'retitled quote', url }, { me: { id: userId } }
+  )
+  created.payIns.push(titleEdit.id)
+  const mention = await prisma.itemMention.findUnique({ where: { id: originalMention.id } })
+  expect(mention.createdAt).toEqual(quotedPost.updatedAt)
 })
 
 // --- fee-edit deferral: nothing attaches until the covering fee is observed ---

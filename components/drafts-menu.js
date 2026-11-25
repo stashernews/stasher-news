@@ -178,7 +178,9 @@ export default function DraftsMenu ({ type }) {
       // The replace remounts the form (post.js keys FormType on the draft id)
       // and prefills from the just-saved draft — values identical to the save.
       if (!loadedDraftId && saveData?.upsertDraft?.id != null) {
-        router.replace({ query: { ...router.query, draft: String(saveData.upsertDraft.id) } }, undefined, { shallow: true })
+        const query = { ...router.query, draft: String(saveData.upsertDraft.id) }
+        if (type === 'LINK') delete query.url
+        router.replace({ query }, undefined, { shallow: true })
       }
     } catch (err) {
       toaster.danger(err?.message ?? 'failed to save draft')

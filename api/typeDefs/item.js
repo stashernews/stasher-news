@@ -14,6 +14,7 @@ export default gql`
     item(id: ID!): Item
     pageTitleAndUnshorted(url: String!): TitleUnshorted
     dupes(url: String!): [Item!]
+    quotes(id: ID!, cursor: String, limit: Limit! = ${LIMIT}): Items
     related(cursor: String, title: String, id: ID, minMatch: String, limit: Limit! = ${LIMIT}): Items
     search(q: String, cursor: String, what: String, sort: String, when: String, from: String, to: String): Items
     itemRepetition(parentId: ID): Int!
@@ -150,6 +151,8 @@ export default gql`
     url: String
     searchText: String
     excerpt: String
+    quotedItem: Item
+    nquotes: Int!
     text: String
     lexicalState: String
     html: String

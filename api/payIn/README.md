@@ -259,6 +259,10 @@ re-attachable). `abandonFeeItems` purges unobserved pending rows after
 `FEE_ITEM_ABANDON_DAYS` and deletes their payIn, so a never-paid edit leaves the item
 untouched and its unattached upload is reaped by `deleteUnusedImages`.
 
+**Known, accepted quote behavior:** The quote target must be live when the edit
+is submitted. If the target is deleted before the fee is observed, the deferred
+edit can still apply and its quote card shows that the target was deleted.
+
 **ITEM_UPDATE turf-addition fees (R10, 2026-09-21):** an edit that ADDS turfs is
 priced exactly as creation would price them — the escalated platform posting
 floor for every added non-owned turf, with the turf-owner premium riding the

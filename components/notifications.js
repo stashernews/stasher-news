@@ -631,10 +631,15 @@ function Mention ({ n }) {
 }
 
 function ItemMention ({ n }) {
+  const { me } = useMe()
+  const quoted = n.item.quotedItem
+  const quotesMine = !!quoted && Number(quoted.user?.id) === Number(me?.id)
   return (
     <>
       <NoteHeader color='info'>
-        your item was mentioned in
+        {quotesMine
+          ? `@${n.item.user.name} quoted your ${quoted.parentId ? 'comment' : 'post'}`
+          : 'your item was mentioned in'}
       </NoteHeader>
       <NoteItem item={n.item} />
     </>

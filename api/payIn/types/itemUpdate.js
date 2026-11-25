@@ -4,9 +4,10 @@ import { GqlInputError } from '@/lib/error'
 import { alert } from '@/lib/alert'
 import { logWarn } from '@/lib/logger'
 import { uploadFees } from '../../resolvers/upload'
-import { getItemMentions, getMentions, performBotBehavior, getSubs } from '../lib/item'
+import { getItemMentions, withQuotedItemId, getMentions, performBotBehavior, getSubs } from '../lib/item'
 import { extractMentions } from '@/lib/lexical/server/mentions'
 import { canonicalizeItemText } from '@/lib/url'
+import { quotedItemId } from '@/lib/item'
 import { notifyItemMention, notifyMention } from '@/lib/webPush'
 import * as MEDIA_UPLOAD from './mediaUpload'
 import { getItem } from '@/api/resolvers/item'
@@ -195,7 +196,15 @@ export async function applyItemUpdate (tx, payIn, args) {
 
   const { userNames, itemIds } = textUnchanged ? { userNames: [], itemIds: [] } : extractMentions(data.text)
   const mentions = textUnchanged ? [] : await getMentions(tx, { names: userNames, userId: args.userId })
-  const itemMentions = textUnchanged ? [] : await getItemMentions(tx, { itemIds, userId: args.userId })
+  // item references come from the text and the quoted url, so a url-only
+  // edit reconciles them against the stored text
+  const referencesUnchanged = textUnchanged && (data.url === undefined || data.url === old.url)
+  const referencedItemIds = textUnchanged ? extractMentions(old.text).itemIds : itemIds
+  const nextUrl = data.url === undefined ? old.url : data.url
+  const quoteTarget = quotedItemId({ ...old, url: nextUrl, subNames: subNames ?? old.subNames })
+  const itemMentions = referencesUnchanged
+    ? []
+    : await getItemMentions(tx, { itemIds: withQuotedItemId(referencedItemIds, quoteTarget), userId: args.userId })
   const itemUploads = textUnchanged ? [] : uploadIds.map(id => ({ uploadId: id }))
 
   const newUploadIds = textUnchanged ? [] : difference(itemUploads, old.itemUploads, 'uploadId').map(({ uploadId }) => uploadId)
@@ -259,7 +268,7 @@ export async function applyItemUpdate (tx, payIn, args) {
     await lockTurfRows(tx, [...removedSubNames, ...addedSubNames])
     await clearItemTurfPins(tx, { id: parseInt(id), subNames: removedSubNames })
   }
-  await tx.item.update({
+  const updated = await tx.item.update({
     where: { id: parseInt(id) },
     data: {
       ...data,
@@ -305,7 +314,7 @@ export async function applyItemUpdate (tx, payIn, args) {
               data: difference(mentions, old.mentions)
             }
           },
-      itemReferrers: textUnchanged
+      itemReferrers: referencesUnchanged
         ? undefined
         : {
             deleteMany: {
@@ -317,6 +326,15 @@ export async function applyItemUpdate (tx, payIn, args) {
           }
     }
   })
+
+  if (quoteTarget && quoteTarget !== quotedItemId(old) && itemMentions.some(({ refereeId }) => refereeId === quoteTarget)) {
+    // A text mention may already own this row. Refresh its notification time
+    // so starting a quote is a new event even when no relation was added.
+    await tx.itemMention.updateMany({
+      where: { referrerId: updated.id, refereeId: quoteTarget },
+      data: { createdAt: updated.updatedAt }
+    })
+  }
 
   // propagate additional cost to ancestors if this is a comment with increased cost
   // NOTE: ancestors are ORDER BY id for consistent lock ordering to prevent deadlocks
@@ -418,6 +436,8 @@ export async function applyPendingItemUpdate (models, payIn) {
       }
     }
 
+    // Quote eligibility is checked at submission. If the target is deleted
+    // while the fee is pending, apply the accepted edit and show a deleted card.
     await applyItemUpdate(tx, payIn, args)
     return true
   }, { timeout: 10000 })
@@ -439,7 +459,8 @@ export async function onPaidSideEffects (models, payInId) {
       }
     }
   })
-  // compare timestamps to only notify if mention or item referral was just created to avoid duplicates on edits
+  if (item.feeStatus === 'PENDING_FEE' || item.deletedAt) return
+  // Only notify for mentions added or refreshed by the edit.
   for (const { userId, createdAt } of item.mentions) {
     if (item.updatedAt.getTime() !== createdAt.getTime()) continue
     notifyMention({ models, item, userId }).catch(console.error)

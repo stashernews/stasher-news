@@ -1,5 +1,12 @@
 import { DecoratorNode, $applyNodeReplacement } from 'lexical'
-import { parseItemUrl } from '@/lib/url'
+import { parseItemUrl, sameOriginHref } from '@/lib/url'
+
+function ItemMentionLink ({ nodeKey, href, text }) {
+  const { useSiteSettings } = require('@/components/site-settings')
+  const onionHost = useSiteSettings()?.onionHost
+  const MentionsComponent = require('@/components/editor/nodes/mentions').default
+  return <MentionsComponent nodeKey={nodeKey} href={sameOriginHref(href, { onionHost })} text={text} />
+}
 
 function $convertItemMentionElement (domNode) {
   const id = domNode.getAttribute('data-lexical-item-mention-id')
@@ -100,7 +107,7 @@ export class ItemMentionNode extends DecoratorNode {
     }
     wrapper.setAttribute('data-lexical-item-mention-id', this.__itemMentionId)
     const a = document.createElement('a')
-    a.setAttribute('href', this.__url)
+    a.setAttribute('href', sameOriginHref(this.__url))
     a.textContent = this.getDisplayText()
     wrapper.appendChild(a)
     return { element: wrapper }
@@ -129,13 +136,11 @@ export class ItemMentionNode extends DecoratorNode {
 
   decorate () {
     const ItemPopover = require('@/components/item-popover').default
-    const MentionsComponent = require('@/components/editor/nodes/mentions').default
     const id = this.__itemMentionId
-    const href = this.__url
     const text = this.getDisplayText()
     return (
       <ItemPopover id={id}>
-        <MentionsComponent nodeKey={this.getKey()} href={href} text={text} />
+        <ItemMentionLink nodeKey={this.getKey()} href={this.__url} text={text} />
       </ItemPopover>
     )
   }

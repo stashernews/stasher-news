@@ -29,7 +29,8 @@ export default function Delete ({ itemId, children, onDelete, type = 'post' }) {
             title: () => deleteItem.title,
             url: () => deleteItem.url,
             pollCost: () => deleteItem.pollCost,
-            deletedAt: () => deleteItem.deletedAt
+            deletedAt: () => deleteItem.deletedAt,
+            quotedItem: () => null
           },
           optimistic: true
         })

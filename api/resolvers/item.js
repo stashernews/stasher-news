@@ -1,4 +1,4 @@
-import { ensureProtocol, removeTracking, stripTrailingSlash } from '@/lib/url'
+import { ensureProtocol, removeTracking, stripTrailingSlash, parseQuoteUrl, quoteUrl } from '@/lib/url'
 import { snFetch } from '@/lib/fetch'
 import { decodeCursor, nextCursorEncoded } from '@/lib/cursor'
 import { getMetadata, metadataRuleSets } from 'page-metadata-parser'
@@ -14,7 +14,7 @@ import {
 import { unshorten } from '@/lib/unshorten'
 import { actSchema, bountySchema, commentSchema, discussionSchema, jobSchema, linkSchema, pollSchema, repostSchema, validateSchema } from '@/lib/validate'
 import { string } from '@/lib/yup'
-import { defaultCommentSort, isJob, deleteItemByAuthor } from '@/lib/item'
+import { canQuote, defaultCommentSort, isJob, quotedItemId, deleteItemByAuthor } from '@/lib/item'
 import { itemPostType } from '@/lib/subs'
 import { datePivot, whenRange } from '@/lib/time'
 import { uploadIdsFromText } from './upload'
@@ -63,6 +63,29 @@ export async function getItemsById (ids, { me, models }) {
   })
 
   return items.map(({ rank, ...item }) => item)
+}
+
+// Live link posts quoting an item, with the viewer's usual listing filters.
+// Quote urls are stored in one form, so matching the url finds them all,
+// self-quotes included. `params` are the caller's positional values, url first;
+// filter values bind after them.
+async function quotesQuery (ctx, { select, tail = '', params }) {
+  const { me } = ctx
+  const filters = sqlValueBinder(params.length)
+  const where = whereClause(
+    '"Item".url = $1',
+    '"Item"."parentId" IS NULL',
+    '(\'jobs\' = ANY("Item"."subNames")) IS NOT TRUE',
+    '"Item"."deletedAt" IS NULL',
+    activeOrMine(me),
+    muteClause(me),
+    me && `NOT EXISTS (SELECT 1 FROM "MuteSub" WHERE "MuteSub"."userId" = ${me.id} AND "MuteSub"."subName" = ANY("Item"."subNames"))`,
+    await filterClause(null, null, null, { ...ctx, bind: filters.bind })
+  )
+  return {
+    query: `${select} FROM "Item" ${payInJoinFilter(me)} ${where} ${tail}`,
+    values: [...params, ...filters.values]
+  }
 }
 
 const orderByClause = (by, me, models, type, sub) => {
@@ -780,6 +803,30 @@ export default {
 
       return res
     },
+    quotes: async (parent, { id, cursor, limit }, ctx) => {
+      const { me, models } = ctx
+      const itemId = Number(id)
+      if (!Number.isInteger(itemId) || itemId <= 0) return { cursor: null, items: [] }
+      const decodedCursor = decodeCursor(cursor)
+      const { query, values } = await quotesQuery(ctx, {
+        select: SELECT,
+        tail: `AND "Item".created_at <= $2
+          ORDER BY "Item".created_at DESC
+          OFFSET $3
+          LIMIT $4`,
+        params: [quoteUrl(itemId), decodedCursor.time, decodedCursor.offset, limit]
+      })
+      const items = await itemQueryWithMeta({
+        me,
+        models,
+        query,
+        orderBy: 'ORDER BY "Item"."createdAt" DESC'
+      }, ...values)
+      return {
+        cursor: items.length === limit ? nextCursorEncoded(decodedCursor, limit) : null,
+        items
+      }
+    },
     dupes: async (parent, { url }, { me, models }) => {
       const urlObj = new URL(ensureProtocol(url))
       let { hostname, pathname } = urlObj
@@ -985,6 +1032,17 @@ export default {
     },
     upsertLink: async (parent, { id, ...item }, ctx) => {
       const { me, models } = ctx
+      // quotes are stored in one url form, whichever link was pasted
+      const quotedId = parseQuoteUrl(ensureProtocol(item.url))
+      if (quotedId) {
+        item.url = quoteUrl(quotedId)
+        // an edit that keeps its quote stays valid after the quoted item is deleted
+        const old = id ? await models.item.findUnique({ where: { id: Number(id) }, select: { url: true } }) : null
+        if (parseQuoteUrl(old?.url) !== quotedId) {
+          const quoted = await getItem(parent, { id: quotedId }, ctx)
+          if (!canQuote(quoted)) throw new GqlInputError('that post or comment can\'t be quoted')
+        }
+      }
       await validateSchema(linkSchema, item, { models, me })
 
       if (id) {
@@ -1213,6 +1271,19 @@ export default {
 
   Item: {
     excerpt: excerptResolver,
+    quotedItem: async (item, args, { quotedItemLoader }) => {
+      const id = quotedItemId(item)
+      if (!id || !quotedItemLoader) return null
+      return await quotedItemLoader.load(id)
+    },
+    nquotes: async (item, args, ctx) => {
+      const { query, values } = await quotesQuery(ctx, {
+        select: 'SELECT count(*)::INTEGER AS count',
+        params: [quoteUrl(item.id)]
+      })
+      const [{ count }] = await ctx.models.$queryRawUnsafe(query, ...values)
+      return count
+    },
     creatorReward: async (item, args, { creatorRewardLoader }) => {
       if (item.parentId != null || !creatorRewardLoader) return null
       return await creatorRewardLoader.load(Number(item.id))

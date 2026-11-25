@@ -40,6 +40,7 @@ jest.mock(`${process.cwd()}/components/vote-column`, () => ({ __esModule: true, 
 jest.mock(`${process.cwd()}/components/upvote`, () => ({ __esModule: true, default: () => null }))
 jest.mock(`${process.cwd()}/components/boost-button`, () => ({ __esModule: true, default: () => null }))
 jest.mock(`${process.cwd()}/components/share`, () => ({ __esModule: true, default: () => null }))
+jest.mock(`${process.cwd()}/components/quote-button`, () => ({ __esModule: true, default: () => null, canQuote: () => true }))
 jest.mock(`${process.cwd()}/components/item-info`, () => ({ __esModule: true, default: () => null }))
 jest.mock(`${process.cwd()}/components/link-to-context`, () => ({ __esModule: true, default: ({ children }) => children }))
 jest.mock(`${process.cwd()}/components/comment-edit`, () => ({ __esModule: true, default: () => null }))

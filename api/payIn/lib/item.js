@@ -67,6 +67,11 @@ export async function getMentions (tx, { names, userId }) {
   return users.map(user => ({ userId: user.id }))
 }
 
+// item links found in a post's text, plus the item its url quotes
+export function withQuotedItemId (itemIds, quotedId) {
+  return quotedId ? [...new Set([...itemIds, quotedId])] : itemIds
+}
+
 export const getItemMentions = async (tx, { itemIds, userId }) => {
   if (!itemIds?.length) return []
 
