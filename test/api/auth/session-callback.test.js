@@ -1,6 +1,8 @@
 /* eslint-env jest */
 // A session token without an account id is the anonymous state: the session
 // callback reports no session.
+import { getServerSession } from 'next-auth/next'
+import { encode } from 'next-auth/jwt'
 import { getAuthOptions } from '@/pages/api/auth/[...nextauth]'
 
 // Same jest.mock seam set as test/lib/onion-auth-redirect.test.js: build
@@ -70,5 +72,63 @@ describe('auth session callback', () => {
   test('reports no session for a token without an account id', async () => {
     const result = await report({ anon: true, iat: 1700000000, exp: 1700300000 })
     expect(Object.keys(result)).toEqual([])
+  })
+})
+
+describe('a session token through the real session read', () => {
+  // Pages read the session with next-auth's getServerSession. These cases
+  // run the real thing: the real auth options, tokens minted by next-auth's
+  // own encoder, and plain request and response objects for it to wrap.
+  const SECRET = 'x'.repeat(32)
+  const SESSION_COOKIE = 'next-auth.session-token'
+  const previous = {}
+
+  beforeAll(() => {
+    // next-auth takes the secret and the site URL from the environment
+    // when a session is read
+    for (const key of ['NEXTAUTH_SECRET', 'NEXTAUTH_URL']) previous[key] = process.env[key]
+    process.env.NEXTAUTH_SECRET = SECRET
+    process.env.NEXTAUTH_URL = 'http://localhost:3000'
+  })
+
+  afterAll(() => {
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[key]
+      else process.env[key] = value
+    }
+  })
+
+  // the response methods next-auth's session read calls: it hands the
+  // cookies it issues back through them
+  const makeRes = () => {
+    const headers = new Map()
+    return {
+      getHeader: name => headers.get(String(name).toLowerCase()),
+      setHeader (name, value) { headers.set(String(name).toLowerCase(), value); return this }
+    }
+  }
+
+  // mint a token, send it as the session cookie and read it back
+  const read = async token => {
+    const req = { headers: {}, cookies: {} }
+    const res = makeRes()
+    // next-auth reads the session cookie under the name its options give it;
+    // left to itself it derives the name from the site URL (with a __Secure-
+    // prefix over https). Naming it here and sending the token under that
+    // same name keeps the request and the read in step.
+    const options = { ...getAuthOptions(req, res), cookies: { sessionToken: { name: SESSION_COOKIE } } }
+    req.cookies[options.cookies.sessionToken.name] = await encode({ token, secret: SECRET })
+    return getServerSession(req, res, options)
+  }
+
+  test('a session token without an account id gives no session', async () => {
+    await expect(read({ anon: true })).resolves.toBeNull()
+  })
+
+  // the control for the case above: the same request, carrying a token
+  // that names an account, is found and resolved
+  test('a session token with an account id still gives a session', async () => {
+    const session = await read({ id: 7, name: 'seven' })
+    expect(session.user.id).toBe(7)
   })
 })
