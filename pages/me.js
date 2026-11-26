@@ -7,7 +7,8 @@ export async function getServerSideProps ({ req, res }) {
   req = await multiAuthMiddleware(req, res)
   const session = await getServerSession(req, res, getAuthOptions(req))
   const user = session?.user
-  if (!user) return { redirect: { destination: '/', permanent: false } }
+  // an anonymous session token decodes without an account id
+  if (!user?.id) return { redirect: { destination: '/', permanent: false } }
 
   const me = await models.user.findUnique({ where: { id: user.id } })
   if (!me?.name) return { redirect: { destination: '/', permanent: false } }

@@ -10,10 +10,6 @@ import { PUBLIC_MEDIA_URL } from '../../lib/constants'
 import NoteIcon from '../../svgs/notification-4-fill.svg'
 import { useMe } from '../me'
 import { DISPLAY_FONT } from '@/lib/rebrand'
-import { COPY } from '@/lib/rebrand-copy'
-import { useServiceWorker } from '../serviceworker'
-import useCookie from '@/components/use-cookie'
-import { cookieOptions, MULTI_AUTH_ANON, MULTI_AUTH_POINTER } from '@/lib/auth'
 import Badges from '../badge'
 import SearchIcon from '../../svgs/search-line.svg'
 import classNames from 'classnames'
@@ -21,7 +17,7 @@ import { useHasNewNotes } from '../use-has-new-notes'
 import { useWalletIndicator } from '@/wallets/client/hooks'
 import SwitchAccountList, { useIsLurker } from '@/components/account'
 import { useShowModal } from '@/components/modal'
-import { ObstacleButtons } from '@/components/obstacle'
+import LogoutObstacle from './logout-obstacle'
 import { piconerosToMXmr } from '@/lib/format'
 import { useBranding } from '@/components/territory-branding'
 import { rememberFeedSort } from '@/lib/feed-sort'
@@ -259,44 +255,6 @@ export default function LoginButton ({ className, width }) {
     >
       login
     </Button>
-  )
-}
-
-function LogoutObstacle ({ onClose }) {
-  const { prepareAccountSwitch } = useServiceWorker()
-  const router = useRouter()
-  const [, setPointerCookie] = useCookie(MULTI_AUTH_POINTER)
-  const [error, setError] = useState(null)
-
-  const handleLogout = async () => {
-    // order is important because we need to be logged in to delete push subscription on server
-    try {
-      await prepareAccountSwitch()
-    } catch {
-      setError('Could not stop push notifications. Try logging out again.')
-      return
-    }
-    window.localStorage.removeItem('pushEnabled')
-
-    // switch to anon: we become unauthenticated but keep parked accounts
-    // resumable via /login
-    setPointerCookie(MULTI_AUTH_ANON, cookieOptions({ httpOnly: false }))
-    onClose()
-    // reload whatever page we're on to avoid any bugs
-    router.reload()
-  }
-
-  return (
-    <div className='text-center'>
-      <h4 className='mb-3'>{COPY.logoutConfirm}</h4>
-      {error && <p role='alert'>{error}</p>}
-      <ObstacleButtons
-        onClose={onClose}
-        onConfirm={handleLogout}
-        confirmText='logout'
-        confirmVariant='primary'
-      />
-    </div>
   )
 }
 
