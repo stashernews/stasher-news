@@ -246,6 +246,15 @@ export async function applyItemUpdate (tx, payIn, args) {
       delete data.moneroWallThresholdPiconeros
     }
   }
+  // A bounty's amount is escrow-backed and fixed once funding is in progress.
+  // A deferred edit re-enters here long after updateItem's own check ran, so
+  // re-check against the row loaded above and drop only the amount; the rest
+  // of the paid edit still applies.
+  if (data.bountyPiconeros !== undefined && old.bountyStatus !== 'UNFUNDED' &&
+      BigInt(data.bountyPiconeros) !== BigInt(old.bountyPiconeros)) {
+    logWarn('applyItemUpdate: bounty amount change dropped because funding is already in progress', { itemId: old.id })
+    delete data.bountyPiconeros
+  }
   // turfs actually removed by this edit lose their pins under the same locks
   // (Item already locked above; the union of added and removed turf rows is
   // locked in canonical order first so two opposite swaps cannot deadlock).
