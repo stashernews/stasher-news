@@ -14,9 +14,21 @@ import { verifyResendWebhook } from '@/lib/newsletter'
 
 export const config = { api: { bodyParser: false } }
 
+// provider deliveries are a few KiB; anything larger is not a provider event
+export const MAX_RAW_BODY_BYTES = 256 * 1024
+
+class BodyTooLargeError extends Error {}
+
 async function readRawBody (req) {
   const chunks = []
-  for await (const chunk of req) chunks.push(chunk)
+  let received = 0
+  // destroyOnReturn: false keeps the request intact when the loop stops early,
+  // so the 413 can still be sent to the caller
+  for await (const chunk of req.iterator({ destroyOnReturn: false })) {
+    received += chunk.length
+    if (received > MAX_RAW_BODY_BYTES) throw new BodyTooLargeError()
+    chunks.push(chunk)
+  }
   return Buffer.concat(chunks).toString('utf8')
 }
 
@@ -25,7 +37,16 @@ export async function handleResendWebhook (req, res, modelsArg) {
   const secret = process.env.RESEND_WEBHOOK_SECRET
   if (!secret) { logWarn('resendWebhook: RESEND_WEBHOOK_SECRET unset'); res.status(400).end(); return }
 
-  const rawBody = typeof req.body === 'string' ? req.body : await readRawBody(req)
+  let rawBody
+  try {
+    rawBody = typeof req.body === 'string' ? req.body : await readRawBody(req)
+  } catch (err) {
+    if (!(err instanceof BodyTooLargeError)) throw err
+    logWarn('resendWebhook: rejected', { reason: 'body-too-large' })
+    res.setHeader('Connection', 'close')
+    res.status(413).end()
+    return
+  }
   const { valid, event, reason } = verifyResendWebhook({
     rawBody, headers: req.headers, secret
   })
