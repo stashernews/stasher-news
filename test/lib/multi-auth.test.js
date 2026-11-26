@@ -171,4 +171,35 @@ describe('multi-auth cookie reset', () => {
       c.startsWith(`${auth.SESSION_COOKIE}=;`) && c.includes('Max-Age=0'))
     expect(sessionClear).toBeDefined()
   })
+
+  test('leaves the wiped state when the session token has no account id', async () => {
+    const auth = loadAuth()
+
+    // the suite's jwt module is a mock pair: the anonymous token is minted
+    // with its encode, and its decode is told what that token holds
+    const { encode, decode } = require('next-auth/jwt')
+    const anonSession = await encode({ token: { anon: true } })
+    decode.mockImplementation(async ({ token }) => {
+      if (token === anonSession) return { anon: true }
+      throw new Error('invalid token')
+    })
+
+    const req = makeReq({
+      [auth.MULTI_AUTH_LIST]: b64Encode([{ id: 7, name: 'parked' }]),
+      [auth.MULTI_AUTH_POINTER]: auth.MULTI_AUTH_ANON,
+      [auth.MULTI_AUTH_JWT(7)]: 'GARBAGE',
+      [auth.SESSION_COOKIE]: anonSession
+    })
+    const res = makeRes()
+
+    await auth.multiAuthMiddleware(req, res)
+
+    // every multi_auth cookie that came in is expired ...
+    for (const name of [auth.MULTI_AUTH_LIST, auth.MULTI_AUTH_POINTER, auth.MULTI_AUTH_JWT(7)]) {
+      expect(res.setCookies.find(c =>
+        c.startsWith(`${name}=;`) && c.includes('Max-Age=0'))).toBeDefined()
+    }
+    // ... and none is set again: there is no account to rebuild the list from
+    expect(res.setCookies.filter(c => /^(?:__Secure-)?multi_auth/.test(c) && !c.includes('Max-Age=0'))).toEqual([])
+  })
 })

@@ -171,6 +171,8 @@ function getCallbacks (req, res) {
     async session ({ session, token }) {
       // note: this function takes the current token (result of running jwt above)
       // and returns a new object session that's returned whenever get|use[Server]Session is called
+      // a token without an account id is the anonymous state: report no session
+      if (token && !token.id) return {}
       session.user.id = token.id
 
       return session

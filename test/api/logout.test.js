@@ -1,7 +1,9 @@
 /* eslint-env jest */
-// Logout ends the signed-in account's session in the browser: the session
-// cookie and that account's parked credential are expired and the account
-// leaves the list, so restoring the pointer cannot bring it back.
+// Logout ends the signed-in account's session in the browser: that account's
+// parked credential is expired and the account leaves the list, so restoring
+// the pointer cannot bring it back. The session cookie becomes an anonymous
+// token while other parked accounts remain, and is expired with everything
+// else when the last account leaves.
 jest.mock('next-auth/jwt', () => ({
   encode: jest.fn(),
   decode: jest.fn(),
@@ -40,11 +42,13 @@ describe('logout', () => {
     // the last header for a name is the one the browser ends up with
     const last = prefix => setCookies.filter(c => c.startsWith(prefix)).pop()
     const lastValue = prefix => setCookies.filter(c => c.startsWith(prefix) && !c.includes('Max-Age=0')).pop()
-    return { auth, status, setCookies, last, lastValue }
+    // the value of the last cookie set for a name, as the browser would read it
+    const lastValueOf = prefix => decodeURIComponent(last(prefix).slice(prefix.length).split(';')[0])
+    return { auth, status, setCookies, last, lastValue, lastValueOf, encode }
   }
 
   test('ends the signed-in account and keeps the other parked accounts', async () => {
-    const { auth, status, last, lastValue } = await run(auth => ({
+    const { auth, status, last, lastValue, lastValueOf, encode } = await run(auth => ({
       [auth.MULTI_AUTH_POINTER]: '42',
       [auth.MULTI_AUTH_LIST]: b64Encode([{ id: 7, name: 'parked' }, { id: 42, name: 'current' }]),
       [auth.MULTI_AUTH_JWT(7)]: 'jwt-7',
@@ -55,7 +59,8 @@ describe('logout', () => {
     // the session cookie becomes an anonymous token, not an expiry
     const sessionCookie = last(`${auth.SESSION_COOKIE}=`)
     expect(sessionCookie).not.toContain('Max-Age=0')
-    expect(sessionCookie).toContain('anon')
+    expect(lastValueOf(`${auth.SESSION_COOKIE}=`)).toBe('anon-{"anon":true}')
+    expect(encode).toHaveBeenCalledWith({ token: { anon: true }, secret: 'test-secret' })
     expect(last(`${auth.MULTI_AUTH_JWT(42)}=`)).toContain('Max-Age=0')
     expect(last(`${auth.MULTI_AUTH_JWT(7)}=`)).not.toContain('Max-Age=0')
     expect(last(`${auth.MULTI_AUTH_POINTER}=`)).toContain(`=${auth.MULTI_AUTH_ANON};`)

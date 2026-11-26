@@ -42,7 +42,7 @@ export default async function handler (req, res) {
     // honor multi auth cookie
     req = await multiAuthMiddleware(req, res)
     const sessionToken = await getToken({ req })
-    if (!sessionToken) {
+    if (!sessionToken?.id) {
       return handleNoSession(res, canonicalDomain, redirectUri)
     }
 
