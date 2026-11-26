@@ -12,9 +12,9 @@
 //     bountyWinnerCommentId, mirroring the payBounty claim transaction in
 //     api/resolvers/bounty.js:190-197 (single-writer domain; the api/ TIP
 //     payIn flow never writes it). -> retries ON.
-//   - territoryBilling (worker/territory.js:48 `nextStatus !== sub.status`;
-//     lapse path writes a terminal LAPSED/STOPPED so a re-run diverges):
-//     re-run safe -> retries ON.
+//   - territoryBilling (worker/territory.js status writes are conditional on
+//     the billing state the run read; lapse path writes a terminal
+//     LAPSED/STOPPED so a re-run diverges): re-run safe -> retries ON.
 //   - confirmFinalizer (worker/confirmFinalizer.js:91-94 conditional UPDATE
 //     ... WHERE state = 'DETECTED' inside a Serializable tx): claimed-CAS
 //     verified -> retries ON.
@@ -89,7 +89,9 @@ describe('territoryBilling self-requeue', () => {
       sub: {
         findUnique: async () => sub,
         update: async () => sub
-      }
+      },
+      // no other billing job is waiting for this sub
+      $queryRaw: async () => []
     }
     const { territoryBilling } = await import('@/worker/territory')
     await territoryBilling({ data: { subName: 'test-sub' }, boss, models })

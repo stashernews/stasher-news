@@ -10,6 +10,7 @@ import { PAY_IN_NOTIFICATION_TYPES, WALLET_RETRY_BEFORE_MS, WALLET_MAX_RETRIES }
 import { lexicalHTMLGenerator } from '@/lib/lexical/server/html'
 import { cycleDay, flameUpTierForLevel, utcDay } from '@/lib/quests'
 import { saveSubscription, deleteSubscription } from '@/api/pushSubscriptions'
+import { GIFT_NOTICES_SQL, userGift } from '@/lib/turfGift/gifts'
 
 const PAY_IN_NOTIFICATION_TYPES_SQL = PAY_IN_NOTIFICATION_TYPES.map(type => `'${type}'`).join(', ')
 
@@ -418,6 +419,8 @@ export default {
         LIMIT ${LIMIT})`
       )
 
+      queries.push(GIFT_NOTICES_SQL)
+
       const notifications = await models.$queryRawUnsafe(
         `SELECT id, "sortTime", "earnedPiconeros", type,
             "sortTime" AS "minSortTime"
@@ -555,6 +558,10 @@ export default {
   },
   JobChanged: {
     item: async (n, args, { models, me }) => getItem(n, { id: n.id }, { models, me })
+  },
+  TurfGiftNotice: {
+    kind: n => n.id.startsWith('remind-') ? 'REMINDER' : 'OPEN',
+    gift: async (n, args, { models, me }) => userGift(models, me.id, Number(n.id.split('-')[1]))
   },
   SubStatus: {
     sub: async (n, args, { models, me }) => getSub(n, { name: n.id }, { models, me })

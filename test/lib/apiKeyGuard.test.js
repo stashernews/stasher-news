@@ -10,7 +10,7 @@ const SENSITIVE = [
   'fundBounty', 'payBounty', 'reclaimBounty', 'rolloverBounty',
   'createInvite', 'revokeInvite', 'linkPhrase', 'createAuth',
   'transferTerritory', 'setDomain', 'retryPayIn', 'paySub',
-  'donateToRewards', 'pollVote', 'upsertSub', 'unarchiveTerritory',
+  'donateToRewards', 'pollVote', 'upsertSub', 'unarchiveTerritory', 'claimTurfGift',
   'savePushSubscription', 'deletePushSubscription', 'setPhoto', 'cropPhoto',
   'updateNoteId'
 ]

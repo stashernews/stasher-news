@@ -7,6 +7,7 @@ import { currentHash, readDrafts, sectionFromHash, sessionStore, writeDrafts } f
 import { Overview, Table, MaintenanceBanner, InviteCodes, AuditLog, Treasury } from './read-only'
 import styles from '@/styles/admin.module.css'
 import ContributorReview from './contributor-review'
+import GiftCampaigns from './gift-campaigns'
 
 export function Sidebar ({ sections, active, onSelect, changes }) {
   return (
@@ -115,6 +116,7 @@ export function AdminPanel () {
             {active === 'access' && <><Table rows={data.adminAccess} columns={[{ key: 'label', label: 'Check' }, { key: 'pass', label: 'Result', render: row => row.pass ? 'PASS' : 'FAIL / UNKNOWN' }, { key: 'detail', label: 'Detail' }, { key: 'checkedAt', label: 'Last check / UTC' }]} /><p>SSH hardening: key-only authentication, a passphrase or hardware-backed key, and no root login. Change account login methods separately, never through this panel.</p></>}
             {active === 'environment' && <Table rows={data.adminEnvironment} columns={[{ key: 'key', label: 'Name' }, { key: 'value', label: 'Effective value / presence' }, { key: 'source', label: 'Source' }, { key: 'help', label: 'Why read-only' }]} />}
             {active === 'audit' && <AuditLog key={data.adminOverview?.fetchedAt ?? 'initial'} initial={data.adminAudit} client={client} />}
+            {active === 'gifts' && <GiftCampaigns client={client} disabled={busy || review} />}
             {active === 'rewards' && <ContributorReview client={client} refreshRevision={refreshRevision} onCommitted={refresh} disabled={busy || review} onActivityChange={setContributorActive} />}
           </main>
         </div>

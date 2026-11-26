@@ -147,6 +147,8 @@ export default gql`
     goldFlame: Boolean!
     flameTier: Int
     turfDiscountHeld: Boolean!
+    "holds a turf gift voucher that can be claimed now"
+    turfGiftClaimable: Boolean!
 
     """
     the held flame boost credits (unconsumed, unexpired), earliest expiry first

@@ -623,7 +623,7 @@ function canAccessDomainSettings ({ sub, me }) {
 // cannot be created/unarchived without one; transfers require the transferee
 // to have one. Gated on TURF_OWNER_FEES so a merged-but-dormant deployment
 // keeps today's behavior.
-async function assertHasWallet (models, userId, message) {
+export async function assertHasWallet (models, userId, message) {
   if (!turfOwnerFeesEnabled()) return
   const account = await models.moneroAccount.findFirst({ where: { ownerUserId: userId } })
   if (!account) throw new GqlInputError(message)
@@ -633,7 +633,7 @@ async function assertHasWallet (models, userId, message) {
 // TURF_OWNER_FEES — ungated, a direct-GraphQL owner could raise fees with the
 // platform pocketing the premium. Force zero (never reject) so a dormant VPS
 // is byte-for-byte today's defaults.
-function zeroPremiumsIfDormant (data) {
+export function zeroPremiumsIfDormant (data) {
   if (turfOwnerFeesEnabled()) return
   data.postPremiumPiconeros = 0n
   data.commentPremiumPiconeros = 0n

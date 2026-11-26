@@ -1,9 +1,7 @@
-import { PAID_ACTION_PAYMENT_METHODS, TERRITORY_PERIOD_COST } from '@/lib/constants'
-import { nextBilling } from '@/lib/territory'
-import { initialTrust } from '../lib/territory'
+import { PAID_ACTION_PAYMENT_METHODS } from '@/lib/constants'
+import { createTerritory } from '../lib/territory'
 import { discountedTerritoryFee, territoryFeePiconeros } from '@/api/monero/territoryFee'
 import { createPlatformFeeLeg } from '@/api/monero/ownerFeeLeg'
-import { scheduleTerritoryBilling } from '../lib/scheduleTerritoryBilling'
 import { assertUploadsWithinFreeSize, throwOnExpiredUploads } from '@/api/resolvers/upload'
 
 // StasherNews territory creation. The founder pays a territory fee to
@@ -55,38 +53,13 @@ export async function getInitial (models, { billingType, name, uploadIds = [] },
 
 export async function onBegin (tx, payInId, { billingType, uploadIds, ...data }) {
   const payIn = await tx.payIn.findUnique({ where: { id: payInId } })
-  const billedLastAt = new Date()
-  const billPaidUntil = nextBilling(billedLastAt, billingType)
-
-  const sub = await tx.sub.create({
-    data: {
-      ...data,
-      billedLastAt,
-      billPaidUntil,
-      billingCost: TERRITORY_PERIOD_COST(billingType), // vestigial SN sats field
-      billingType,
-      billingStatus: 'PENDING_FEE',
-      billingPayInId: payInId,
-      rankingType: 'WOT',
-      userId: payIn.userId,
-      subPayIn: {
-        create: [{ payInId }]
-      },
-      SubSubscription: {
-        create: {
-          userId: payIn.userId
-        }
-      }
-    }
+  return await createTerritory(tx, {
+    data,
+    billingType,
+    userId: payIn.userId,
+    billingStatus: 'PENDING_FEE',
+    payInId
   })
-
-  await tx.userSubTrust.createMany({
-    data: await initialTrust(tx, { name: sub.name, userId: sub.userId })
-  })
-
-  await scheduleTerritoryBilling(tx, sub.name, sub.billPaidUntil)
-
-  return sub
 }
 
 export async function describe (models, payInId) {

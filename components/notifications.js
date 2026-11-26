@@ -38,6 +38,7 @@ import classNames from 'classnames'
 import { useMe } from './me'
 import { getFailedRetryPayIn, runManualRetry, useRetryPayIn } from './payIn/hooks/use-retry-pay-in'
 import { withActBump } from './item-act'
+import { giftPeriodPhrase } from '@/lib/turfGift/copy'
 import { isAutoRetryEligiblePayIn } from './payIn/hooks/use-auto-retry-pay-ins'
 import { isInvoiceSetupPending, toFailedPayIn } from '@/lib/pay-in'
 import { reconcileNotificationItemCounters } from '@/lib/apollo'
@@ -69,6 +70,7 @@ function Notification ({ n, fresh }) {
         (type === 'TerritoryTransfer' && <TerritoryTransfer n={n} />) ||
         (type === 'Reminder' && <Reminder n={n} />) ||
         (type === 'ContributorDisqualified' && <ContributorDisqualified n={n} />) ||
+        (type === 'TurfGiftNotice' && <TurfGiftNotice n={n} />) ||
         (type === 'PayInification' && (
           ((n.payIn.payInType === 'WITHDRAWAL' || n.payIn.payInType === 'AUTO_WITHDRAWAL') && <PayInWithdrawal n={n} />) ||
             <PayInFailed n={n} />
@@ -183,6 +185,7 @@ const defaultOnClick = n => {
   if (type === 'PayInification') return { href: `/transactions/${n.payIn.id}` }
   if (['Flame', 'NewVerified', 'QuestComplete', 'FlameDay'].includes(type)) return {}
   if (type === 'TerritoryTransfer') return { href: `/~${n.sub.name}` }
+  if (type === 'TurfGiftNotice') return { href: '/gift' }
 
   // Referral carries its source item, not n.item: without a href the row
   // renders in NotificationLayout's plain-div branch — no click target and no
@@ -696,6 +699,22 @@ const DISQUALIFIED_REASONS = {
   AI_GENERATED: 'it appears to be AI-generated',
   RULES: 'it does not follow the site rules',
   OTHER: 'it does not meet the creator reward rules'
+}
+
+function TurfGiftNotice ({ n }) {
+  if (!n.gift) return null
+  const { campaign } = n.gift
+  const deadline = new Date(campaign.expiresAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
+  return (
+    <div className='fw-bold text-success'>
+      {n.kind === 'REMINDER'
+        ? <>your {campaign.name.toLowerCase()} is still waiting: claim {giftPeriodPhrase(n.gift.billingType)} by {deadline}, or it expires</>
+        : <>{campaign.name}: {giftPeriodPhrase(n.gift.billingType)} for your turf</>}
+      <small className='text-muted d-block pb-1 fw-normal'>
+        {n.kind === 'REMINDER' ? 'click to claim it' : <>{campaign.message} Claim it by {deadline}.</>}
+      </small>
+    </div>
+  )
 }
 
 function ContributorDisqualified ({ n }) {

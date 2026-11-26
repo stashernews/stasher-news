@@ -5,8 +5,46 @@ import { nextBillingWithGrace } from '@/lib/territory'
 import { datePivot } from '@/lib/time'
 import { notifyTerritoryStatusChange } from '@/lib/webPush'
 
-export async function territoryBilling ({ data: { subName }, boss, models }) {
-  let sub = await models.sub.findUnique({
+// A run requeues the sub's next check unless another billing job is already
+// waiting for it (scheduleTerritoryBilling adds one when a payment moves the
+// paid-until date), so each sub keeps a single chain. A waiting job only
+// counts if pg-boss keeps it past its start.
+async function requeue (boss, models, subName, jobId, startAfter) {
+  const [waiting] = await models.$queryRaw`
+    SELECT 1 FROM pgboss.job
+    WHERE name = 'territoryBilling' AND state = 'created' AND keepuntil > startafter
+      AND data->>'subName' = ${subName} AND id::text <> ${String(jobId ?? '')}
+    LIMIT 1`
+  if (waiting) return
+  try {
+    await boss.send('territoryBilling', { subName }, { ...BOSS_RETRY, startAfter })
+  } catch (e) {
+    logError('territoryBilling requeue send failed', e)
+    alert('critical', 'territoryBilling requeue failed', `sub ${subName}: ${e.message}`, { dedupeKey: `territoryBilling-requeue-${subName}` })
+    throw e // rethrow so pg-boss retries THIS run and the chain survives
+  }
+}
+
+// Applies a status change only if the billing state this run read is still
+// current; a payment or gift that landed meanwhile wins, and the next check
+// sees it. Returns the updated sub, or null when it changed underneath.
+async function updateIfUnchanged (models, sub, data) {
+  const { count } = await models.sub.updateMany({
+    where: {
+      name: sub.name,
+      status: sub.status,
+      billingStatus: sub.billingStatus,
+      billingPayInId: sub.billingPayInId,
+      billPaidUntil: sub.billPaidUntil
+    },
+    data
+  })
+  if (!count) return null
+  return await models.sub.findUnique({ where: { name: sub.name }, include: { user: true } })
+}
+
+export async function territoryBilling ({ id: jobId, data: { subName }, boss, models }) {
+  const sub = await models.sub.findUnique({
     where: {
       name: subName
     },
@@ -26,32 +64,17 @@ export async function territoryBilling ({ data: { subName }, boss, models }) {
   if (sub.billingStatus === 'PENDING_FEE') {
     const anchor = sub.billPaidUntil || sub.billingPayIn?.createdAt
     if (anchor && datePivot(new Date(anchor), { days: TERRITORY_GRACE_DAYS }) < new Date()) {
-      sub = await models.sub.update({
-        where: { name: subName },
-        data: { billingStatus: 'LAPSED', status: 'STOPPED', statusUpdatedAt: new Date() },
-        include: { user: true }
-      })
-      await notifyTerritoryStatusChange({ sub })
+      const lapsed = await updateIfUnchanged(models, sub,
+        { billingStatus: 'LAPSED', status: 'STOPPED', statusUpdatedAt: new Date() })
+      if (lapsed) await notifyTerritoryStatusChange({ sub: lapsed })
     }
-    try {
-      await boss.send('territoryBilling', { subName }, { ...BOSS_RETRY, startAfter: datePivot(new Date(), { days: 1 }) })
-    } catch (e) {
-      logError('territoryBilling requeue send failed', e)
-      alert('critical', 'territoryBilling requeue failed', `sub ${subName}: ${e.message}`, { dedupeKey: `territoryBilling-requeue-${subName}` })
-      throw e // rethrow so pg-boss retries THIS run and the chain survives
-    }
+    await requeue(boss, models, subName, jobId, datePivot(new Date(), { days: 1 }))
     return
   }
 
   // Paid up: nothing to do until the next billing boundary — one-shot, no daily churn.
   if (sub.billPaidUntil && new Date(sub.billPaidUntil) > new Date()) {
-    try {
-      await boss.send('territoryBilling', { subName }, { ...BOSS_RETRY, startAfter: new Date(sub.billPaidUntil) })
-    } catch (e) {
-      logError('territoryBilling requeue send failed', e)
-      alert('critical', 'territoryBilling requeue failed', `sub ${subName}: ${e.message}`, { dedupeKey: `territoryBilling-requeue-${subName}` })
-      throw e // rethrow so pg-boss retries THIS run and the chain survives
-    }
+    await requeue(boss, models, subName, jobId, new Date(sub.billPaidUntil))
     return
   }
 
@@ -60,22 +83,12 @@ export async function territoryBilling ({ data: { subName }, boss, models }) {
   if (sub.status !== 'STOPPED') {
     const nextStatus = nextBillingWithGrace(sub) >= new Date() ? 'GRACE' : 'STOPPED'
     if (nextStatus !== sub.status) {
-      sub = await models.sub.update({
-        where: { name: subName },
-        data: { status: nextStatus, statusUpdatedAt: new Date() },
-        include: { user: true }
-      })
-      if (nextStatus === 'STOPPED' || sub.billingAutoRenew) {
-        await notifyTerritoryStatusChange({ sub })
+      const updated = await updateIfUnchanged(models, sub, { status: nextStatus, statusUpdatedAt: new Date() })
+      if (updated && (nextStatus === 'STOPPED' || updated.billingAutoRenew)) {
+        await notifyTerritoryStatusChange({ sub: updated })
       }
     }
   }
 
-  try {
-    await boss.send('territoryBilling', { subName }, { ...BOSS_RETRY, startAfter: datePivot(new Date(), { days: 1 }) })
-  } catch (e) {
-    logError('territoryBilling requeue send failed', e)
-    alert('critical', 'territoryBilling requeue failed', `sub ${subName}: ${e.message}`, { dedupeKey: `territoryBilling-requeue-${subName}` })
-    throw e // rethrow so pg-boss retries THIS run and the chain survives
-  }
+  await requeue(boss, models, subName, jobId, datePivot(new Date(), { days: 1 }))
 }

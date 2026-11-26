@@ -1,6 +1,6 @@
 import AccordianItem from './accordian-item'
 import { Col, InputGroup, Row, Form as BootstrapForm, Badge } from 'react-bootstrap'
-import { Checkbox, CheckboxGroup, Form, Input, SNInput, Range } from './form'
+import { Checkbox, CheckboxGroup, Form, Input, SNInput, Range, SubmitButton } from './form'
 import FeeButton, { FeeButtonProvider } from './fee-button'
 import { gql } from '@apollo/client'
 import { useApolloClient, useLazyQuery } from '@apollo/client/react'
@@ -22,6 +22,9 @@ import LinkExternal from '@/svgs/link-external.svg'
 import { isAbortError } from '@/lib/error'
 import { useShowModal } from './modal'
 import TerritoryPendingFeeModal from './territory-pending-fee-modal'
+import { CLAIM_TURF_GIFT, TURF_GIFTS } from '@/fragments/turfGift'
+import { ME } from '@/fragments/users'
+import { giftPeriodWord } from '@/lib/turfGift/copy'
 
 function SatFilterRanges () {
   return (
@@ -89,7 +92,9 @@ function TurfPremiumRanges () {
   )
 }
 
-export default function TerritoryForm ({ sub }) {
+// With `gift`, the form founds a turf from a gift voucher: the billing plan is
+// the gift's period, nothing is paid now, and onClaimed runs on success.
+export default function TerritoryForm ({ sub, gift, onClaimed }) {
   const router = useRouter()
   const client = useApolloClient()
   const { me } = useMe()
@@ -140,6 +145,13 @@ export default function TerritoryForm ({ sub }) {
       variables.commentPremiumPiconeros = variables.commentPremiumPiconeros == null || variables.commentPremiumPiconeros === ''
         ? '0'
         : String(xmrToPiconeros(String(variables.commentPremiumPiconeros)))
+      if (gift) {
+        const { billingType, ...fields } = variables
+        await client.mutate({ mutation: CLAIM_TURF_GIFT, variables: { giftId: gift.id, choice: 'NEW_TURF', ...fields }, refetchQueries: [TURF_GIFTS, ME] })
+        onClaimed?.(variables.name)
+        return
+      }
+
       const { data, error, payError } = archived
         ? await unarchiveTerritory({ variables })
         : await upsertSub({ variables: { oldName: sub?.name, ...variables } })
@@ -179,7 +191,7 @@ export default function TerritoryForm ({ sub }) {
         ), { persistOnNavigate: true })
       }
       await router.push(`/~${variables.name}`)
-    }, [client, upsertSub, unarchiveTerritory, router, archived, showModal]
+    }, [client, upsertSub, unarchiveTerritory, gift, onClaimed, router, archived, showModal]
   )
 
   const [billing, setBilling] = useState((sub?.billingType || 'MONTHLY').toLowerCase())
@@ -192,9 +204,10 @@ export default function TerritoryForm ({ sub }) {
   // A held quest-streak discount applies to every term's quote (not just the
   // selected one), so each billing price carries the marker; the fee breakdown
   // carries the exact maths.
-  const turfDiscountHeld = !sub && me?.privates?.turfDiscountHeld
+  const turfDiscountHeld = !sub && !gift && me?.privates?.turfDiscountHeld
 
   const lineItems = useMemo(() => {
+    if (gift) return {}
     const newType = billing.toUpperCase()
     const isUpgrade = sub && sub.billingType !== newType && (newType === 'YEARLY' || newType === 'ONCE')
     if (sub && !isUpgrade) return {}
@@ -220,7 +233,7 @@ export default function TerritoryForm ({ sub }) {
       }
     }
     return items
-  }, [sub, billing, monthlyFee, yearlyFee, onceFee, me?.privates?.turfDiscountHeld])
+  }, [sub, gift, billing, monthlyFee, yearlyFee, onceFee, me?.privates?.turfDiscountHeld])
 
   // JOB is removal-only legacy: show it only where it already exists (and never
   // on the jobs turf, which must keep it); new turfs never see it
@@ -239,14 +252,14 @@ export default function TerritoryForm ({ sub }) {
           postPremiumPiconeros: sub?.postPremiumPiconeros == null ? 0 : Number(piconerosToXmrDecimal(BigInt(sub.postPremiumPiconeros))),
           commentPremiumPiconeros: sub?.commentPremiumPiconeros == null ? 0 : Number(piconerosToXmrDecimal(BigInt(sub.commentPremiumPiconeros))),
           postTypes: sub?.postTypes || DEFAULT_POST_TYPES,
-          billingType: sub?.billingType || 'MONTHLY',
+          billingType: gift?.billingType || sub?.billingType || 'MONTHLY',
           billingAutoRenew: sub?.billingAutoRenew || false,
           nsfw: sub?.nsfw || false
         }}
         schema={xmrSchema}
         onSubmit={onSubmit}
         className='mb-5'
-        storageKeyPrefix={sub ? undefined : 'territory'}
+        storageKeyPrefix={sub ? undefined : gift ? 'gift-territory' : 'territory'}
       >
         <Input
           label='name'
@@ -292,7 +305,8 @@ export default function TerritoryForm ({ sub }) {
             ))}
           </Row>
         </CheckboxGroup>
-        {sub?.billingType !== 'ONCE' &&
+        {gift && <GiftBilling gift={gift} />}
+        {!gift && sub?.billingType !== 'ONCE' &&
           <>
             <CheckboxGroup
               label={
@@ -370,11 +384,13 @@ export default function TerritoryForm ({ sub }) {
 }
         />
         <div className='mt-3 d-flex justify-content-end'>
-          <FeeButton
-            text={sub ? 'save' : 'found it'}
-            variant='secondary'
-            disabled={sub?.status === 'STOPPED'}
-          />
+          {gift
+            ? <SubmitButton variant='secondary'>claim turf</SubmitButton>
+            : <FeeButton
+                text={sub ? 'save' : 'found it'}
+                variant='secondary'
+                disabled={sub?.status === 'STOPPED'}
+              />}
         </div>
       </Form>
       {DOMAIN_BETA_IDS.includes(Number(me?.id)) &&
@@ -383,5 +399,26 @@ export default function TerritoryForm ({ sub }) {
           {sub && branding && <Link className='text-muted w-100' href={`${process.env.NEXT_PUBLIC_URL}/~${sub.name}/edit`}>domain and branding settings on stasher.news <LinkExternal width={16} height={16} /></Link>}
         </>}
     </FeeButtonProvider>
+  )
+}
+
+// The gift's fixed billing plan, in place of the plan choice.
+function GiftBilling ({ gift }) {
+  const word = giftPeriodWord(gift.billingType)
+  return (
+    <div className='mb-3'>
+      <BootstrapForm.Label>billing</BootstrapForm.Label>
+      <div className='ms-1'>
+        {gift.billingType === 'ONCE'
+          ? <>lifetime · <Badge bg='success'>free · {gift.campaign.name}</Badge></>
+          : <>1 {word} free · then {piconerosToMXmr(BigInt(gift.periodFeePiconeros))}/{word} <Badge bg='success'>{gift.campaign.name}</Badge></>}
+      </div>
+      {gift.billingType !== 'ONCE' &&
+        <Checkbox
+          label='remind me to renew'
+          name='billingAutoRenew'
+          groupClassName='ms-1 mt-2'
+        />}
+    </div>
   )
 }

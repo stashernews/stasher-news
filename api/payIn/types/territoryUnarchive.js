@@ -116,7 +116,7 @@ export async function onBegin (tx, payInId, { name, billingType, uploadIds, ...d
     })
   }
 
-  await scheduleTerritoryBilling(tx, updatedSub.name, updatedSub.billPaidUntil)
+  await scheduleTerritoryBilling(tx, updatedSub)
 
   return updatedSub
 }

@@ -3,6 +3,7 @@ import { ITEM_FULL_FIELDS, POLL_FIELDS } from './items'
 import { INVITE_FIELDS } from './invites'
 import { SUB_FIELDS } from './subs'
 import { PAY_IN_LINK_FIELDS } from './payIn'
+import { TURF_GIFT_FIELDS } from './turfGift'
 export const HAS_NOTIFICATIONS = gql`{ hasNewNotes }`
 
 export const PAY_INIFICATION = gql`
@@ -26,6 +27,7 @@ export const NOTIFICATIONS = gql`
   ${PAY_INIFICATION}
   ${INVITE_FIELDS}
   ${SUB_FIELDS}
+  ${TURF_GIFT_FIELDS}
 
   query Notifications($cursor: String, $inc: String) {
     notifications(cursor: $cursor, inc: $inc) {
@@ -195,6 +197,14 @@ export const NOTIFICATIONS = gql`
         }
         ... on PayInification {
           ...PayInificationFields
+        }
+        ... on TurfGiftNotice {
+          id
+          sortTime
+          kind
+          gift {
+            ...TurfGiftFields
+          }
         }
         ... on ContributorDisqualified {
           id

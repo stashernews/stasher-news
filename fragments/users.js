@@ -37,6 +37,7 @@ ${STREAK_FIELDS}
       goldFlame
       flameTier
       turfDiscountHeld
+      turfGiftClaimable
       boostCredits {
         id
         expiresAt

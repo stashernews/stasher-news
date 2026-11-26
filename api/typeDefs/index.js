@@ -22,6 +22,7 @@ import phrase from './phrase'
 import draft from './draft'
 import itemAddendum from './item-addendum'
 import siteSettings from './siteSettings'
+import turfGift from './turfGift'
 
 const common = gql`
   type Query {
@@ -43,4 +44,4 @@ const common = gql`
 `
 
 export default [common, user, item, message, notifications, invite,
-  sub, upload, growth, rewards, referrals, price, admin, blockHeight, domain, payIn, monero, rewardsWallet, bounty, phrase, draft, itemAddendum, siteSettings]
+  sub, upload, growth, rewards, referrals, price, admin, blockHeight, domain, payIn, monero, rewardsWallet, bounty, phrase, draft, itemAddendum, siteSettings, turfGift]

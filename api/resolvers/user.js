@@ -28,6 +28,7 @@ import { checkNewsletterConfig, enrollContact, unsubscribeContact } from '@/lib/
 import { decryptEmail } from '@/lib/emailCrypto'
 import { maskEmail } from '@/lib/crypto'
 import { logWarn } from '@/lib/logger'
+import { hasClaimableGift, hasNewGiftNotice } from '@/lib/turfGift/gifts'
 
 // The local newsletterOptIn flag is the source of truth; this best-effort push
 // keeps Resend in step immediately (the daily newsletterSync reconcile
@@ -644,6 +645,11 @@ export default {
         return true
       }
 
+      if (await hasNewGiftNotice(models, me.id, lastChecked)) {
+        foundNotes()
+        return true
+      }
+
       // update checkedNotesAt to prevent rechecking same time period
       models.$queryRaw`
         UPDATE users
@@ -1113,6 +1119,7 @@ export default {
     goldFlame: async (user, args, ctx) => (await activeFlame(ctx, user.id))?.goldActive ?? false,
     flameTier: async (user, args, ctx) => (await activeFlame(ctx, user.id))?.flameTier ?? null,
     turfDiscountHeld: async (user, args, { models }) => heldReward(models, user.id, 'TURF_DISCOUNT'),
+    turfGiftClaimable: async (user, args, { models }) => hasClaimableGift(models, user.id),
     // The explicit identity guard is what keeps a foreign request from ever
     // reaching the ledger (no foreign leakage).
     boostCredits: async (user, args, { me, models }) => {

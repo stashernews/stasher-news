@@ -1,0 +1,33 @@
+.voucher {
+  border: 1px dashed var(--bs-success);
+  background: rgba(var(--bs-success-rgb), 0.08);
+  border-radius: 8px;
+  padding: 0.75rem;
+}
+
+.kicker {
+  font-size: 0.7rem;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--bs-success);
+  font-weight: 600;
+}
+
+.value {
+  font-size: 1.15rem;
+  font-weight: 700;
+}
+
+.option {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--theme-borderColor);
+  border-radius: 8px;
+  padding: 0.75rem;
+  cursor: pointer;
+}
+
+.selected {
+  border-color: var(--bs-primary);
+  box-shadow: 0 0 0 1px var(--bs-primary);
+}

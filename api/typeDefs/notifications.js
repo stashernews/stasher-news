@@ -131,6 +131,14 @@ export default gql`
     source: ReferralSource
   }
 
+  type TurfGiftNotice {
+    id: ID!
+    sortTime: Date!
+    "OPEN when the gift became claimable, REMINDER for the reminder"
+    kind: String!
+    gift: TurfGift
+  }
+
   type SubStatus {
     id: ID!
     sub: Sub!
@@ -191,7 +199,7 @@ export default gql`
     | FollowActivity | Revenue | SubStatus
     | TerritoryPost | TerritoryTransfer | Reminder | ItemMention | PayInification
     | ReferralReward | Flame | NewVerified | QuestComplete | FlameDay
-    | Bulletinification | ContributorDisqualified
+    | Bulletinification | ContributorDisqualified | TurfGiftNotice
 
   type Notifications {
     lastChecked: Date

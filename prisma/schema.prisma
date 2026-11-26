@@ -86,6 +86,7 @@ model User {
   PushSubscriptions       PushSubscription[]
   Streak                  Streak[]
   StreakReward            StreakReward[]
+  TurfGift                TurfGift[]
   questCompletions        QuestCompletion[]
   ThreadSubscriptions     ThreadSubscription[]
   SubSubscriptions        SubSubscription[]
@@ -314,6 +315,61 @@ model StreakReward {
 
   @@index([userId, type, consumedAt, expiresAt])
   @@index([expiresAt])
+}
+
+// Turf gift campaigns: an operator-defined occasion that gives chosen users a
+// voucher for a free turf period. Scheduled / open / closed are derived from
+// the dates, so only DRAFT, ISSUED and CANCELLED are stored.
+enum TurfGiftCampaignStatus {
+  DRAFT
+  ISSUED
+  CANCELLED
+}
+
+enum TurfGiftChoice {
+  EXTEND
+  NEW_TURF
+}
+
+model TurfGiftCampaign {
+  id          Int                    @id @default(autoincrement())
+  createdAt   DateTime               @default(now()) @map("created_at")
+  updatedAt   DateTime               @default(now()) @updatedAt @map("updated_at")
+  slug        String                 @unique
+  name        String
+  message     String
+  status      TurfGiftCampaignStatus @default(DRAFT)
+  claimableAt DateTime
+  announcedAt DateTime?
+  remindAt    DateTime?
+  remindedAt  DateTime?
+  expiresAt   DateTime
+  closedEarly Boolean                @default(false)
+  rule        String
+  ruleParams  Json
+  maxPeriod   BillingType
+  choices     TurfGiftChoice[]
+  issuedAt    DateTime?
+  gifts       TurfGift[]
+}
+
+model TurfGift {
+  id              Int              @id @default(autoincrement())
+  createdAt       DateTime         @default(now()) @map("created_at")
+  campaignId      Int
+  campaign        TurfGiftCampaign @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  userId          Int
+  user            User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  billingType     BillingType
+  ownerTier       BillingType?
+  revokedAt       DateTime?
+  redeemedAt      DateTime?
+  choice          TurfGiftChoice?
+  subName         String?          @db.Citext
+  waivedPiconeros BigInt?
+
+  @@unique([campaignId, userId])
+  @@index([userId, redeemedAt])
 }
 
 model NostrRelay {

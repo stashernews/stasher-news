@@ -14,6 +14,7 @@ import { GraphQLScalarType } from 'graphql'
 import { readContributorPost, readDisqualifiedContributorPosts, setContributorEligibility } from '@/lib/admin/contributor-eligibility'
 import { readContributorRuns, readContributorSnapshot } from '@/lib/admin/contributor-snapshots'
 import { readContributorNextRun } from '@/lib/admin/contributor-next-run'
+import { giftCampaignAction, previewGiftCampaign, readGiftCampaign, readGiftCampaigns, readGiftRecipients, readGiftRules, saveGiftCampaign } from '@/lib/admin/gift-campaigns'
 
 export { adminEnvironment }
 
@@ -40,6 +41,11 @@ export default {
     adminDisqualifiedContributorPosts: (_, args, { models }) => readDisqualifiedContributorPosts(models, args),
     adminContributorSnapshot: (_, { id }, { models }) => readContributorSnapshot(models, id),
     adminContributorNextRun: (_, args, { models }) => readContributorNextRun(models),
+    adminGiftCampaigns: (_, args, { models }) => readGiftCampaigns(models),
+    adminGiftCampaign: (_, { slug }, { models }) => readGiftCampaign(models, slug),
+    adminGiftRecipients: (_, args, { models }) => readGiftRecipients(models, args),
+    adminGiftRules: () => readGiftRules(),
+    adminGiftPreview: (_, { input }, { models }) => previewGiftCampaign(models, input),
     adminOverview: (_, args, { models }) => adminOverview(models),
     adminTreasury: (_, args, { models }) => adminTreasury(models),
     adminSections: async (_, args, { models }) => {
@@ -63,6 +69,8 @@ export default {
   },
   Mutation: {
     adminSetContributorEligibility: (_, args, { models }) => setContributorEligibility({ ...args, models }),
+    adminSaveGiftCampaign: (_, args, { models }) => saveGiftCampaign(models, args),
+    adminGiftCampaignAction: (_, args, { models }) => giftCampaignAction(models, args),
     adminApply: (_, args, { models }) => adminApply({ ...args, models }),
     adminCreateInviteCode: (_, args, { models }) => adminCreateInviteCode({ ...args, models }),
     adminRevokeInviteCode: (_, args, { models }) => adminRevokeInviteCode({ ...args, models })

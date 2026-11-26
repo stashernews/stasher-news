@@ -18,6 +18,7 @@ import { imgproxyResign, findSignatureMismatch } from './imgproxyResign'
 import { deleteItem } from './ephemeralItems'
 import { deleteUnusedImages } from './deleteUnusedImages'
 import { territoryBilling } from './territory'
+import { turfGiftAnnounce, turfGiftRemind } from './turfGift'
 import { ofac } from './ofac'
 import { saltAndHashEmails } from './saltAndHashEmails'
 import { remindUser } from './reminder'
@@ -185,21 +186,25 @@ async function work () {
   await boss.work('nip57', { includeMetadata: true }, jobWrapper(nip57))
   await boss.work('deleteItem', { includeMetadata: true }, jobWrapper(deleteItem))
   await boss.work('territoryBilling', { includeMetadata: true }, jobWrapper(territoryBilling))
+  await boss.work('turfGiftAnnounce', { includeMetadata: true }, jobWrapper(turfGiftAnnounce))
+  await boss.work('turfGiftRemind', { includeMetadata: true }, jobWrapper(turfGiftRemind))
 
-  // territoryBilling chains are per-sub and self-requeue; a permanently failed
-  // run used to stop billing for that sub forever. Reseed any sub with no
-  // queued/active/retry job on boot (mirrors the confirmFinalizer seed guard).
-  // getQueueSize's default before:'active' counts only created+retry — pass
-  // before:'completed' to also count a currently-active run (pg-boss v9 state
-  // order: created < retry < active < completed < expired < cancelled < failed).
-  if (await boss.getQueueSize('territoryBilling', { before: 'completed' }) === 0) {
-    const subs = await models.sub.findMany({
-      where: { OR: [{ billingType: { not: 'ONCE' } }, { billingStatus: 'PENDING_FEE' }] },
-      select: { name: true }
-    })
-    for (const { name } of subs) {
-      await boss.send('territoryBilling', { subName: name }, { ...BOSS_RETRY, startAfter: 60 })
-    }
+  // territoryBilling chains are per-sub and self-requeue; a chain can end
+  // (a permanently failed run, or a waiting job pg-boss archived), and a sub
+  // without one is never billed again. On boot, seed a job for every billing
+  // sub that has no created/retry/active job, counting a waiting job only if
+  // pg-boss keeps it past its start (pg-boss v9 state order:
+  // created < retry < active < completed < expired < cancelled < failed).
+  const unscheduled = await models.$queryRaw`
+    SELECT s.name FROM "Sub" s
+    WHERE (s."billingType" <> 'ONCE' OR s."billingStatus" = 'PENDING_FEE')
+      AND NOT EXISTS (
+        SELECT 1 FROM pgboss.job j
+        WHERE j.name = 'territoryBilling' AND j.state < 'completed'
+          AND (j.state <> 'created' OR j.keepuntil > j.startafter)
+          AND j.data->>'subName' = s.name)`
+  for (const { name } of unscheduled) {
+    await boss.send('territoryBilling', { subName: name }, { ...BOSS_RETRY, startAfter: 60 })
   }
   await boss.work('ofac', { includeMetadata: true }, jobWrapper(ofac))
   await boss.work('saltAndHashEmails', { includeMetadata: true }, jobWrapper(saltAndHashEmails))
