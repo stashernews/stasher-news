@@ -21,6 +21,8 @@ import { createCreatorRewardLoader } from '@/lib/creatorRewards'
 import { lwsClient } from '@/api/monero/lwsClient'
 import { rateLimit } from '@/lib/rate-limit'
 import { clientIp } from '@/lib/client-ip'
+import { GqlInputError } from '@/lib/error'
+import { assertSelectionBudget, SELECTION_BUDGET } from '@/lib/graphqlSelectionBudget'
 
 const apolloServer = new ApolloServer({
   typeDefs,
@@ -38,6 +40,8 @@ const apolloServer = new ApolloServer({
       'Comments.comments': COMMENT_DEPTH_LIMIT
     }
   })],
+  // the same token limit as the pre-check in the handler, applied again when Apollo parses
+  parseOptions: { maxTokens: SELECTION_BUDGET.maxTokens },
   formatError: formatGraphqlError,
   plugins: [{
     requestDidStart (initialRequestContext) {
@@ -133,6 +137,14 @@ export default function protectedContentTypeHandler (req, res) {
   if (!rl.allowed) {
     res.setHeader('Retry-After', Math.ceil(rl.retryAfterMs / 1000))
     return res.status(429).json({ error: 'Too many requests' })
+  }
+
+  // Bound the document before Apollo parses and validates it.
+  try {
+    assertSelectionBudget(req.method === 'GET' ? req.query?.query : req.body?.query)
+  } catch (e) {
+    if (!(e instanceof GqlInputError)) throw e
+    return res.status(400).json({ errors: [{ message: e.message, extensions: e.extensions }] })
   }
 
   return apolloHandler(req, res)
