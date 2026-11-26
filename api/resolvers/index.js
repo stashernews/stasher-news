@@ -14,6 +14,7 @@ import { GraphQLJSONObject as JSONObject } from 'graphql-type-json'
 import admin from './admin'
 import blockHeight from './blockHeight'
 import { GraphQLScalarType, Kind } from 'graphql'
+import { bigint } from './bigint'
 import { createIntScalar } from 'graphql-scalar'
 import domain from './domain'
 import payIn from './payIn'
@@ -51,49 +52,6 @@ const date = new GraphQLScalarType({
     }
     // Invalid hard-coded value (not an integer)
     return null
-  }
-})
-
-function isSafeInteger (val) {
-  return val <= Number.MAX_SAFE_INTEGER && val >= Number.MIN_SAFE_INTEGER
-}
-
-function serializeBigInt (value) {
-  if (isSafeInteger(value)) {
-    return Number(value)
-  }
-  return value.toString()
-}
-
-const bigint = new GraphQLScalarType({
-  name: 'BigInt',
-  description: 'BigInt custom scalar type',
-  serialize (value) {
-    if (typeof value === 'bigint' || typeof value === 'number') {
-      return serializeBigInt(value)
-    } else if (typeof value === 'string') {
-      const bigint = BigInt(value)
-      if (bigint.toString() === value) {
-        return serializeBigInt(bigint)
-      }
-    }
-    throw Error('GraphQL BigInt Scalar serializer expected a `bigint` object got `' + typeof value + '` ' + value)
-  },
-  parseValue (value) {
-    const bigint = BigInt(value.toString())
-    if (bigint.toString() === value.toString()) {
-      return bigint
-    }
-
-    throw new Error('GraphQL BigInt Scalar parser expected a `number` or `string` got `' + typeof value + '` ' + value)
-  },
-  parseLiteral (ast) {
-    const bigint = BigInt(ast.value)
-    if (bigint.toString() === ast.value.toString()) {
-      return bigint
-    }
-
-    throw new Error('GraphQL BigInt Scalar parser expected a `number` or `string` got `' + typeof ast.value + '` ' + ast.value)
   }
 })
 
