@@ -454,8 +454,9 @@ export const getAuthOptions = (req, res) => ({
       }
 
       // email verification flow
-      return await prisma.$transaction(async (tx) => {
-        const [verificationRequest] = await tx.$queryRaw`
+      let tooManyAttempts = false
+      const verificationRequest = await prisma.$transaction(async (tx) => {
+        const [row] = await tx.$queryRaw`
           UPDATE verification_requests
           SET attempts = attempts + 1
           FROM (
@@ -470,12 +471,13 @@ export const getAuthOptions = (req, res) => ({
           WHERE verification_requests.id = for_update.id
           RETURNING *
         `
-        if (!verificationRequest) throw new Error('No verification request found')
+        if (!row) throw new Error('No verification request found')
 
-        if (verificationRequest.token === token) {
+        // a correct code only counts while the attempt limit has not been reached
+        if (row.token === token && row.attempts <= 3) {
           // correct token was entered, delete the verification request because we no longer need it
           await tx.verificationToken.delete({
-            where: { id: verificationRequest.id }
+            where: { id: row.id }
           })
 
           // if we were trying to link an email to an account,
@@ -498,20 +500,28 @@ export const getAuthOptions = (req, res) => ({
             }
           }
 
-          return verificationRequest
+          return row
         }
 
-        if (verificationRequest.attempts >= 3) {
-          // too many attempts, delete the verification request and redirect to error page by throwing an error
+        if (row.attempts >= 3) {
+          // too many attempts: delete the verification request. The error is
+          // thrown by the caller once this transaction has committed. Throwing
+          // here rolls the transaction back and undoes the delete.
           await tx.verificationToken.delete({
-            where: { id: verificationRequest.id }
+            where: { id: row.id }
           })
-          throw new Error('too many attempts')
+          tooManyAttempts = true
+          return null
         }
 
         // wrong code but can try again
         return null
       })
+
+      // thrown after the transaction, so the deletion above is already committed
+      if (tooManyAttempts) throw new Error('too many attempts')
+
+      return verificationRequest
     }
   },
   session: {

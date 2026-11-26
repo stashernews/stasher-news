@@ -1,0 +1,90 @@
+/* eslint-env jest */
+import { randomBytes } from 'node:crypto'
+import { PrismaClient } from '@prisma/client'
+import { getAuthOptions } from '@/pages/api/auth/[...nextauth]'
+
+// The route's import graph needs the same seams as
+// test/lib/onion-auth-redirect.test.js, except that api/models stays real:
+// this suite exercises the adapter override against a database.
+jest.mock(`${process.cwd()}/lib/domains`, () => ({
+  __esModule: true,
+  getDomainMapping: async () => null,
+  getDomainBranding: async () => null
+}))
+
+jest.mock(`${process.cwd()}/lib/lexical/server/mentions`, () => ({
+  __esModule: true,
+  extractMentions: () => ({ userNames: [], itemIds: [] })
+}))
+
+jest.mock(`${process.cwd()}/api/payIn`, () => ({
+  __esModule: true,
+  default: {}
+}))
+
+jest.mock(`${process.cwd()}/components/editor`, () => ({
+  __esModule: true,
+  SNEditor: 'textarea'
+}))
+
+jest.mock(`${process.cwd()}/lib/lexical/server/html`, () => ({
+  __esModule: true,
+  lexicalHTMLGenerator: async () => ''
+}))
+
+// Runs only against a throwaway database with the migrations applied: the
+// dynamic-budget database in CI, or the local scratch container.
+const isolated = (() => {
+  try {
+    return /^\/stasher_(rewards_dynamic|turf_pins)_test$/.test(new URL(process.env.DATABASE_URL).pathname)
+  } catch {
+    return false
+  }
+})()
+
+;(isolated ? describe : describe.skip)('email code attempt limit (isolated DB)', () => {
+  const db = new PrismaClient()
+  const identifiers = []
+
+  const seed = (data = {}) => {
+    const identifier = `code-attempts-${randomBytes(6).toString('hex')}@example.invalid`
+    identifiers.push(identifier)
+    const token = `stored-${randomBytes(8).toString('hex')}`
+    return db.verificationToken.create({
+      data: { identifier, token, expires: new Date(Date.now() + 5 * 60_000), ...data }
+    })
+  }
+
+  const attempt = (identifier, token) =>
+    getAuthOptions({ cookies: {} }, {}).adapter.useVerificationToken({ identifier, token })
+
+  afterAll(async () => {
+    await db.verificationToken.deleteMany({ where: { identifier: { in: identifiers } } })
+    await db.$disconnect()
+  })
+
+  test('two wrong codes are counted and the third deletes the code for good', async () => {
+    const row = await seed()
+    await expect(attempt(row.identifier, 'wrong-1')).resolves.toBeNull()
+    await expect(attempt(row.identifier, 'wrong-2')).resolves.toBeNull()
+    expect((await db.verificationToken.findUnique({ where: { id: row.id } })).attempts).toBe(2)
+
+    await expect(attempt(row.identifier, 'wrong-3')).rejects.toThrow('too many attempts')
+    expect(await db.verificationToken.findUnique({ where: { id: row.id } })).toBeNull()
+    await expect(attempt(row.identifier, row.token)).rejects.toThrow('No verification request found')
+  })
+
+  test('the right code is still accepted on the third attempt', async () => {
+    const row = await seed()
+    await attempt(row.identifier, 'wrong-1')
+    await attempt(row.identifier, 'wrong-2')
+    await expect(attempt(row.identifier, row.token)).resolves.toMatchObject({ id: row.id, token: row.token })
+    expect(await db.verificationToken.findUnique({ where: { id: row.id } })).toBeNull()
+  })
+
+  test('the right code is refused once the attempt limit has passed', async () => {
+    const row = await seed({ attempts: 3 })
+    await expect(attempt(row.identifier, row.token)).rejects.toThrow('too many attempts')
+    expect(await db.verificationToken.findUnique({ where: { id: row.id } })).toBeNull()
+  })
+})
