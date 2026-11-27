@@ -18,7 +18,8 @@ async function claim (models, me, { giftId, choice, subName, ...turf }) {
   let data
   if (choice === 'NEW_TURF') {
     const { billingAutoRenew, ...fields } = turf
-    await validateSchema(territorySchema, { ...fields, billingType: gift.billingType }, { models, me, sub: {} })
+    // a gift founds a new turf, so an archived turf's name counts as taken
+    await validateSchema(territorySchema, { ...fields, billingType: gift.billingType }, { models, me, sub: {}, gift: true })
     data = { ...fields, billingAutoRenew: !!billingAutoRenew && gift.billingType !== 'ONCE' }
     if (data.desc) data.desc = canonicalizeItemText(data.desc)
     const uploadIds = uploadIdsFromText(data.desc)

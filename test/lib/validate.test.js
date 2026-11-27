@@ -160,6 +160,30 @@ describe('territorySchema job exclusivity', () => {
   })
 })
 
+describe('territorySchema archived names', () => {
+  const models = { sub: { findMany: async () => [{ name: 'ghost', status: 'STOPPED', billingPayIn: null }] } }
+  const turf = {
+    name: 'ghost',
+    desc: 'd',
+    postsPiconerosFilter: null,
+    postPremiumPiconeros: null,
+    commentPremiumPiconeros: null,
+    postTypes: ['LINK'],
+    billingType: 'MONTHLY',
+    billingAutoRenew: false,
+    nsfw: false
+  }
+
+  it('accepts an archived name for a paid save, which revives the turf', async () => {
+    await expect(territorySchema({ models }).validate(turf)).resolves.toBeTruthy()
+  })
+
+  it('rejects an archived name for a gift, which can only start a new turf', async () => {
+    await expect(territorySchema({ models, gift: {} }).validate(turf))
+      .rejects.toThrow(/territory name is already taken/)
+  })
+})
+
 describe('settingsSchema emailNotifications', () => {
   test('accepts a boolean', async () => {
     await expect(settingsSchema.fields.emailNotifications.validate(false)).resolves.toBe(false)

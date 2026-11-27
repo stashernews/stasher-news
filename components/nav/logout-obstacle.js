@@ -8,7 +8,7 @@ import { useAccounts } from '@/components/account'
 import { ObstacleButtons } from '@/components/obstacle'
 
 export default function LogoutObstacle ({ onClose }) {
-  const { prepareAccountSwitch } = useServiceWorker()
+  const { prepareAccountSwitch, resumePushSubscription } = useServiceWorker()
   const router = useRouter()
   const [pointerCookie] = useCookie(MULTI_AUTH_POINTER)
   const accounts = useAccounts()
@@ -25,7 +25,6 @@ export default function LogoutObstacle ({ onClose }) {
       setError('Could not stop push notifications. Try logging out again.')
       return
     }
-    window.localStorage.removeItem('pushEnabled')
 
     // the server ends this account's session, so it cannot be resumed from
     // this browser without signing in again
@@ -36,9 +35,12 @@ export default function LogoutObstacle ({ onClose }) {
       response = null
     }
     if (!response?.ok) {
+      // still signed in, so push notifications are handed back
+      resumePushSubscription()
       setError('Could not log out. Try again.')
       return
     }
+    window.localStorage.removeItem('pushEnabled')
     onClose()
     // reload whatever page we're on to avoid any bugs
     router.reload()

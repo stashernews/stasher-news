@@ -18,6 +18,13 @@ const create = { ...opts, create: true }
 let seq = 0
 
 afterAll(async () => {
+  // queue jobs are not removed with the rows they reference
+  for (const id of created.campaigns) {
+    await prisma.$executeRaw`DELETE FROM pgboss.job WHERE name IN ('turfGiftAnnounce', 'turfGiftRemind') AND data->>'campaignId' = ${String(id)}`
+  }
+  for (const name of created.subs) {
+    await prisma.$executeRaw`DELETE FROM pgboss.job WHERE name = 'territoryBilling' AND data->>'subName' = ${name}`
+  }
   await prisma.turfGiftCampaign.deleteMany({ where: { id: { in: created.campaigns } } })
   await prisma.userSubTrust.deleteMany({ where: { subName: { in: created.subs } } })
   await prisma.subSubscription.deleteMany({ where: { subName: { in: created.subs } } })
@@ -132,6 +139,28 @@ describe('campaign lifecycle', () => {
     expect(added.map(r => r.userId)).toEqual([b.id])
     const gifts = await prisma.turfGift.findMany({ where: { campaignId: campaign.id }, orderBy: { userId: 'asc' } })
     expect(gifts.map(g => [g.userId, g.billingType])).toEqual([[a.id, 'MONTHLY'], [b.id, 'YEARLY']])
+  })
+
+  test('announcement and reminder jobs are kept for two weeks after their run time', async () => {
+    const a = await user()
+    const slug = `tg-${tag}-keep`
+    const start = Date.now() + 5 * DAY
+    const { campaign } = await saveCampaign(prisma, {
+      ...input(slug, `${a.name} month`, start),
+      remindAt: new Date(start + 3 * DAY).toISOString()
+    }, create)
+    created.campaigns.push(campaign.id)
+    await issueCampaign(prisma, slug, opts)
+
+    // the queue drops a waiting job once keepuntil passes, and nothing puts a
+    // gift job back: a worker that is down, or not yet on this code, when the
+    // job is due must still find it
+    const jobs = await prisma.$queryRaw`
+      SELECT name, startafter, keepuntil FROM pgboss.job
+      WHERE name IN ('turfGiftAnnounce', 'turfGiftRemind') AND (data->>'campaignId')::int = ${campaign.id}`
+    const daysKept = Object.fromEntries(jobs.map(({ name, startafter, keepuntil }) => [name, (keepuntil - startafter) / DAY]))
+    expect(daysKept.turfGiftAnnounce).toBeGreaterThanOrEqual(13)
+    expect(daysKept.turfGiftRemind).toBeGreaterThanOrEqual(13)
   })
 
   test('cancel only before the start, close only while open, delete only drafts and cancelled', async () => {

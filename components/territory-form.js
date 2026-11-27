@@ -103,7 +103,8 @@ export default function TerritoryForm ({ sub, gift, onClaimed }) {
   const [upsertSub] = usePayInMutation(UPSERT_SUB)
   const [unarchiveTerritory] = usePayInMutation(UNARCHIVE_TERRITORY)
 
-  const schema = territorySchema({ client, me, sub })
+  // a gift can only start a new turf, so an archived turf's name is taken
+  const schema = territorySchema({ client, me, sub, gift })
   // the filter and premium fields live in form state as XMR decimals, so swap
   // their piconero-bound validators for plain XMR-number bounds (the premium
   // ceiling 0.01 XMR mirrors turfPremiumValidator's piconero bound)
@@ -119,8 +120,8 @@ export default function TerritoryForm ({ sub, gift, onClaimed }) {
   const [fetchSub] = useLazyQuery(SUB)
   const [archived, setArchived] = useState(false)
   const onNameChange = useCallback(async (formik, e) => {
-    // never show "territory archived" warning during edits
-    if (sub) return
+    // reviving an archived turf is a paid save: never offer it during edits or for a gift
+    if (sub || gift) return
     const name = e.target.value
     try {
       const { data } = await fetchSub({ variables: { sub: name } })
@@ -128,7 +129,7 @@ export default function TerritoryForm ({ sub, gift, onClaimed }) {
     } catch (err) {
       !isAbortError(err) && console.error(err)
     }
-  }, [fetchSub, setArchived])
+  }, [fetchSub, setArchived, sub, gift])
 
   const onSubmit = useCallback(
     async ({ ...variables }) => {

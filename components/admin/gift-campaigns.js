@@ -291,12 +291,12 @@ function CampaignPage ({ client, slug, onBack, onOpen, disabled }) {
       {campaign && campaign.status !== 'DRAFT' && (
         <Recipients
           client={client} campaign={campaign} revision={revision} disabled={disabled}
-          onRevoke={name => act('REVOKE', { title: `Revoke ${name}'s voucher`, lines: ['The voucher disappears from their gift page. This can’t be undone.'], confirm: 'Revoke voucher', danger: true, done: () => `Revoked ${name}'s voucher.` }, { userName: name })}
+          onRevoke={name => act('REVOKE', { title: `Revoke ${name}'s voucher`, lines: ['The voucher disappears from their gift page. This can’t be undone.'], confirm: 'Revoke voucher', danger: true, done: r => r.applied ? `Revoked ${name}'s voucher.` : `${name}'s voucher was already revoked.` }, { userName: name })}
           onAdd={recipients => act('ADD_RECIPIENTS', {
             title: 'Add recipients',
             lines: ['Issues vouchers to people on the list who don’t have one. People removed from the list keep theirs (revoke them instead).', ...(campaign.status === 'OPEN' ? ['New recipients get the announcement push right away.'] : [])],
             confirm: 'Add recipients',
-            done: r => `Added ${r.count} recipients.`
+            done: r => !r.applied ? 'Nothing to change.' : r.count ? `Added ${r.count} recipients.` : 'Recipients list updated.'
           }, { ruleParams: JSON.stringify({ ...JSON.parse(campaign.ruleParams), recipients }) })}
         />
       )}
