@@ -1,4 +1,4 @@
-FROM ghcr.io/puppeteer/puppeteer:25.17.0
+FROM ghcr.io/puppeteer/puppeteer:25.19.0
 
 # CVE-2026-111497 (Brotli decoder out-of-bounds write, CISA KEV since
 # 2026-10-27) forced this overlay: the base image's own Node version is not
@@ -29,8 +29,10 @@ RUN dpkg -i fonts-noto-color-emoji.deb
 # images >= v22 dropped the google-chrome-stable apt package; Chrome-for-Testing
 # lives in the pptruser cache. capture/index.js launches 'google-chrome-stable',
 # so bridge it with a symlink (glob re-resolves at every image bump rebuild).
-# The --version guard fails the build loudly if the cache layout ever drifts
-# (a literal glob would otherwise build green while screenshots 500 silently).
-RUN ln -s /home/pptruser/.cache/puppeteer/chrome/linux-*/chrome-linux64/chrome /usr/local/bin/google-chrome-stable && google-chrome-stable --version >/dev/null
+# Fail closed on a missing browser or an unfixed version (CVE-2026-134401).
+RUN ln -s /home/pptruser/.cache/puppeteer/chrome/linux-*/chrome-linux64/chrome /usr/local/bin/google-chrome-stable \
+    && version="$(google-chrome-stable --version | grep -oE '[0-9]+(\.[0-9]+){3}')" \
+    && test -n "$version" \
+    && test "$(printf '%s\n%s\n' 158.0.8127.88 "$version" | sort -V | head -n1)" = 158.0.8127.88
 CMD [ "node", "index.js" ]
 USER pptruser
