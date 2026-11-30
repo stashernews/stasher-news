@@ -4,8 +4,7 @@ import { getAuthOptions } from './api/auth/[...nextauth]'
 import Link from 'next/link'
 import { StaticLayout } from '@/components/layout'
 import Login from '@/components/login'
-import { isExternal } from '@/lib/url'
-import { formatHost, parseSafeHost } from '@/lib/safe-url'
+import { formatHost, isSafeRedirectPath, parseSafeHost } from '@/lib/safe-url'
 import { COPY } from '@/lib/rebrand-copy'
 import { multiAuthMiddleware, MULTI_AUTH_ANON, MULTI_AUTH_LIST, MULTI_AUTH_POINTER } from '@/lib/auth'
 import { getDomainBranding } from '@/lib/domains'
@@ -38,11 +37,60 @@ export async function getServerSideProps ({ req, res, query: { callbackUrl, mult
 
   // prevent open redirects. See https://github.com/stackernews/stacker.news/issues/264
   // let undefined urls through without redirect ... otherwise this interferes with multiple auth linking
+  // a leading '/' is not enough: URL parsers discard tab, LF and CR, so
+  // '/<TAB>/evil.example' resolves to a foreign origin. Decide with the parser.
+  // The app's own flows emit absolute same-origin callbacks (nav sign-up/login,
+  // account switch, ssrApollo authRequired) — including on the onion mirror,
+  // whose origin differs from NEXT_PUBLIC_URL — so the decoded target must be
+  // same-origin to EITHER the configured origin or the visitor's request origin.
+  // Validate the decoded value for open-redirect safety, but emit the path from
+  // the raw callback so percent-encoding (encoded '&', an embedded redirectUri)
+  // is preserved rather than reinterpreted as a query separator.
+  const base = process.env.NEXT_PUBLIC_URL
+  const configured = new URL(base)
+  const protoHeader = req?.headers?.['x-forwarded-proto']
+  const proto = typeof protoHeader === 'string' && protoHeader
+    ? protoHeader.split(',')[0].trim()
+    : configured.protocol.slice(0, -1)
+  const requestOrigin = req?.headers?.host ? `${proto}://${req.headers.host}` : null
+  const allowed = new Set([configured.origin, requestOrigin].filter(Boolean))
+
   let external = true
-  try {
-    external = isExternal(decodeURIComponent(callbackUrl))
-  } catch (err) {
-    console.error('error decoding callback:', callbackUrl, err)
+  if (typeof callbackUrl === 'string' && callbackUrl !== '') {
+    try {
+      const decoded = decodeURIComponent(callbackUrl)
+      const parsedDecoded = new URL(decoded, base)
+      const parsedRaw = new URL(callbackUrl, base)
+      // Branch-specific origin checks so percent-encoding is preserved for a
+      // normal relative/absolute callback while a fully encoded callback
+      // (encodeURIComponent of a whole URL or path) still decodes to its
+      // destination. The decoded origin must always be an allowed origin; the
+      // raw parse's origin is only trusted when the raw value is already
+      // relative or an allowed absolute URL.
+      const rawIsRelative = callbackUrl.startsWith('/')
+      const rawIsAllowedAbsolute = [...allowed].some(origin =>
+        callbackUrl === origin ||
+        callbackUrl.startsWith(origin + '/') ||
+        callbackUrl.startsWith(origin + '?') ||
+        callbackUrl.startsWith(origin + '#'))
+      const decodedTarget = parsedDecoded.pathname + parsedDecoded.search + parsedDecoded.hash
+      const rawTarget = parsedRaw.pathname + parsedRaw.search + parsedRaw.hash
+
+      let target = null
+      if (allowed.has(parsedDecoded.origin)) {
+        if (rawIsRelative) {
+          if (allowed.has(parsedRaw.origin)) target = rawTarget
+        } else if (rawIsAllowedAbsolute) {
+          if (allowed.has(parsedRaw.origin)) target = rawTarget
+        } else {
+          target = decodedTarget
+        }
+      }
+      external = target === null || !isSafeRedirectPath(target)
+      if (!external) callbackUrl = target
+    } catch (err) {
+      console.error('error decoding callback:', callbackUrl, err)
+    }
   }
 
   if (external) {
