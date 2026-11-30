@@ -8,7 +8,7 @@ import { getAuthOptions } from './auth/[...nextauth]'
 import search from '@/api/search'
 import { multiAuthMiddleware } from '@/lib/auth'
 import { depthLimit } from '@graphile/depth-limit'
-import { COMMENT_DEPTH_LIMIT } from '@/lib/constants'
+import { COMMENT_DEPTH_LIMIT, USER_ID } from '@/lib/constants'
 import { ApolloServerPluginLandingPageDisabled } from '@apollo/server/plugin/disabled'
 import { logWarn, logError } from '@/lib/logger'
 import { formatGraphqlError } from '@/lib/formatGraphqlError'
@@ -81,7 +81,7 @@ async function resolveGraphqlIdentity (req, res) {
       FROM users
       WHERE "apiKeyHash" = encode(digest(${apiKey}, 'sha256'), 'hex')
       LIMIT 1`
-    if (user?.apiKeyEnabled) {
+    if (user?.apiKeyEnabled && Number(user.id) !== USER_ID.anon) {
       const { apiKeyEnabled, ...sessionFields } = user
       return { me: { ...sessionFields, apiKey: true }, headers: req.headers }
     }

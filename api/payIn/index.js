@@ -11,6 +11,7 @@ import { payInClone } from './lib/payInPrisma'
 import createPrisma from '@/lib/create-prisma'
 import { payInReplacePayOuts } from './lib/payInFailed'
 import { GqlInputError, GqlPayInRetryRaceError } from '@/lib/error'
+import { assertNotAnonPlaceholder } from '@/lib/anon-principal'
 const models = createPrisma({ connectionParams: { connection_limit: 2 } })
 
 export default async function pay (payInType, payInArgs, { me, custodialOnly, sendProtocolId } = {}) {
@@ -213,6 +214,7 @@ export async function onPaidSideEffects (models, payInId) {
 }
 
 export async function retry (payInId, { me, sendProtocolId }) {
+  assertNotAnonPlaceholder(me)
   let payInFailedInitial
   let shouldConsumeRetryAttempt = false
   try {

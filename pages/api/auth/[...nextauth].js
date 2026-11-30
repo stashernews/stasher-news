@@ -7,7 +7,7 @@ import EmailProvider from 'next-auth/providers/email'
 import prisma from '@/api/models'
 import nodemailer from 'nodemailer'
 import { PrismaAdapter } from '@auth/prisma-adapter'
-import { getToken, encode as encodeJWT } from 'next-auth/jwt'
+import { encode as encodeJWT } from 'next-auth/jwt'
 import { schnorr } from '@noble/curves/secp256k1'
 import { notifyReferral } from '@/lib/webPush'
 import { hashEmail, maskEmail } from '@/lib/crypto'
@@ -15,11 +15,15 @@ import { encryptEmail } from '@/lib/emailCrypto'
 import { multiAuthMiddleware, setMultiAuthCookies, cookieOptions } from '@/lib/auth'
 import { isAuthProviderEnabled } from '@/lib/authProviderEnv'
 import { getDomainMapping } from '@/lib/domains'
+import { domainBoundSession } from '@/lib/domain-session'
+import { getValidatedSessionToken } from '@/lib/validated-session'
+import { EMAIL_BIND_COOKIE, emailBindHash, emailBindMatches, setEmailBindCookie, clearEmailBindCookie } from '@/lib/email-bind'
 import { isSafeRedirectPath, parseSafeHost, isOnionOriginUrl, mirrorAuthRedirectRes } from '@/lib/safe-url'
 import { checkEmailSendAllowance, checkPubkeySignupAllowance } from '@/lib/auth-send-limiter'
 import { consumeChallenge } from '@/api/resolvers/phrase'
 import { verifyChallengeSignature } from '@/lib/recoveryPhrase'
-import { BECH32_CHARSET } from '@/lib/constants'
+import { BECH32_CHARSET, USER_ID } from '@/lib/constants'
+import { isAnonPlaceholderId } from '@/lib/anon-principal'
 import { COPY } from '@/lib/rebrand-copy'
 import { NodeNextRequest } from 'next/dist/server/base-http/node'
 import * as cookie from 'cookie'
@@ -106,6 +110,14 @@ function getCallbacks (req, res) {
         res.appendHeader('Set-Cookie', cookie.serialize('signin', '', cookieOptions({ req, httpOnly: false, maxAge: 0 })))
         // reset link cookie if any
         res.appendHeader('Set-Cookie', cookie.serialize('link', '', cookieOptions({ req, httpOnly: false, maxAge: 0 })))
+        // the anonymous placeholder (USER_ID.anon) is not an account anyone can
+        // sign into: refuse to mint a session token for it. An id-less token is
+        // the anonymous state and the session callback already reports no session.
+        if (isAnonPlaceholderId(user.id)) {
+          delete token.id
+          delete token.sub
+          return token
+        }
         // token won't have an id on it for new logins, we add it
         // note: token is what's kept in the jwt
         token.id = Number(user.id)
@@ -130,21 +142,11 @@ function getCallbacks (req, res) {
         }
       }
 
-      // custom domain session token validation
+      // custom domain session token validation — shared with the raw
+      // getToken() consumers, which never run this callback
       if (token?.domainName) {
         try {
-          const currentDomain = parseSafeHost(req.headers.host)?.hostname
-          // tokens created for a custom domain should only be used on that domain
-          if (currentDomain !== token.domainName) return null
-
-          const mapping = await getDomainMapping(token.domainName)
-          // token is valid only if:
-          // - the domain is still ACTIVE (mapping exists)
-          // - it's the same Domain row the token was minted against (domainId match)
-          // - ACTIVE status hasn't changed since the token was minted (tokenVersion match)
-          if (!mapping) return null
-          if (mapping.id !== token.domainId) return null
-          if (mapping.tokenVersion !== token.tokenVersion) return null
+          if (!(await domainBoundSession(token, req))) return null
         } catch (error) {
           console.error('cannot verify domain', error)
           return null
@@ -171,8 +173,9 @@ function getCallbacks (req, res) {
     async session ({ session, token }) {
       // note: this function takes the current token (result of running jwt above)
       // and returns a new object session that's returned whenever get|use[Server]Session is called
-      // a token without an account id is the anonymous state: report no session
-      if (token && !token.id) return {}
+      // a token without an account id (or naming the anonymous placeholder) is
+      // the anonymous state: report no session
+      if (token && (!token.id || Number(token.id) === USER_ID.anon)) return {}
       session.user.id = token.id
 
       return session
@@ -235,8 +238,10 @@ async function pubkeyAuth (credentials, req, res, pubkeyColumnName) {
 
     // make following code aware of cookie pointer for account switching
     req = await multiAuthMiddleware(req, res)
-    // token will be undefined if we're not logged in at all or if we switched to anon
-    const token = await getToken({ req })
+    // getToken only decrypts the JWE and never runs the jwt callback: resolve
+    // the acting session through the shared validator (placeholder refusal +
+    // custom-domain binding), cookies only on this cookie-authenticated route
+    const token = await getValidatedSessionToken(req, { cookieOnly: true })
     if (!user) {
       // we have not seen this pubkey before
 
@@ -369,7 +374,7 @@ const getProviders = (req, res) => [
         from: process.env.LOGIN_EMAIL_FROM,
         maxAge: 5 * 60, // expires in 5 minutes
         generateVerificationToken: generateRandomString,
-        sendVerificationRequest: (...args) => sendVerificationRequest(...args, req)
+        sendVerificationRequest: (...args) => sendVerificationRequest(...args, req, res)
       })]
     : [])
 ]
@@ -380,6 +385,9 @@ export const getAuthOptions = (req, res) => ({
   providers: getProviders(req, res),
   adapter: {
     ...PrismaAdapter(prisma),
+    // NextAuth resolves the session subject before the JWT callback when
+    // linking OAuth accounts.
+    getUser: async id => isAnonPlaceholderId(id) ? null : prisma.user.findUnique({ where: { id } }),
     createUser: async data => {
       if (req.cookies.signin) return null
       // replace email with email hash in new user payload
@@ -433,6 +441,20 @@ export const getAuthOptions = (req, res) => ({
       return user
     },
     useVerificationToken: async ({ identifier, token }) => {
+      // A magic code is redeemable only by the browser that requested it.
+      // The cookie was minted for the code that was emailed (the stored token
+      // hash). Verify it against that row before the attempt transaction, so a
+      // wrong code from the same browser still counts toward the attempt cap
+      // but a code presented in another browser never touches the row.
+      const bind = req.cookies?.[EMAIL_BIND_COOKIE]
+      if (!bind) return null
+      const [storedRequest] = await prisma.$queryRaw`
+        SELECT token FROM verification_requests
+        WHERE identifier = ${identifier} AND expires > NOW()
+        ORDER BY created_at DESC
+        LIMIT 1`
+      if (!storedRequest || !emailBindMatches(bind, identifier, storedRequest.token)) return null
+
       // check auth linking intent
       const linkCookie = req.cookies.link
       let linkUserId = null
@@ -440,7 +462,9 @@ export const getAuthOptions = (req, res) => ({
         // link to whichever account is currently logged in
         // (the account that started the link attempt)
         const reqWithSession = await multiAuthMiddleware(req, res)
-        const session = await getToken({ req: reqWithSession })
+        // same validated session as pubkeyAuth: placeholder refused and the
+        // custom-domain binding enforced, cookies only
+        const session = await getValidatedSessionToken(reqWithSession, { cookieOnly: true })
         // only act on the link cookie if its userId matches the active
         // session; otherwise a stale cookie from another account could
         // silently attach an email to the wrong user
@@ -523,6 +547,7 @@ export const getAuthOptions = (req, res) => ({
       // thrown after the transaction, so the deletion above is already committed
       if (tooManyAttempts) throw new Error('too many attempts')
 
+      if (verificationRequest) clearEmailBindCookie(res, req)
       return verificationRequest
     }
   },
@@ -562,7 +587,7 @@ async function sendVerificationRequest ({
   url,
   token,
   provider
-}, req) {
+}, req, res) {
   // abuse gate (audit B-3): /api/auth/* is not invite-gated and was previously
   // unthrottled. The identifier cooldown drops SILENTLY (no enumeration oracle,
   // mirroring the signin-cookie silent drop below); the IP burst throws the
@@ -603,6 +628,19 @@ async function sendVerificationRequest ({
 
     // check if we're trying to link an email to an account
     const linkIntent = !!req.cookies.link
+
+    // A magic code is redeemable only by the browser that requested it: bind
+    // the stored token hash to this response as an httpOnly cookie. The
+    // adapter refuses a missing or mismatched cookie like a wrong code.
+    const bindSecret = provider.secret ?? process.env.NEXTAUTH_SECRET
+    setEmailBindCookie(
+      res,
+      req,
+      email,
+      emailBindHash(token, bindSecret),
+      provider.maxAge ?? 300,
+      bindSecret
+    )
 
     nodemailer.createTransport(server).sendMail(
       {

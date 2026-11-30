@@ -4,6 +4,7 @@
 import { getServerSession } from 'next-auth/next'
 import { encode } from 'next-auth/jwt'
 import { getAuthOptions } from '@/pages/api/auth/[...nextauth]'
+import { USER_ID } from '@/lib/constants'
 
 // Same jest.mock seam set as test/lib/onion-auth-redirect.test.js: build
 // NextAuth options without touching Prisma (or needing DATABASE_URL at import
@@ -69,9 +70,23 @@ describe('auth session callback', () => {
     expect(result.user.id).toBe(7)
   })
 
+  test('reports no session for a token naming the anonymous placeholder', async () => {
+    const result = await report({ id: USER_ID.anon, name: 'anon' })
+    expect(Object.keys(result)).toEqual([])
+  })
+
   test('reports no session for a token without an account id', async () => {
     const result = await report({ anon: true, iat: 1700000000, exp: 1700300000 })
     expect(Object.keys(result)).toEqual([])
+  })
+})
+
+describe('auth jwt callback refuses the anonymous placeholder', () => {
+  test('does not mint either identity claim for the placeholder account', async () => {
+    const token = await getAuthOptions({ cookies: {} }, { appendHeader: () => {} })
+      .callbacks.jwt({ token: { id: USER_ID.anon, sub: String(USER_ID.anon) }, user: { id: USER_ID.anon }, account: {} })
+    expect(token.id).toBeUndefined()
+    expect(token.sub).toBeUndefined()
   })
 })
 

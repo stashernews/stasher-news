@@ -1,7 +1,7 @@
 import models from '@/api/models'
 import { parseSafeHost, formatHost, safeRedirectPath } from '@/lib/safe-url'
 import { multiAuthMiddleware } from '@/lib/auth'
-import { getToken } from 'next-auth/jwt'
+import { getValidatedSessionToken } from '@/lib/validated-session'
 import { isValidHex64 } from '@/lib/domains/auth'
 import { SN_MAIN_DOMAIN } from '@/lib/domains'
 import { DOMAINS_AUTH_CODE_EXPIRY_MS } from '@/lib/constants'
@@ -41,8 +41,12 @@ export default async function handler (req, res) {
 
     // honor multi auth cookie
     req = await multiAuthMiddleware(req, res)
-    const sessionToken = await getToken({ req })
-    if (!sessionToken?.id) {
+    // This endpoint runs on the main origin. Resolve the session through the
+    // shared validator (placeholder refusal + custom-domain binding), cookies
+    // only, and never accept a custom-domain token here even if its own host
+    // happens to match: a domain session must not bootstrap another domain.
+    const sessionToken = await getValidatedSessionToken(req, { cookieOnly: true })
+    if (!sessionToken?.id || sessionToken.domainName) {
       return handleNoSession(res, canonicalDomain, redirectUri)
     }
 

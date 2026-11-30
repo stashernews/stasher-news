@@ -2,6 +2,9 @@
 import { randomBytes } from 'node:crypto'
 import { PrismaClient } from '@prisma/client'
 import { getAuthOptions } from '@/pages/api/auth/[...nextauth]'
+import { EMAIL_BIND_COOKIE, emailBindValue } from '@/lib/email-bind'
+
+process.env.NEXTAUTH_SECRET = process.env.NEXTAUTH_SECRET || 'email-code-test-secret'
 
 // The route's import graph needs the same seams as
 // test/lib/onion-auth-redirect.test.js, except that api/models stays real:
@@ -55,8 +58,12 @@ const isolated = (() => {
     })
   }
 
-  const attempt = (identifier, token) =>
-    getAuthOptions({ cookies: {} }, {}).adapter.useVerificationToken({ identifier, token })
+  const attempt = (row, token, {
+    bind = emailBindValue(row.identifier, row.token),
+    res = { appendHeader: () => {} }
+  } = {}) =>
+    getAuthOptions({ cookies: bind ? { [EMAIL_BIND_COOKIE]: bind } : {} }, res)
+      .adapter.useVerificationToken({ identifier: row.identifier, token })
 
   afterAll(async () => {
     await db.verificationToken.deleteMany({ where: { identifier: { in: identifiers } } })
@@ -65,26 +72,43 @@ const isolated = (() => {
 
   test('two wrong codes are counted and the third deletes the code for good', async () => {
     const row = await seed()
-    await expect(attempt(row.identifier, 'wrong-1')).resolves.toBeNull()
-    await expect(attempt(row.identifier, 'wrong-2')).resolves.toBeNull()
+    await expect(attempt(row, 'wrong-1')).resolves.toBeNull()
+    await expect(attempt(row, 'wrong-2')).resolves.toBeNull()
     expect((await db.verificationToken.findUnique({ where: { id: row.id } })).attempts).toBe(2)
 
-    await expect(attempt(row.identifier, 'wrong-3')).rejects.toThrow('too many attempts')
+    await expect(attempt(row, 'wrong-3')).rejects.toThrow('too many attempts')
     expect(await db.verificationToken.findUnique({ where: { id: row.id } })).toBeNull()
-    await expect(attempt(row.identifier, row.token)).rejects.toThrow('No verification request found')
+    await expect(attempt(row, row.token)).resolves.toBeNull()
   })
 
   test('the right code is still accepted on the third attempt', async () => {
     const row = await seed()
-    await attempt(row.identifier, 'wrong-1')
-    await attempt(row.identifier, 'wrong-2')
-    await expect(attempt(row.identifier, row.token)).resolves.toMatchObject({ id: row.id, token: row.token })
+    await attempt(row, 'wrong-1')
+    await attempt(row, 'wrong-2')
+    await expect(attempt(row, row.token)).resolves.toMatchObject({ id: row.id, token: row.token })
     expect(await db.verificationToken.findUnique({ where: { id: row.id } })).toBeNull()
   })
 
   test('the right code is refused once the attempt limit has passed', async () => {
     const row = await seed({ attempts: 3 })
-    await expect(attempt(row.identifier, row.token)).rejects.toThrow('too many attempts')
+    await expect(attempt(row, row.token)).rejects.toThrow('too many attempts')
     expect(await db.verificationToken.findUnique({ where: { id: row.id } })).toBeNull()
+  })
+
+  test('a code without its browser-bound cookie is refused before the attempt counter moves', async () => {
+    const row = await seed()
+    await expect(attempt(row, row.token, { bind: null })).resolves.toBeNull()
+    expect((await db.verificationToken.findUnique({ where: { id: row.id } })).attempts).toBe(0)
+
+    // the same code still works in the browser that requested it
+    await expect(attempt(row, row.token)).resolves.toMatchObject({ id: row.id })
+  })
+
+  test('a bind cookie for a different code is refused', async () => {
+    const row = await seed()
+    await expect(attempt(row, row.token, {
+      bind: emailBindValue(row.identifier, 'a-different-code')
+    })).resolves.toBeNull()
+    expect((await db.verificationToken.findUnique({ where: { id: row.id } })).attempts).toBe(0)
   })
 })

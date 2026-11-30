@@ -2,6 +2,7 @@ import models from '@/api/models'
 import { parseSafeHost } from '@/lib/safe-url'
 import { deriveChallenge, isValidHex64, safeEqual } from '@/lib/domains/auth'
 import { encode as encodeJWT } from 'next-auth/jwt'
+import { isAnonPlaceholderId } from '@/lib/anon-principal'
 
 /**
  * Latest step of the custom domain auth flow
@@ -104,6 +105,11 @@ async function consumeVerificationCode (domainName, code, challenge) {
 
 async function createSessionToken ({ userId, domainName, domainId, tokenVersion }) {
   try {
+    // never mint a session for the anonymous placeholder: every raw consumer
+    // now refuses such a token, so it would only be a credential nobody accepts
+    if (isAnonPlaceholderId(userId)) {
+      throw new Error('cannot mint a session for the anonymous placeholder account')
+    }
     const sessionToken = await encodeJWT({
       token: {
         id: userId,

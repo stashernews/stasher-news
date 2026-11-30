@@ -22,6 +22,7 @@ import { makeExcerpt } from '@/lib/excerpt'
 import assertGofacYourself from './ofac'
 import assertApiKeyNotPermitted from './apiKey'
 import { GqlAuthenticationError, GqlInputError } from '@/lib/error'
+import { assertNotAnonPlaceholder } from '@/lib/anon-principal'
 // Named import (never the barrel): keep boost-credit.js independent of
 // item.js — the wrapper below injects this module's getItem as ctx.readItem.
 import { useBoostCredit as redeemBoostCredit } from './boost-credit'
@@ -973,6 +974,7 @@ export default {
       return { id }
     },
     deleteItem: async (parent, { id }, { me, models }) => {
+      assertNotAnonPlaceholder(me)
       const old = await models.item.findUnique({ where: { id: Number(id) } })
       if (Number(old.userId) !== Number(me?.id)) {
         throw new GqlInputError('item does not belong to you')
@@ -1746,6 +1748,7 @@ export const updateItem = async (parent, { hash, hmac, sendProtocolId, ...item }
     throw new GqlInputError('item is deleted')
   }
 
+  assertNotAnonPlaceholder(me)
   const meId = Number(me?.id ?? USER_ID.anon)
 
   // author can edit their own item (except anon)
