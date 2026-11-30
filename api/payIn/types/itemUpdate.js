@@ -474,6 +474,13 @@ export async function onPaidSideEffects (models, payInId) {
       }
     }
   })
+
+  // an unpaid item is invisible to everyone but its author, so its edit must
+  // not push text to other users
+  if (item.feeStatus === 'PENDING_FEE') {
+    return
+  }
+
   // compare timestamps to only notify if mention or item referral was just created to avoid duplicates on edits
   for (const { userId, createdAt } of item.mentions) {
     if (item.updatedAt.getTime() !== createdAt.getTime()) continue
