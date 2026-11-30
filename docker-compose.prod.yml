@@ -40,5 +40,11 @@ services:
   worker:
     environment:
       - NODE_ENV=production
+      - NODE_OPTIONS=--max-old-space-size=2048
+      - TSX_TSCONFIG_PATH=/app/jsconfig.json
+    # Run the worker directly under node (via the tsx loader) so it is PID 1
+    # and receives Docker's SIGTERM. The npm/tsx wrapper used by `npm run
+    # worker` exits on SIGTERM before the worker drains; the watch wrapper
+    # never exits at all. `exec` also keeps the shell out of the signal path.
     command:
-      - npm run worker
+      - exec node --require /app/node_modules/tsx/dist/preflight.cjs --import file:///app/node_modules/tsx/dist/loader.mjs --trace-warnings /app/worker/index.js

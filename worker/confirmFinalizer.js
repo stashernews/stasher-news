@@ -145,8 +145,10 @@ export async function runConfirmFinalizerOnce ({ models, daemonClient: client = 
 
   let confirmed = 0
   for (const tip of tips) {
-    const confirmations = chainHeight - tip.height + 1
-    if (confirmations < REQUIRED_CONFIRMATIONS) continue
+    // Cheap prefilter on the stored height; the re-check's OBSERVED height is
+    // what actually decides maturity below (a reorg can move the recorded tx).
+    const storedConfirmations = chainHeight - tip.height + 1
+    if (storedConfirmations < REQUIRED_CONFIRMATIONS) continue
 
     // Confirm-time re-check before the credit (the 0-conf gap): lws cannot
     // see spent_outputs for the tx while it sat in the mempool, so the
@@ -165,7 +167,7 @@ export async function runConfirmFinalizerOnce ({ models, daemonClient: client = 
     // never credit or exclude on it — alert and retry next tick.
     let recheck
     try {
-      recheck = await recheckDetectedTip({ models, monero: lws, daemon: client, tip, confirmations })
+      recheck = await recheckDetectedTip({ models, monero: lws, daemon: client, tip, confirmations: storedConfirmations })
     } catch (err) {
       console.warn(`confirmFinalizer: self-send recheck failed for tip ${tip.id}: ${err && err.message}`)
       continue
@@ -177,6 +179,15 @@ export async function runConfirmFinalizerOnce ({ models, daemonClient: client = 
         { dedupeKey: `tip-credit-deferred-${tip.id}` })
       continue
     }
+    // Maturity is the height the re-check OBSERVED, not the stored snapshot:
+    // after a reorg the recorded tx can sit at a newer height (fewer
+    // confirmations) or back in the mempool. An observed null skips the tip; a
+    // too-shallow observation is retried on a later tick. An unscannable
+    // re-check carries no `txHeight` and keeps the stored-height behaviour.
+    const effectiveHeight = recheck.txHeight !== undefined ? recheck.txHeight : tip.height
+    if (effectiveHeight == null) continue
+    const confirmations = chainHeight - effectiveHeight + 1
+    if (confirmations < REQUIRED_CONFIRMATIONS) continue
     // Credit the amount the re-check reports when it carries one: the corrected
     // chain amount, or — when it lost the binding race to the webhook — the
     // amount the winner bound. Only the unscannable early-clean has no amount,

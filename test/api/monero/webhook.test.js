@@ -97,6 +97,25 @@ function mockModels (overrides = {}) {
   // zapCommentTrust) via a $queryRaw on the tx; default to no rows so isComment
   // resolves false (a post) in these unit tests.
   const queryRaw = overrides.queryRaw || jest.fn().mockResolvedValue([])
+  // The receipt writer locks the ObservedTip row in its own transaction. The
+  // fake database answers that SELECT with a PENDING row that has no receipt
+  // yet unless a test provides `receiptRow`; every other $queryRaw (ranking,
+  // item lookups, sub-name resolution) falls through to the test's queryRaw.
+  const receiptRow = overrides.receiptRow || { state: 'PENDING', receiptRecordedAt: null }
+  // The DETECTED credit claim now returns the row's stored amount through
+  // $queryRaw ... RETURNING "piconeros". `claimRows` answers it (a lost claim
+  // is []); the default keeps every detection test a won claim.
+  const claimRows = overrides.claimRows
+  const txQueryRaw = jest.fn(async (...call) => {
+    const sql = Array.isArray(call[0]) ? call[0].join('') : call[0].text
+    if (sql.includes('FOR UPDATE')) return [{ id: null, ...receiptRow }]
+    if (sql.includes('UPDATE "ObservedTip"') && sql.includes('RETURNING "piconeros"')) {
+      if (typeof claimRows === 'function') return await claimRows(...call)
+      if (claimRows !== undefined) return claimRows
+      return [{ piconeros: overrides.claimPiconeros ?? 1000000000n }]
+    }
+    return queryRaw(...call)
+  })
   return {
     observedTip: {
       findFirst: jest.fn().mockResolvedValue(null),
@@ -201,13 +220,15 @@ function mockModels (overrides = {}) {
         create: overrides.txAbuseSignalCreate || jest.fn().mockResolvedValue({})
       },
       $executeRaw: execRaw,
-      $queryRaw: queryRaw
+      $queryRaw: txQueryRaw
     })),
     // Top-level raw seams for the downvote branch's non-transactional claims
     // (pid-map consume, CONFIRMED flip); share the tx mocks so call-count
-    // assertions stay uniform.
+    // assertions stay uniform. txQueryRaw is the transaction client's raw seam
+    // (receipt lock + the DETECTED claim's RETURNING row).
     $executeRaw: execRaw,
-    $queryRaw: queryRaw
+    $queryRaw: queryRaw,
+    txQueryRaw
   }
 }
 
@@ -282,27 +303,28 @@ test('flips PENDING -> DETECTED at 0 confirmations and runs the ranking delta', 
     body: { payment_id: 'abc123', event: 'tx-confirmation', confirmations: 0, tx_info: { tx_hash: 'deadbeef', block: 2172600, amount: 1000000000 } }
   }, res, models)
   expect(res.status).toHaveBeenCalledWith(200)
-  // The PENDING branch now uses an atomic conditional UPDATE via $executeRaw,
-  // NOT tx.observedTip.update (the claim mirrors reconcilePendingTips).
+  // The PENDING branch claims with an atomic conditional UPDATE via
+  // $queryRaw ... RETURNING, NOT tx.observedTip.update (the claim mirrors
+  // reconcilePendingTips).
   expect(txUpdate).not.toHaveBeenCalled()
-  // The conditional claim ran ($executeRaw); applyTipDetected then runs inside
-  // the same transaction and also calls $executeRaw on the tx, so execRaw is
-  // invoked one or more times (>= 1 = at least the claim).
+  // The receipt write runs through $executeRaw; the claim runs through
+  // $queryRaw and applyTipDetected then runs inside the same transaction.
   expect(execRaw.mock.calls.length).toBeGreaterThanOrEqual(1)
   // The applied rank delta is persisted on the tip row (exact reorg reversal).
   const sqlOf = call => Array.isArray(call[0]) ? call[0].join('') : call[0].text
-  const raws = [...execRaw.mock.calls.map(sqlOf), ...queryRaw.mock.calls.map(sqlOf)]
+  const raws = [...execRaw.mock.calls.map(sqlOf), ...models.txQueryRaw.mock.calls.map(sqlOf)]
   expect(raws.some(sql => sql.includes('"rankPiconeros"'))).toBe(true)
   // The claim stamps the payment time; detectedAt stays the invoice time.
   const claim = raws.find(sql => sql.includes("SET state = 'DETECTED'"))
   expect(claim).toContain('"paidAt" = NOW()')
+  expect(claim).toContain('RETURNING "piconeros"')
 })
 
-test('does NOT apply ranking delta when the conditional claim loses (race with reconcile sweep)', async () => {
+test('a receipt write that matches 0 rows is a collision no-op (race with the reconcile sweep)', async () => {
   const tip = { id: 1, postId: 10, state: 'PENDING', paymentId: 'abc123', piconeros: 0n, webhookEventId: 'evt-1', post: { userId: 99 }, recipientAccount: { label: 'author', ownerUserId: 99, status: 'ACTIVE', viewKey: null, subaddresses: [] } }
   const txUpdate = jest.fn().mockResolvedValue({})
-  // The sweep already flipped the row DETECTED, so the conditional UPDATE
-  // matches 0 rows -> the webhook loses the claim and must NOT apply the delta.
+  // The sweep already claimed the row, so the guarded receipt write matches 0
+  // rows; the database confirms the hash is owned elsewhere -> clean no-op.
   const execRaw = jest.fn().mockResolvedValue(0)
   const models = mockModels({
     observedTip: { findFirst: jest.fn().mockResolvedValue(tip) },
@@ -314,10 +336,97 @@ test('does NOT apply ranking delta when the conditional claim loses (race with r
     body: { payment_id: 'abc123', event: 'tx-confirmation', confirmations: 0, tx_info: { tx_hash: 'deadbeef', block: 2172600, amount: 1000000000 } }
   }, res, models)
   expect(res.status).toHaveBeenCalledWith(200)
-  // Exactly one $executeRaw call: the claim. applyTipDetected never ran
-  // (claimed === 0), so there is no second apply call -> no double-count.
+  // Exactly one $executeRaw call: the receipt write. The claim never ran, so
+  // there is no ranking apply -> no double-count.
   expect(execRaw).toHaveBeenCalledTimes(1)
   expect(txUpdate).not.toHaveBeenCalled()
+})
+
+test('a DETECTED claim whose conditional update returns no row applies nothing', async () => {
+  const receiptedAt = new Date('2026-11-30T07:00:00Z')
+  const tip = {
+    id: 3,
+    postId: 10,
+    tipperId: null,
+    state: 'PENDING',
+    paymentId: 'lostpid',
+    piconeros: 1000n,
+    txHash: 'storedhash',
+    height: 2172600,
+    amountVerifiedAt: receiptedAt,
+    receiptRecordedAt: receiptedAt,
+    webhookEventId: 'evt-3',
+    post: { userId: 99 },
+    recipientAccount: scannableAccount()
+  }
+  const models = mockModels({
+    observedTip: { findFirst: jest.fn().mockResolvedValue(tip) },
+    claimRows: []
+  })
+  const res = mockRes()
+  await handleWebhook({
+    body: { payment_id: 'lostpid', event: 'tx-confirmation', confirmations: 0, tx_info: { tx_hash: 'storedhash', block: 2172600, amount: 1000 } }
+  }, res, models)
+
+  expect(res.status).toHaveBeenCalledWith(200)
+  const sqlOf = call => Array.isArray(call[0]) ? call[0].join('') : call[0].text
+  const claim = models.txQueryRaw.mock.calls.find(call => sqlOf(call).includes("SET state = 'DETECTED'"))
+  expect(claim).toBeDefined()
+  // A zero-row claim is lost: no ranking apply (its SQL is the only other
+  // tx raw call carrying a Prisma.Sql value list).
+  expect(models.txQueryRaw.mock.calls.some(call => !Array.isArray(call[0]) && call[0]?.values)).toBe(false)
+  expect(models.$executeRaw).not.toHaveBeenCalled()
+})
+
+test('a stale same-hash claim applies the stored amount, never the snapshot', async () => {
+  const verifiedAt = new Date('2026-11-30T07:00:00Z')
+  const receiptedAt = new Date('2026-11-30T07:00:01Z')
+  const tip = {
+    id: 4,
+    postId: 10,
+    tipperId: null,
+    state: 'PENDING',
+    paymentId: 'stalepid',
+    piconeros: 1000n,
+    webhookEventId: 'evt-4',
+    post: { userId: 99 },
+    recipientAccount: scannableAccount()
+  }
+  // The committed row: the same hash upgraded/corrected to 999. The id read is
+  // still the caller's stale snapshot (1000).
+  const stored = { state: 'PENDING', receiptRecordedAt: receiptedAt, txHash: 'storedhash', height: 2172600, piconeros: 999n, amountVerifiedAt: verifiedAt }
+  const staleRead = { ...stored, piconeros: 1000n }
+  const models = mockModels({
+    observedTip: {
+      findFirst: jest.fn(async ({ where }) => {
+        if (where.paymentId) return tip
+        if (where.id != null) return staleRead
+        return null
+      })
+    },
+    claimRows: () => [{ piconeros: 999n }]
+  })
+  const res = mockRes()
+  await handleWebhook({
+    body: { payment_id: 'stalepid', event: 'tx-confirmation', confirmations: 0, tx_info: { tx_hash: 'storedhash', block: 2172600, amount: 1000 } }
+  }, res, models)
+
+  expect(res.status).toHaveBeenCalledWith(200)
+  // The ranking apply credits the amount the claim returned from the row.
+  const applyCall = models.txQueryRaw.mock.calls.find(call => !Array.isArray(call[0]) && call[0]?.values)
+  expect(applyCall).toBeDefined()
+  expect(applyCall[0].values).toContain(999n)
+  expect(applyCall[0].values).not.toContain(1000n)
+  // The claim writes no receipt tuple at all (only the rank delta is
+  // persisted), and the stored row survives.
+  const writeSqls = models.$executeRaw.mock.calls.map(call => Array.isArray(call[0]) ? call[0].join('') : call[0].text)
+  expect(writeSqls.every(sql => sql.includes('"rankPiconeros"'))).toBe(true)
+  expect(stored).toMatchObject({
+    txHash: 'storedhash',
+    height: 2172600,
+    piconeros: 999n,
+    amountVerifiedAt: verifiedAt
+  })
 })
 
 test('txHash collision with an already-credited tip is a clean 200 no-op with a deduped alert (global unique)', async () => {
@@ -328,16 +437,9 @@ test('txHash collision with an already-credited tip is a clean 200 no-op with a 
   // throws the unique violation (concurrent-race shape) -> caught, alerted,
   // 200 no-op. The NOT EXISTS clause in the claim SQL is the common-case guard.
   const tip = { id: 2, postId: 10, tipperId: null, state: 'PENDING', paymentId: 'otherpid', piconeros: 0n, webhookEventId: 'evt-2', post: { userId: 99 }, recipientAccount: { label: 'author', ownerUserId: 99, status: 'ACTIVE', viewKey: null, subaddresses: [] } }
-  const execRaw = jest.fn(async (strings) => {
-    const sql = Array.isArray(strings) ? strings.join('') : String(strings)
-    if (sql.includes('UPDATE "ObservedTip"') && sql.includes('NOT EXISTS')) {
-      throw Object.assign(new Error('Unique constraint failed on the fields: (`txHash`)'), { code: 'P2002' })
-    }
-    return 1
-  })
   const models = mockModels({
-    observedTip: { findFirst: jest.fn().mockResolvedValue(tip) },
-    execRaw
+    observedTip: { findFirst: jest.fn(async ({ where }) => where.txHash ? { id: 3 } : tip) },
+    claimRows: async () => { throw Object.assign(new Error('Duplicate hash'), { code: 'P2002' }) }
   })
   const res = mockRes()
   await handleWebhook({
@@ -346,7 +448,7 @@ test('txHash collision with an already-credited tip is a clean 200 no-op with a 
   expect(res.status).toHaveBeenCalledWith(200)
   // the claim SQL carries the collision guard
   const sqlOf = call => Array.isArray(call[0]) ? call[0].join('') : call[0].text
-  const claimSql = execRaw.mock.calls.map(sqlOf).find(sql => sql.includes('UPDATE "ObservedTip"'))
+  const claimSql = models.txQueryRaw.mock.calls.map(sqlOf).find(sql => sql.includes('UPDATE "ObservedTip"'))
   expect(claimSql).toContain('NOT EXISTS')
   expect(alert).toHaveBeenCalledWith('warn', 'tip txHash collision refused',
     expect.stringContaining('deadbeef'),
@@ -477,7 +579,7 @@ test.each([
   expect(res.status).toHaveBeenCalledWith(200)
   // NOT excluded: the DETECTED claim ran instead
   const sqlOf = call => Array.isArray(call[0]) ? call[0].join('') : call[0].text
-  const sqls = execRaw.mock.calls.map(sqlOf)
+  const sqls = [...execRaw.mock.calls, ...models.txQueryRaw.mock.calls].map(sqlOf)
   expect(sqls.some(sql => sql.includes("state = 'DETECTED'") && sql.includes("state = 'PENDING'"))).toBe(true)
   expect(sqls.some(sql => sql.includes("state = 'EXCLUDED'"))).toBe(false)
   expect(txAbuseSignalCreate).not.toHaveBeenCalled()
@@ -1769,15 +1871,22 @@ test('v1.0.4 0-conf: a realistic pending lws receipt verifies the amount and det
     body: { payment_id: 'v104pid', event: 'tx-confirmation', confirmations: 0, tx_info: { tx_hash: 'deadbeef', amount: 1000 } }
   }, res, models, monero)
   expect(res.status).toHaveBeenCalledWith(200)
-  // Inspect the DETECTED claim's writes: verified hash bound, height NULL
-  // (mempool), amountVerifiedAt stamped (lws verdict proves the amount).
+  // Inspect the receipt write: verified hash bound, height NULL (mempool),
+  // amountVerifiedAt stamped (lws verdict proves the amount). The claim that
+  // follows only transitions the recorded receipt's state.
   const sqlOf = call => Array.isArray(call[0]) ? call[0].join('') : call[0].text
-  const claim = execRaw.mock.calls.find(call => sqlOf(call).includes("state = 'DETECTED'") && sqlOf(call).includes("state = 'PENDING'"))
+  const claim = models.txQueryRaw.mock.calls.find(call => sqlOf(call).includes("state = 'DETECTED'") && sqlOf(call).includes("state = 'PENDING'"))
   expect(claim).toBeDefined()
-  const bound = [...claim].slice(1).flat()
+  const receipt = execRaw.mock.calls.find(call => sqlOf(call).includes('"receiptRecordedAt" = NOW()'))
+  expect(receipt).toBeDefined()
+  const bound = [...receipt].slice(1).flat()
   expect(bound).toContain('deadbeef')
   expect(bound).toContain(null) // height stays NULL for a pending receipt
   expect(bound).toContainEqual(expect.any(Date)) // amountVerifiedAt: lws-stamped
+  expect([...claim].slice(1).flat()).toContain('deadbeef')
+  expect(sqlOf(claim)).toContain('RETURNING "piconeros"')
+  expect(sqlOf(claim)).not.toContain('height =')
+  expect(sqlOf(claim)).not.toContain('"amountVerifiedAt" =')
   // No CONFIRMED credit at detection time.
   expect(execRaw.mock.calls.map(sqlOf).some(sql => sql.includes("state = 'CONFIRMED'"))).toBe(false)
 })
@@ -1803,25 +1912,22 @@ test('v1.0.4 0-conf: forged callback block/confirmations cannot mature a pending
   expect(res.status).toHaveBeenCalledWith(200)
   const sqlOf = call => Array.isArray(call[0]) ? call[0].join('') : call[0].text
   expect(execRaw.mock.calls.map(sqlOf).some(sql => sql.includes("state = 'CONFIRMED'"))).toBe(false)
-  const claim = execRaw.mock.calls.find(call => sqlOf(call).includes("state = 'DETECTED'") && sqlOf(call).includes("state = 'PENDING'"))
-  const bound = [...claim].slice(1).flat()
-  expect(bound).toContain(null) // forged block never written as height
+  const claim = models.txQueryRaw.mock.calls.find(call => sqlOf(call).includes("state = 'DETECTED'") && sqlOf(call).includes("state = 'PENDING'"))
+  const receipt = execRaw.mock.calls.find(call => sqlOf(call).includes('"receiptRecordedAt" = NOW()'))
+  expect([...receipt].slice(1).flat()).not.toContain(2172600) // forged block never written as height
+  expect([...claim].slice(1).flat()).not.toContain(2172600)
+  expect(sqlOf(claim)).not.toContain('height =')
 })
 
 test('v1.0.4 replay: a lost detection claim applies the ranking effect once', async () => {
   const tip = { id: 1, postId: 10, tipperId: null, state: 'PENDING', paymentId: 'replaypid', piconeros: 0n, webhookEventId: 'evt-replay', post: { userId: 99 }, recipientAccount: scannableAccount() }
-  const claimResults = [1, 0] // first callback wins; the concurrent replay loses
-  const sqlOf = call => Array.isArray(call[0]) ? call[0].join('') : call[0].text
-  const execRaw = jest.fn(async (...call) => {
-    const sql = sqlOf(call)
-    return sql.includes("state = 'DETECTED'") && sql.includes("state = 'PENDING'")
-      ? claimResults.shift() ?? 0
-      : 1
-  })
+  const claimResults = [[{ piconeros: 1000000000n }], []] // first callback wins; the concurrent replay loses
+  const claimRows = jest.fn(() => claimResults.shift() ?? [])
+  const execRaw = jest.fn().mockResolvedValue(1)
   const queryRaw = jest.fn().mockResolvedValue([{ rank_delta: 700000000n }])
   // Both callbacks read the same PENDING snapshot; the second is the losing
   // concurrent claim (its guarded UPDATE returns 0 rows).
-  const models = mockModels({ observedTip: { findFirst: jest.fn(async () => tip) }, execRaw, queryRaw })
+  const models = mockModels({ observedTip: { findFirst: jest.fn(async () => tip) }, execRaw, queryRaw, claimRows })
   const monero = mockMonero({
     getAddressTxs: jest.fn().mockResolvedValue({
       blockchain_height: 2172600,
@@ -1833,8 +1939,9 @@ test('v1.0.4 replay: a lost detection claim applies the ranking effect once', as
     await handleWebhook({ body }, res, models, monero)
     expect(res.status).toHaveBeenCalledWith(200)
   }
+  const sqlOf = call => Array.isArray(call[0]) ? call[0].join('') : call[0].text
   const sqls = execRaw.mock.calls.map(sqlOf)
-  expect(sqls.filter(sql => sql.includes("state = 'DETECTED'") && sql.includes("state = 'PENDING'"))).toHaveLength(2)
+  expect(claimRows).toHaveBeenCalledTimes(2)
   expect(sqls.filter(sql => sql.includes('SET "rankPiconeros"'))).toHaveLength(1)
   expect(queryRaw).toHaveBeenCalledTimes(1) // applyTipDetected ran once
   expect(sqls.some(sql => sql.includes("state = 'CONFIRMED'"))).toBe(false)
@@ -1863,10 +1970,17 @@ test('v1.0.4 mined: the N-conf callback on a now-mined lws row runs the existing
   expect(userUpdate).toHaveBeenCalled() // author credit only at maturity
 })
 
-test('0-conf tip with lws miss + daemon pid+ownership match is DETECTED (unbound, no miss check)', async () => {
+test.each([false, true])('daemon-only tip applies reversible ranking or retries on write failure (%s)', async failClaim => {
   const tip = { id: 41, postId: 10, tipperId: null, state: 'PENDING', paymentId: DAEMON_PID, piconeros: 0n, webhookEventId: 'evt-d1', post: { userId: 99 }, recipientAccount: daemonAccount() }
   const execRaw = jest.fn().mockResolvedValue(1)
-  const models = mockModels({ observedTip: { findFirst: jest.fn().mockResolvedValue(tip) }, execRaw })
+  const models = mockModels({
+    observedTip: { findFirst: jest.fn(async ({ where }) => where.txHash ? null : tip) },
+    execRaw,
+    claimRows: async () => {
+      if (failClaim) throw new Error('transaction failed')
+      return [{ piconeros: 1000n }]
+    }
+  })
   // lws REST cannot see mempool txs, so only the daemon fallback can verify.
   const monero = mockMonero({ getAddressTxs: jest.fn().mockResolvedValue({ transactions: [], blockchain_height: 10 }) })
   const daemon = { getTransactions: jest.fn().mockResolvedValue([{ hash: DAEMON_HASH, extra: daemonOwnedExtra(DAEMON_PID), vout: ownershipFixture.voutKeys }]) }
@@ -1874,23 +1988,22 @@ test('0-conf tip with lws miss + daemon pid+ownership match is DETECTED (unbound
   await handleWebhook({
     body: { payment_id: DAEMON_PID, event: 'tx-confirmation', confirmations: 0, tx_info: { tx_hash: DAEMON_HASH, amount: 1000 } }
   }, res, models, monero, daemon)
-  expect(res.status).toHaveBeenCalledWith(200)
+  expect(res.status).toHaveBeenCalledWith(failClaim ? 500 : 200)
   expect(daemon.getTransactions).toHaveBeenCalledWith([DAEMON_HASH])
   const sqlOf = call => Array.isArray(call[0]) ? call[0].join('') : call[0].text
   const sqls = execRaw.mock.calls.map(sqlOf)
-  const claim = execRaw.mock.calls.find(call => sqlOf(call).includes("state = 'DETECTED'") && sqlOf(call).includes("state = 'PENDING'"))
+  const claim = models.txQueryRaw.mock.calls.find(call => sqlOf(call).includes("state = 'DETECTED'") && sqlOf(call).includes("state = 'PENDING'"))
   expect(claim).toBeDefined()
-  // Written from the DAEMON verdict: the verified hash is bound, the height is
-  // NULL (mempool), and the row is left UNSTAMPED — daemon proves tx + pid +
-  // recipient-output ownership but never the RingCT amount, so the first lws
-  // sight trust-corrects the provisional amount instead of trusting it.
-  const bound = [...claim].slice(1).flat()
+  expect(sqls.some(sql => sql.includes('"receiptRecordedAt" = NOW()'))).toBe(false)
+  const bound = claim.slice(1).flat()
   expect(bound).toContain(DAEMON_HASH)
   expect(bound).toContain(null)
+  expect(bound).toContain(1000n)
   expect(bound).not.toContainEqual(expect.any(Date))
-  // a found receipt is not a miss: no delayed miss-check job and no alert
+  expect(sqlOf(claim)).toContain('"receiptRecordedAt" IS NULL')
+  expect(sqls.some(sql => sql.includes('"rankPiconeros"'))).toBe(!failClaim)
   expect(sqls.some(sql => sql.includes('webhookMissCheck'))).toBe(false)
-  expect(alert).not.toHaveBeenCalled()
+  if (!failClaim) expect(alert).not.toHaveBeenCalled()
 })
 
 test('credit branch (N-conf) never spends a daemon RPC: lws miss is a 200 no-op, no credit', async () => {
@@ -2767,4 +2880,493 @@ test('a miss-check scheduling failure is logged best-effort and never fails the 
     expect.objectContaining({ err: expect.any(Error) }),
     expect.stringContaining('miss-check schedule failed')
   )
+})
+
+const sqlOfCall = call => Array.isArray(call[0]) ? call[0].join('') : call[0].text
+const alertText = () => alert.mock.calls.map(args => args.join(' ')).join('\n')
+
+test('a verified receipt whose claim fails an unrelated uniqueness error is recorded first, acknowledged 200, and left to the reconciler', async () => {
+  const tip = { id: 7, postId: 10, tipperId: null, state: 'PENDING', paymentId: 'retrypid', piconeros: 0n, webhookEventId: 'evt-r', post: { userId: 99 }, recipientAccount: scannableAccount() }
+  const order = []
+  const execRaw = jest.fn(async (...call) => {
+    const sql = sqlOfCall(call)
+    if (sql.includes('"receiptRecordedAt" = NOW()')) {
+      order.push('receipt')
+      return 1
+    }
+    return 1
+  })
+  // apply's ItemUserAgg upsert raises uniqueness of its own; the claim
+  // transaction's $queryRaw call runs apply after the state transition.
+  const claimRows = jest.fn(async () => {
+    order.push('claim')
+    throw Object.assign(new Error('Unique constraint failed on the constraint: `ItemUserAgg_pkey`'), { code: 'P2002' })
+  })
+  const findFirst = jest.fn(async ({ where }) => {
+    if (where.paymentId) return tip
+    if (where.txHash != null) return null
+    if (where.id != null) return { state: 'PENDING', receiptRecordedAt: null }
+    return null
+  })
+  const models = mockModels({ observedTip: { findFirst }, execRaw, claimRows })
+  const monero = verifiedMonero('retrypid', 1000)
+  const res = mockRes()
+  await handleWebhook({
+    body: { payment_id: 'retrypid', event: 'tx-confirmation', confirmations: 0, tx_info: { tx_hash: 'deadbeef', block: 2172600, amount: 1000 } }
+  }, res, models, monero)
+
+  expect(res.status).toHaveBeenCalledWith(200)
+  // the receipt was written before the claim transaction
+  expect(order).toEqual(['receipt', 'claim'])
+  const receiptCall = execRaw.mock.calls.find(call => sqlOfCall(call).includes('"receiptRecordedAt" = NOW()'))
+  expect(receiptCall).toBeDefined()
+  const bound = [...receiptCall].slice(1).flat()
+  expect(bound).toContain('deadbeef')
+  expect(bound).toContain(2172600)
+  expect(bound).toContain(1000n)
+  expect(bound).toContainEqual(expect.any(Date)) // lws verdict: amount bound
+  // the failure is not a collision; it is a claim write failure the reconciler fixes
+  expect(alert).toHaveBeenCalledWith('warn', 'tip claim write failed',
+    expect.stringContaining('CLAIM_WRITE_FAILED'), { dedupeKey: 'tip-claim-write-failed' })
+  expect(alert).not.toHaveBeenCalledWith('warn', 'tip txHash collision refused', expect.any(String), expect.anything())
+
+  // The worker's receipt retry credits the stored values with no fresh evidence.
+  const { runReconcilePendingTipsOnce } = await import('@/worker/reconcilePendingTips')
+  const past = new Date(Date.now() - 25 * 60 * 60 * 1000)
+  const stored = {
+    id: 7n,
+    postId: 10,
+    paymentId: 'retrypid',
+    recipientAccountId: 7,
+    piconeros: 1000n,
+    detectedAt: past,
+    state: 'PENDING',
+    post: { userId: 99 },
+    receiptRecordedAt: new Date(),
+    txHash: 'deadbeef',
+    height: 2172600,
+    amountVerifiedAt: new Date()
+  }
+  let applied = null
+  const retryModels = {
+    observedTip: { findMany: async () => [stored], updateMany: jest.fn(async () => ({ count: 1 })) },
+    moneroAccount: { findMany: async () => [scannableAccount()] },
+    chainState: { findUnique: async () => ({ chainHeight: 2172609, updatedAt: new Date() }) },
+    $transaction: async (fn) => await fn({
+      $executeRaw: async () => 1,
+      $queryRaw: async (...call) => {
+        const sql = sqlOfCall(call)
+        return sql.includes('RETURNING "piconeros"') ? [{ piconeros: 1000n }] : []
+      }
+    })
+  }
+  const retry = await runReconcilePendingTipsOnce({
+    models: retryModels,
+    lwsClient: { getAddressTxs: async () => ({ transactions: [], blockchain_height: 2172609, scanned_block_height: 2172609 }) },
+    apply: async (postId, tipperId, amount) => { applied = amount; return 700000000n }
+  })
+  expect(retry).toEqual({ recovered: 1, expired: 0, excluded: 0, pidFallback: 0 })
+  expect(applied).toBe(1000n)
+  expect(retryModels.observedTip.updateMany).not.toHaveBeenCalled()
+})
+
+test('a tip already EXPIRED when its receipt would be recorded is acknowledged 200', async () => {
+  const tip = { id: 8, postId: 10, tipperId: null, state: 'PENDING', paymentId: 'expiredpid', piconeros: 0n, webhookEventId: 'evt-e', post: { userId: 99 }, recipientAccount: scannableAccount() }
+  const execRaw = jest.fn(async (...call) => {
+    const sql = sqlOfCall(call)
+    if (sql.includes('"receiptRecordedAt" = NOW()')) return 0
+    return 1
+  })
+  const findFirst = jest.fn(async ({ where }) => {
+    if (where.paymentId) return tip
+    if (where.id === tip.id) return { id: tip.id, state: 'EXPIRED' }
+    return null
+  })
+  const models = mockModels({ observedTip: { findFirst }, execRaw })
+  const monero = verifiedMonero('expiredpid', 1000)
+  const res = mockRes()
+  await handleWebhook({
+    body: { payment_id: 'expiredpid', event: 'tx-confirmation', confirmations: 0, tx_info: { tx_hash: 'deadbeef', block: 2172600, amount: 1000 } }
+  }, res, models, monero)
+  expect(res.status).toHaveBeenCalledWith(200)
+  // no claim was attempted and no write-failure page fired: this is the
+  // documented late-surfacing loss
+  const sqls = execRaw.mock.calls.map(call => sqlOfCall(call))
+  expect(sqls.some(sql => sql.includes("SET state = 'DETECTED'"))).toBe(false)
+  expect(alert).not.toHaveBeenCalledWith('warn', 'tip claim write failed', expect.any(String), expect.anything())
+})
+
+test('a receipt that cannot be written keeps the 500 so lws retries', async () => {
+  const tip = { id: 9, postId: 10, tipperId: null, state: 'PENDING', paymentId: 'recordfailpid', piconeros: 0n, webhookEventId: 'evt-f', post: { userId: 99 }, recipientAccount: scannableAccount() }
+  const execRaw = jest.fn(async (...call) => {
+    const sql = sqlOfCall(call)
+    if (sql.includes('"receiptRecordedAt" = NOW()')) throw Object.assign(new Error('connection reset'), { code: 'P2028' })
+    return 1
+  })
+  const models = mockModels({
+    observedTip: {
+      findFirst: jest.fn(async ({ where }) => {
+        if (where.paymentId) return tip
+        if (where.txHash != null) return null
+        if (where.id != null) return { state: 'PENDING', receiptRecordedAt: null }
+        return null
+      })
+    },
+    execRaw
+  })
+  const monero = verifiedMonero('recordfailpid', 1000)
+  const res = mockRes()
+  await handleWebhook({
+    body: { payment_id: 'recordfailpid', event: 'tx-confirmation', confirmations: 0, tx_info: { tx_hash: 'deadbeef', block: 2172600, amount: 1000 } }
+  }, res, models, monero)
+  expect(res.status).toHaveBeenCalledWith(500)
+  expect(alert).toHaveBeenCalledWith('warn', 'tip receipt record failed',
+    expect.stringContaining('TIP_RECEIPT_WRITE_FAILED'), { dedupeKey: 'tip-receipt-record-failed' })
+  expect(alertText()).not.toContain('connection reset')
+})
+
+// A stateful ObservedTip row behind the webhook's models. The receipt writer
+// locks it (SELECT ... FOR UPDATE through tx.$queryRaw); the exclusion and the
+// credit claim are conditional UPDATEs the fake honours by their WHERE clause.
+function receiptWebhookModels ({ tip, row, moneroTx = null, readReceiptRecordedAt, claimThrowsFor = null }) {
+  const state = { state: 'PENDING', receiptRecordedAt: null, txHash: null, height: null, piconeros: null, amountVerifiedAt: null, ...row }
+  const writes = []
+  const claims = []
+  let abuseSignals = 0
+  let claimFailuresLeft = claimThrowsFor == null ? 0 : 1
+  const queryRaw = jest.fn(async (...call) => {
+    const sql = sqlOfCall(call)
+    if (sql.includes('FOR UPDATE')) return [{ id: tip.id, ...state }]
+    return []
+  })
+  const execRaw = jest.fn(async (...call) => {
+    const sql = sqlOfCall(call)
+    const vals = call.slice(1).flat()
+    writes.push({ sql, vals })
+    if (sql.includes("state = 'EXCLUDED'")) {
+      if (state.receiptRecordedAt != null) return 0
+      state.state = 'EXCLUDED'
+      return 1
+    }
+    if (sql.includes('"receiptRecordedAt" = NOW()')) {
+      if (state.state !== 'PENDING' || state.receiptRecordedAt != null) return 0
+      state.receiptRecordedAt = new Date()
+      state.txHash = vals[0]
+      state.height = vals[1]
+      state.piconeros = vals[2]
+      state.amountVerifiedAt = vals[3]
+      return 1
+    }
+    if (sql.includes('SET height =')) {
+      // The upgrade shape: an amount stamp and/or a height may be added; the
+      // stored amount is bound to the hash. (The pre-fix statement also wrote
+      // piconeros — mirror it so the regression test sees the downgrade.)
+      if (sql.includes('piconeros =')) {
+        state.height = vals[0]
+        state.piconeros = vals[1]
+        state.amountVerifiedAt = vals[2]
+      } else {
+        state.height = vals[0]
+        state.amountVerifiedAt = vals[1]
+      }
+      return 1
+    }
+    return 1
+  })
+  // The DETECTED claim is a $queryRaw ... RETURNING "piconeros" over the row:
+  // it flips the state when the stored hash still matches and returns the
+  // row's stored amount (the pre-fix statement wrote the caller's tuple).
+  const claimRows = async (...call) => {
+    const sql = sqlOfCall(call)
+    const vals = call.slice(1).flat()
+    claims.push({ sql, vals })
+    if (claimFailuresLeft > 0 && vals.includes(claimThrowsFor)) {
+      // a serialization failure: the receipt stands, the row stays PENDING
+      claimFailuresLeft -= 1
+      throw Object.assign(new Error('could not serialize access due to concurrent update'), { code: 'P2010', meta: { code: '40001' } })
+    }
+    if (state.state !== 'PENDING') return []
+    if (!sql.includes('"txHash" =')) return []
+    if (!vals.includes(state.txHash)) return []
+    state.state = 'DETECTED'
+    return [{ piconeros: state.piconeros }]
+  }
+  const models = mockModels({
+    observedTip: {
+      findFirst: jest.fn(async ({ where }) => {
+        if (where.paymentId) return tip
+        if (where.txHash != null) return null
+        if (where.id != null) {
+          const readValue = typeof readReceiptRecordedAt === 'function' ? readReceiptRecordedAt() : readReceiptRecordedAt
+          return {
+            state: state.state,
+            receiptRecordedAt: readValue === undefined ? state.receiptRecordedAt : readValue,
+            txHash: state.txHash,
+            height: state.height,
+            piconeros: state.piconeros,
+            amountVerifiedAt: state.amountVerifiedAt
+          }
+        }
+        return null
+      })
+    },
+    receiptRow: state,
+    claimRows,
+    queryRaw,
+    execRaw,
+    txAbuseSignalCreate: jest.fn(async () => { abuseSignals += 1 })
+  })
+  // a self-send verdict needs the recipient's spend evidence
+  const monero = moneroTx
+    ? mockMonero({ getAddressTxs: jest.fn().mockResolvedValue(moneroTx) })
+    : mockMonero()
+  return { models, monero, state, writes, claims, queryRaw, abuseSignals: () => abuseSignals }
+}
+
+test('a later self-send callback for a different hash cannot exclude a receipted row; the stored receipt is credited', async () => {
+  const tip = { id: 77, postId: 10, tipperId: null, state: 'PENDING', paymentId: 'receiptpid', piconeros: 1000n, webhookEventId: 'evt-rcp', post: { userId: 99 }, recipientAccount: scannableAccount() }
+  // the SECOND callback's read raced the receipt write: it did not see it yet
+  let reads = 0
+  const readReceipt = () => (++reads === 1 ? undefined : null)
+  const { models, monero, state, writes, claims, abuseSignals } = receiptWebhookModels({
+    tip,
+    readReceiptRecordedAt: readReceipt,
+    // the first callback's claim fails (serialization); its receipt stands
+    claimThrowsFor: 'firsthash',
+    moneroTx: {
+      transactions: [
+        { id: 1, hash: 'firsthash', height: 2172600, payment_id: 'receiptpid', piconeros: 1000n, spent_outputs: [{ sender: { maj_i: 4, min_i: 2 } }] },
+        { id: 2, hash: 'sendsendhash', height: 2172600, payment_id: 'receiptpid', piconeros: 1000n, fee: 0n, spent_outputs: [{ amount: '1000', sender: { maj_i: 0, min_i: 0 } }] }
+      ],
+      blockchain_height: 2172609
+    }
+  })
+  // First callback: the receipt is recorded, the credit claim fails.
+  const first = mockRes()
+  await handleWebhook({
+    body: { payment_id: 'receiptpid', event: 'tx-confirmation', confirmations: 0, tx_info: { tx_hash: 'firsthash', block: 2172600, amount: 1000 } }
+  }, first, models, monero)
+  expect(first.status).toHaveBeenCalledWith(200)
+  expect(state).toMatchObject({ state: 'PENDING', txHash: 'firsthash', amountVerifiedAt: expect.any(Date) })
+  expect(alert).toHaveBeenCalledWith('warn', 'tip claim write failed',
+    expect.stringContaining('40001'), { dedupeKey: 'tip-claim-write-failed' })
+
+  // Second callback: a DIFFERENT hash whose verdict is self-send.
+  const res = mockRes()
+  await handleWebhook({
+    body: { payment_id: 'receiptpid', event: 'tx-confirmation', confirmations: 0, tx_info: { tx_hash: 'sendsendhash', block: 2172600, amount: 1000 } }
+  }, res, models, monero)
+
+  expect(res.status).toHaveBeenCalledWith(200)
+  const exclusion = writes.find(w => w.sql.includes("state = 'EXCLUDED'"))
+  expect(exclusion).toBeDefined()
+  expect(exclusion.sql).toContain('"receiptRecordedAt" IS NULL')
+  // the update matched 0 rows: no abuse signal, no webhook deletion, no return
+  expect(abuseSignals()).toBe(0)
+  expect(monero.deleteWebhook).not.toHaveBeenCalled()
+  // the continuation credits the STORED receipt, not the callback's hash
+  // (the first callback's failed claim is claims[0])
+  expect(claims).toHaveLength(2)
+  const claim = claims[1]
+  expect(claim.sql).toContain('"txHash" =')
+  expect(claim.vals).toContain('firsthash')
+  expect(claim.vals).not.toContain('sendsendhash')
+  // the claim is a pure state transition; the stored tuple is what it claims
+  expect(claim.sql).not.toContain('height =')
+  expect(claim.sql).not.toContain('piconeros =')
+  expect(state).toMatchObject({
+    state: 'DETECTED',
+    txHash: 'firsthash',
+    height: 2172600,
+    piconeros: 1000n,
+    amountVerifiedAt: expect.any(Date)
+  })
+})
+
+test('a callback claims a verified receipt without rewriting it', async () => {
+  const row = {
+    receiptRecordedAt: new Date('2026-11-30T06:00:00Z'),
+    txHash: 'storedhash',
+    height: 2172600,
+    piconeros: 1000n,
+    amountVerifiedAt: new Date('2026-11-30T02:00:00Z')
+  }
+  const tip = { id: 79, postId: 10, tipperId: null, state: 'PENDING', paymentId: 'upgradepid', piconeros: 1000n, webhookEventId: 'evt-u', post: { userId: 99 }, recipientAccount: scannableAccount(), ...row }
+  const { models, monero, state, writes, claims, queryRaw } = receiptWebhookModels({ tip, row })
+  const res = mockRes()
+  await handleWebhook({
+    // The callback carries a height and a different amount. For a receipted
+    // row neither may reach the receipt: only the worker's verified evidence
+    // can upgrade the stored tuple.
+    body: { payment_id: 'upgradepid', event: 'tx-confirmation', confirmations: 0, tx_info: { tx_hash: 'storedhash', block: 123, amount: 999 } }
+  }, res, models, monero)
+
+  expect(res.status).toHaveBeenCalledWith(200)
+  // no chain re-lookup and no receipt writer on the receipted branch
+  expect(monero.getAddressTxs).not.toHaveBeenCalled()
+  expect(queryRaw.mock.calls.some(call => sqlOfCall(call).includes('FOR UPDATE'))).toBe(false)
+  expect(writes.some(w => w.sql.includes('"receiptRecordedAt" = NOW()'))).toBe(false)
+  expect(writes.some(w => w.sql.includes('SET height ='))).toBe(false)
+  // the row is claimed, but the stored receipt is byte-for-byte unchanged
+  expect(state).toMatchObject({ ...row, state: 'DETECTED' })
+  expect(claims).toHaveLength(1)
+  expect(claims[0].vals).toContain('storedhash')
+  expect(claims[0].vals).not.toContain(999n)
+  expect(claims[0].vals).not.toContain(123)
+  expect(claims[0].sql).not.toMatch(/height =|piconeros =|"amountVerifiedAt" =/)
+  // the ranking apply used the stored amount, never the callback's
+  const applyValues = queryRaw.mock.calls.map(call => call[0]?.values ?? []).flat()
+  expect(applyValues).toContain(1000n)
+  expect(applyValues).not.toContain(999n)
+  expect(writes.every(w => !w.vals.includes(999n))).toBe(true)
+})
+
+test('a webhook whose pre-read missed a receipt that committed under the lock cannot upgrade it', async () => {
+  const committedAt = new Date('2026-11-30T06:00:00Z')
+  // The webhook's pre-read misses a verified receipt without a height.
+  const row = {
+    receiptRecordedAt: committedAt,
+    txHash: 'storedhash',
+    height: null,
+    piconeros: 1000n,
+    amountVerifiedAt: committedAt
+  }
+  const tip = { id: 80, postId: 10, tipperId: null, state: 'PENDING', paymentId: 'racedpid', piconeros: 1000n, webhookEventId: 'evt-race', post: { userId: 99 }, recipientAccount: scannableAccount() }
+  const { models, monero, state, writes, claims, queryRaw } = receiptWebhookModels({
+    tip,
+    row,
+    readReceiptRecordedAt: null,
+    // the callback carries a block height and the chain's amount for that same
+    // tx: the writer's lock sees the committed receipt and must leave it alone
+    moneroTx: {
+      transactions: [{ id: 1, hash: 'storedhash', height: 2172600, payment_id: 'racedpid', piconeros: 999n, spent_outputs: [] }],
+      blockchain_height: 2172609
+    }
+  })
+  const res = mockRes()
+  await handleWebhook({
+    body: { payment_id: 'racedpid', event: 'tx-confirmation', confirmations: 0, tx_info: { tx_hash: 'storedhash', block: 2172600, amount: 999 } }
+  }, res, models, monero)
+
+  expect(res.status).toHaveBeenCalledWith(200)
+  // the writer ran (the pre-read missed the receipt) but wrote nothing: no
+  // first record, no upgrade
+  expect(writes.some(w => w.sql.includes('"receiptRecordedAt" = NOW()'))).toBe(false)
+  expect(writes.some(w => w.sql.includes('SET height ='))).toBe(false)
+  expect(state).toMatchObject({
+    receiptRecordedAt: committedAt,
+    txHash: 'storedhash',
+    height: null,
+    piconeros: 1000n,
+    amountVerifiedAt: committedAt
+  })
+  // the claim uses the STORED tuple and the ranking applies the stored amount
+  expect(claims).toHaveLength(1)
+  expect(claims[0].vals).toContain('storedhash')
+  const applyValues = queryRaw.mock.calls.map(call => call[0]?.values ?? []).flat()
+  expect(applyValues).toContain(1000n)
+  expect(applyValues).not.toContain(999n)
+  expect(writes.every(w => !w.vals.includes(999n))).toBe(true)
+})
+
+test('a confirmation callback for a DIFFERENT, mature same-pid tx cannot advance the recorded tip', async () => {
+  const recordedHash = 'aa'.repeat(32)
+  const differentHash = 'bb'.repeat(32)
+  const tip = {
+    id: 81,
+    postId: 10,
+    tipperId: 5,
+    state: 'DETECTED',
+    paymentId: 'diffpid',
+    piconeros: 1000n,
+    txHash: recordedHash,
+    height: 2172600,
+    amountVerifiedAt: new Date('2026-11-30T06:00:00Z'),
+    webhookEventId: 'evt-diff',
+    post: { userId: 99 },
+    recipientAccount: scannableAccount()
+  }
+  const userUpdate = jest.fn().mockResolvedValue({})
+  const execRaw = jest.fn().mockResolvedValue(1)
+  const models = mockModels({
+    observedTip: { findFirst: jest.fn().mockResolvedValue(tip) },
+    userUpdate,
+    execRaw
+  })
+  // The callback's tx is real, verified, mature and carries the same invoice
+  // payment id — but it is NOT the row's recorded transaction. The recorded tx
+  // is also on chain and mature: recheckDetectedTip would switch to it and the
+  // pre-fix callback would confirm the row early.
+  const monero = mockMonero({
+    getAddressTxs: jest.fn().mockResolvedValue({
+      transactions: [
+        { id: 1, hash: differentHash, height: 2172600, payment_id: 'diffpid', piconeros: 1000n, spent_outputs: [] },
+        { id: 2, hash: recordedHash, height: 2172600, payment_id: 'diffpid', piconeros: 1000n, spent_outputs: [] }
+      ],
+      blockchain_height: 2172609
+    })
+  })
+  const res = mockRes()
+  await handleWebhook({
+    body: { payment_id: 'diffpid', event: 'tx-confirmation', confirmations: 10, tx_info: { tx_hash: differentHash, block: 2172600, amount: 1000 } }
+  }, res, models, monero)
+
+  expect(res.status).toHaveBeenCalledWith(200)
+  // no confirmation, no credit, no re-check, no webhook deletion: the recorded
+  // transaction's own callback (or the finalizer) advances the row
+  const sqlOf = call => Array.isArray(call[0]) ? call[0].join('') : call[0].text
+  expect(execRaw.mock.calls.map(sqlOf).some(sql => sql.includes("state = 'CONFIRMED'"))).toBe(false)
+  expect(userUpdate).not.toHaveBeenCalled()
+  expect(recheckDetectedTip).not.toHaveBeenCalled()
+  expect(monero.deleteWebhook).not.toHaveBeenCalled()
+  expect(tip.state).toBe('DETECTED')
+})
+
+test('the recorded hash\'s own mature callback still confirms normally', async () => {
+  const recordedHash = 'aa'.repeat(32)
+  const decoyHash = 'cc'.repeat(32)
+  const tip = {
+    id: 82,
+    postId: 10,
+    tipperId: 5,
+    state: 'DETECTED',
+    paymentId: 'samepid',
+    piconeros: 1000n,
+    txHash: recordedHash,
+    height: 2172600,
+    amountVerifiedAt: new Date('2026-11-30T06:00:00Z'),
+    webhookEventId: 'evt-same',
+    post: { userId: 99 },
+    recipientAccount: scannableAccount()
+  }
+  const userUpdate = jest.fn().mockResolvedValue({})
+  const execRaw = jest.fn().mockResolvedValue(1)
+  const models = mockModels({
+    observedTip: { findFirst: jest.fn().mockResolvedValue(tip) },
+    userUpdate,
+    execRaw
+  })
+  // a same-pid decoy exists, but the callback names the RECORDED tx
+  const monero = mockMonero({
+    getAddressTxs: jest.fn().mockResolvedValue({
+      transactions: [
+        { id: 1, hash: decoyHash, height: 2172600, payment_id: 'samepid', piconeros: 1000n, spent_outputs: [] },
+        { id: 2, hash: recordedHash, height: 2172600, payment_id: 'samepid', piconeros: 1000n, spent_outputs: [] }
+      ],
+      blockchain_height: 2172609
+    })
+  })
+  const res = mockRes()
+  await handleWebhook({
+    body: { payment_id: 'samepid', event: 'tx-confirmation', confirmations: 10, tx_info: { tx_hash: recordedHash, block: 2172600, amount: 1000 } }
+  }, res, models, monero)
+
+  expect(res.status).toHaveBeenCalledWith(200)
+  const sqlOf = call => Array.isArray(call[0]) ? call[0].join('') : call[0].text
+  expect(execRaw.mock.calls.map(sqlOf).some(sql => sql.includes("state = 'CONFIRMED'") && sql.includes("state = 'DETECTED'"))).toBe(true)
+  expect(userUpdate).toHaveBeenCalledWith(expect.objectContaining({
+    where: { id: 99 },
+    data: { stackedPiconeros: { increment: 1000n } }
+  }))
+  expect(monero.deleteWebhook).toHaveBeenCalledWith('evt-same')
 })

@@ -340,16 +340,28 @@ describe('recheckDetectedTip', () => {
     })
   })
 
-  test('clean when a bound row matches the chain (no transaction, no signal)', async () => {
+  test('clean when a bound row matches the chain, with the observed tx height (no transaction, no signal)', async () => {
     const models = modelsWithClaim()
     const out = await recheckDetectedTip({
       models,
-      monero: lws({ hash: 'aa11', payment_id: 'abc', piconeros: 1000n, spent_outputs: [] }),
+      monero: lws({ hash: 'aa11', payment_id: 'abc', piconeros: 1000n, height: 90, spent_outputs: [] }),
       tip: { ...baseTip, amountVerifiedAt: boundAt, height: 90 },
       confirmations: 10
     })
-    expect(out).toEqual({ action: 'clean' })
+    expect(out).toEqual({ action: 'clean', txHeight: 90 })
     expect(models.$transaction).not.toHaveBeenCalled()
+  })
+
+  test('reports an observed null height when the recorded tx is back in the mempool', async () => {
+    const models = modelsWithClaim()
+    const out = await recheckDetectedTip({
+      models,
+      monero: lws({ hash: 'aa11', payment_id: 'abc', piconeros: 1000n, height: null, spent_outputs: [] }),
+      tip: { ...baseTip, amountVerifiedAt: boundAt, height: 90 },
+      confirmations: 10
+    })
+    // Found but unmined: an observation of null (skip), not an absent one.
+    expect(out).toEqual({ action: 'clean', txHeight: null })
   })
 
   test('defers when the lws tx is missing and monerod corroboration is unreachable (retries next run)', async () => {
@@ -393,7 +405,7 @@ describe('recheckDetectedTip', () => {
       tip: { ...baseTip, amountVerifiedAt: boundAt, height: 90 },
       confirmations: 10
     })
-    expect(out).toEqual({ action: 'clean' })
+    expect(out).toEqual({ action: 'clean', txHeight: null })
     expect(reverseTip).not.toHaveBeenCalled()
     expect(models.$transaction).not.toHaveBeenCalled()
     if (warns) {
@@ -420,6 +432,8 @@ describe('recheckDetectedTip', () => {
       tip: { ...baseTip, recipientAccount: { ...account, viewKey: null } },
       confirmations: 10
     })
+    // No chain observation: the finalizer keeps its stored-height behaviour.
+    expect('txHeight' in out).toBe(false)
     expect(out).toEqual({ action: 'clean' })
     expect(moneroFake.getAddressTxs).not.toHaveBeenCalled()
   })
@@ -436,7 +450,7 @@ describe('recheckDetectedTip', () => {
     expect(reverseTip).not.toHaveBeenCalled()
   })
 
-  test('backfills a bound row\'s missing height from the lws tx (never from the callback)', async () => {
+  test('backfills a bound row\'s missing height from the lws tx (never from the callback), and reports the observation', async () => {
     const models = modelsWithClaim()
     const out = await recheckDetectedTip({
       models,
@@ -444,7 +458,7 @@ describe('recheckDetectedTip', () => {
       tip: { ...baseTip, amountVerifiedAt: boundAt },
       confirmations: 10
     })
-    expect(out).toEqual({ action: 'clean' })
+    expect(out).toEqual({ action: 'clean', txHeight: 2172600 })
     expect(models.observedTip.updateMany).toHaveBeenCalledWith({
       where: { id: 42n, state: 'DETECTED', height: null },
       data: { height: 2172600 }
@@ -577,12 +591,16 @@ describe('recheckDetectedTip — zero-conf hardening (fail-closed + two-phase bi
 
     const withTxHeight = await runCorrected({ txHeight: 90, callbackHeight: 999 })
     expect(withTxHeight.out.action).toBe('corrected')
+    expect(withTxHeight.out.txHeight).toBe(90)
     expect(withTxHeight.writtenHeight).toBe(90)
 
     // the dangerous case the fallback used to cover: lws tx carries no height,
     // callback does — the callback height must NOT be written
     const withoutTxHeight = await runCorrected({ txHeight: null, callbackHeight: 999 })
     expect(withoutTxHeight.out.action).toBe('corrected')
+    // a found-but-unmined tx is an OBSERVED null, not an absent observation:
+    // the finalizer must skip the tip rather than fall back to the stored height
+    expect(withoutTxHeight.out.txHeight).toBe(null)
     expect(withoutTxHeight.writtenHeight).toBe(null)
   })
 
@@ -668,7 +686,7 @@ describe('recheckDetectedTip — zero-conf hardening (fail-closed + two-phase bi
     const chainTx = { id: 1, hash: 'bb'.repeat(32), payment_id: 'deadbeefdeadbeef', piconeros: 400n, height: 90, spent_outputs: [] }
     const monero = { getAddressTxs: jest.fn().mockResolvedValue({ transactions: [chainTx], blockchain_height: 100 }) }
     const out = await recheckDetectedTip({ models, monero, daemon: null, tip: tipRow({ piconeros: 1000n }) })
-    expect(out).toEqual({ action: 'clean', piconeros: 400n })
+    expect(out).toEqual({ action: 'clean', piconeros: 400n, txHeight: 90 })
     expect(reverseTip).not.toHaveBeenCalled()
     expect(queryRaw).toHaveBeenCalled()
   })

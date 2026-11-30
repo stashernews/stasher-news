@@ -6,7 +6,7 @@ import { BOSS_RETRY, REQUIRED_CONFIRMATIONS, WEBHOOK_MISS_CHECK_DELAY_SECONDS } 
 import { moneroWebhooksReceivedTotal, moneroDetectionLevelTotal } from '@/lib/metrics'
 import { alert } from '@/lib/alert'
 import { logInfo, logError } from '@/lib/logger'
-import { isUniqueViolation } from '@/lib/error'
+import { claimWriteCategory, hashCreditedToAnotherTip, recordTipReceipt } from '@/api/monero/tipReceipt'
 import { driveBountyFunding, recordBountyReceipt, bountyExpectedPiconeros } from '@/api/monero/bountyFunding'
 import { applyDownvoteTransition } from '@/api/monero/downvote'
 import { shouldExcludeTip, resolveItemSubName, lookupTipTx, recheckDetectedTip, isSelfSend } from '@/api/monero/selfTip'
@@ -56,8 +56,8 @@ import { clientIp } from '@/lib/client-ip'
 //                          actual on-chain amount and freeze the fee terms on
 //                          the Item — see driveBountyFunding)
 //
-// lws treats any non-200 as a delivery failure and retries, so every path
-// returns 200 except auth failures (401) and non-POST requests (405).
+// lws retries non-200 responses, including transient verification and write
+// failures.
 // Idempotency: the PENDING->DETECTED transition uses an atomic conditional
 // UPDATE (... WHERE state = 'PENDING') inside a Serializable transaction.
 // reconcilePendingTips is a second concurrent claimer for the same PENDING
@@ -65,6 +65,10 @@ import { clientIp } from '@/lib/client-ip'
 // claimer wins (rowCount > 0) and only it applies the ranking delta, so the
 // tip is never double-counted. A retried callback for an already-advanced
 // state loses the claim (state is no longer PENDING) and is a no-op.
+//
+// Only an amount-verified receipt is saved before claiming, so the reconciler
+// can finish it after a failed claim. Provisional ranking and its observation
+// commit together; if they roll back, lws retries the callback.
 
 const prisma = new PrismaClient()
 
@@ -231,6 +235,26 @@ export async function handleWebhook (req, res, models = prisma, monero = lwsClie
     if (tip.state === 'PENDING') {
       const piconeros = parseOrReject()
       if (piconeros == null) return
+      // Read the row's CURRENT state and full stored receipt before deciding:
+      // the load above can be stale after a concurrent claim or receipt write.
+      // A row that has left PENDING is today's 200 no-op. A receipted row
+      // already passed the self-send check when its receipt was recorded, so a
+      // later callback (possibly for a different tx) skips the exclusion branch
+      // and goes straight to the continuation claim with the STORED tuple — an
+      // unverified callback never proposes an upgrade to a committed receipt.
+      const current = await models.observedTip.findFirst({
+        where: { id: tip.id },
+        select: {
+          state: true,
+          receiptRecordedAt: true,
+          txHash: true,
+          height: true,
+          piconeros: true,
+          amountVerifiedAt: true
+        }
+      })
+      if (!current || current.state !== 'PENDING') return res.status(200).end()
+      const receipted = current.receiptRecordedAt != null
       // Self-tip exclusion: direct self-tip is a free check from
       // data in hand; the self-send check scans the recipient account via lws
       // (tip callbacks are low-frequency). Fail closed on lws errors: a non-200
@@ -238,7 +262,7 @@ export async function handleWebhook (req, res, models = prisma, monero = lwsClie
       const direct = tip.tipperId != null && tip.tipperId === tip.post.userId
       let selfSend = false
       let selfSendTx = null
-      if (!direct && tip.recipientAccount?.viewKey && tip.recipientAccount?.status === 'ACTIVE') {
+      if (!receipted && !direct && tip.recipientAccount?.viewKey && tip.recipientAccount?.status === 'ACTIVE') {
         // Incremental scan via the account's lastTxId cursor + full-scan
         // fallback — see lookupTipTx (api/monero/selfTip.js). Hash-first:
         // only the callback's named tx counts as evidence,
@@ -251,17 +275,12 @@ export async function handleWebhook (req, res, models = prisma, monero = lwsClie
         selfSendTx = tx
         selfSend = shouldExcludeTip({ tipperId: tip.tipperId, postUserId: tip.post.userId, account, tx })
       }
-      if (direct || selfSend) {
+      let excluded = false
+      if (!receipted && (direct || selfSend)) {
         const exclusionReason = direct ? 'DIRECT_SELF_TIP' : 'SELF_SEND'
         await models.$transaction(async (tx) => {
-          // Duplicate-hash fold (review follow-up): the EXCLUSION's effect is
-          // load-bearing (blocks the ranking credit, writes the AbuseSignal —
-          // which carries its own txHash copy), while the row's txHash is
-          // informational. A hash already credited to another tip therefore
-          // never blocks the exclusion: it is simply not re-stored (the CASE
-          // keeps the row's current value), so this UPDATE can never violate
-          // the global txHash unique — no P2002/500 retry loop on this path
-          // (the DETECTED claim below guards the same class with NOT EXISTS).
+          // Exclude the tip even if another row owns the hash; the abuse
+          // signal records the hash separately. Leave recorded receipts intact.
           const claimed = await tx.$executeRaw`
             UPDATE "ObservedTip"
             SET state = 'EXCLUDED', "exclusionReason" = ${exclusionReason}::"TipExclusionReason",
@@ -271,7 +290,7 @@ export async function handleWebhook (req, res, models = prisma, monero = lwsClie
                 ) THEN "txHash" ELSE ${txHash} END,
                 height = ${height ?? null},
                 piconeros = ${piconeros}, confirmations = ${confirmations}
-            WHERE id = ${tip.id} AND state = 'PENDING'`
+            WHERE id = ${tip.id} AND state = 'PENDING' AND "receiptRecordedAt" IS NULL`
           if (claimed > 0) {
             const subName = await resolveItemSubName(tip.postId, tx)
             await tx.abuseSignal.create({
@@ -288,70 +307,129 @@ export async function handleWebhook (req, res, models = prisma, monero = lwsClie
                 details: direct ? undefined : { note: 'amount recorded as lws reported it (change-output inflation possible)' }
               }
             })
+            excluded = true
           }
         }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable })
-        if (tip.webhookEventId) {
-          try {
-            await monero.deleteWebhook(tip.webhookEventId)
-          } catch (err) {
-            console.warn(`webhook: lws deleteWebhook failed (best-effort): ${err && err.message}`)
+        if (excluded) {
+          if (tip.webhookEventId) {
+            try {
+              await monero.deleteWebhook(tip.webhookEventId)
+            } catch (err) {
+              console.warn(`webhook: lws deleteWebhook failed (best-effort): ${err && err.message}`)
+            }
           }
+          return res.status(200).end()
         }
-        return res.status(200).end()
+        // 0 rows: a receipt was committed or another claimer advanced the row
+        // between the read and this UPDATE. Do not acknowledge the exclusion:
+        // fall through to the continuation claim (using the stored receipt).
       }
-      // Chain verification before the DETECTED claim (C4): bind the callback
-      // amount/txHash to the verified tx. Reuses the self-send scan's tx when
-      // the scan ran, so a scannable account costs one lws lookup per callback.
-      // Detection accepts the daemon level too (0-conf mempool detection); a
-      // tx_not_found here is a both-sources miss, a 200 no-op that schedules
-      // the delayed miss check — the payment is never credited while unverified
-      // and never lost from tracking.
-      const verdict = await verifyOrReject({
-        account: tip.recipientAccount,
-        paymentId,
-        piconeros,
-        txHash,
-        tx: selfSendTx,
-        context: `tip ${tip.id} detection`,
-        deferMiss: true,
-        daemon,
-        allowProvisional: true
-      })
-      if (!verdict) return
-      // Verified write: only the verdict tx's hash/height are recorded — never
-      // the callback's tx_info — and the row is stamped lws-bound ONLY when the
-      // verdict is lws (which proves the amount). A daemon verdict proves tx +
-      // pid + recipient output but not the RingCT amount, so its row stays
-      // UNSTAMPED and keeps height NULL (mempool), letting the first lws sight
-      // trust-correct it. Unscannable accounts have no verdict tx (verification
-      // skipped — the documented fail-open edge): they keep the callback values
-      // and stay UNSTAMPED for the same reason.
-      const verifiedTx = verdict.tx ?? null
-      const verifiedHash = verifiedTx ? verifiedTx.hash : (txHash ?? null)
-      const verifiedHeight = verifiedTx ? (verifiedTx.height ?? null) : (height ?? null)
-      const verifiedAt = verdict.level === 'lws' ? new Date() : null
-      // Duplicate-hash guard (review follow-up): the global unique on txHash
-      // (one tx = one credit) would turn a replayed hash — credible only for
-      // unscannable recipients, where verification is skipped and the callback
-      // hash is trusted — into an unhandled P2002/500 that lws retries
-      // forever. The NOT EXISTS converts the common case into the existing
-      // 0-row lost-claim no-op; the catch below folds the concurrent-race
-      // violation into the same clean 200.
+      // Record the receipt and return the EFFECTIVE one (the non-receipted
+      // branch only: a committed receipt is claimed from its stored tuple and
+      // is never rewritten by a callback). recordTipReceipt locks the row and
+      // decides: a newly recorded receipt or the already-stored receipt (the
+      // first verified one wins). `allowUpgrade: false` is the webhook's half
+      // of that rule: a receipt that commits between this callback's pre-read
+      // and the lock is returned unchanged — only the worker's verified
+      // evidence may strengthen a stored receipt. A failed write keeps today's
+      // 500 so lws retries; a terminal row or a hash owned by another tip is
+      // acknowledged. The claim below uses the returned tuple, never the
+      // callback's.
+      const recordEffectiveReceipt = async (values) => {
+        const receipt = await recordTipReceipt({ models, tipId: tip.id, ...values, allowUpgrade: false })
+        if (receipt.recorded) return receipt.receipt
+        const noOp = receipt.reason === 'terminal' || receipt.reason === 'collision'
+        res.status(noOp ? 200 : 500).end()
+        return null
+      }
+
+      let effective
+      if (receipted) {
+        // A committed receipt is never rewritten from a callback: the callback's
+        // amount/height are unverified for this row and must not propose an
+        // upgrade. Only the worker's verified evidence may strengthen the
+        // stored tuple through the receipt helper's same-hash rule. Claim the
+        // stored receipt exactly as read.
+        effective = {
+          txHash: current.txHash ?? null,
+          height: current.height ?? null,
+          piconeros: current.piconeros ?? null,
+          amountVerifiedAt: current.amountVerifiedAt ?? null
+        }
+      } else {
+        // Chain verification before the DETECTED claim: bind the callback
+        // amount/txHash to the verified tx. Reuses the self-send scan's tx when
+        // the scan ran, so a scannable account costs one lws lookup per callback.
+        // Detection accepts the daemon level too (0-conf mempool detection); a
+        // tx_not_found here is a both-sources miss, a 200 no-op that schedules
+        // the delayed miss check — the payment is never credited while unverified
+        // and never lost from tracking.
+        const verdict = await verifyOrReject({
+          account: tip.recipientAccount,
+          paymentId,
+          piconeros,
+          txHash,
+          tx: selfSendTx,
+          context: `tip ${tip.id} detection`,
+          deferMiss: true,
+          daemon,
+          allowProvisional: true
+        })
+        if (!verdict) return
+        // Verified write: only the verdict tx's hash/height are recorded — never
+        // the callback's tx_info — and the row is stamped lws-bound ONLY when the
+        // verdict is lws (which proves the amount). A daemon verdict proves tx +
+        // pid + recipient output but not the RingCT amount, so its row stays
+        // UNSTAMPED and keeps height NULL (mempool), letting the first lws sight
+        // trust-correct it. Unscannable accounts have no verdict tx (verification
+        // skipped — the documented fail-open edge): they keep the callback values
+        // and stay UNSTAMPED for the same reason.
+        const verifiedTx = verdict.tx ?? null
+        const verifiedHash = verifiedTx ? verifiedTx.hash : (txHash ?? null)
+        const verifiedHeight = verifiedTx ? (verifiedTx.height ?? null) : (height ?? null)
+        const verifiedAt = verdict.level === 'lws' ? new Date() : null
+        const observation = {
+          txHash: verifiedHash,
+          height: verifiedHeight,
+          piconeros,
+          amountVerifiedAt: verifiedAt
+        }
+        effective = verifiedAt == null ? observation : await recordEffectiveReceipt(observation)
+        if (!effective) return
+      }
+
+      const claimHash = effective.txHash
+      const durable = effective.amountVerifiedAt != null
+      // A provisional observation earns reversible ranking in the claim
+      // transaction, but never survives a failed claim as a durable receipt.
       try {
         await models.$transaction(async (tx) => {
-          const claimed = await tx.$executeRaw`
+          const claimed = durable
+            ? await tx.$queryRaw`
             UPDATE "ObservedTip"
-            SET state = 'DETECTED', "txHash" = ${verifiedHash},
-                height = ${verifiedHeight},
-                piconeros = ${piconeros}, confirmations = 0,
-                "amountVerifiedAt" = ${verifiedAt}, "paidAt" = NOW()
+            SET state = 'DETECTED', confirmations = 0, "paidAt" = NOW()
             WHERE id = ${tip.id} AND state = 'PENDING'
+              AND "receiptRecordedAt" IS NOT NULL
+              AND "txHash" = ${claimHash}
               AND NOT EXISTS (
                 SELECT 1 FROM "ObservedTip" o
-                WHERE o."txHash" = ${verifiedHash} AND o.id <> ${tip.id}
-              )`
-          if (claimed > 0) {
-            const rankDelta = await applyTipDetected(tip.postId, tip.tipperId, piconeros, tx)
+                WHERE o."txHash" = ${claimHash} AND o.id <> ${tip.id}
+              )
+            RETURNING "piconeros"`
+            : await tx.$queryRaw`
+            UPDATE "ObservedTip"
+            SET state = 'DETECTED', confirmations = 0, "paidAt" = NOW(),
+                "txHash" = ${claimHash}, height = ${effective.height},
+                piconeros = ${effective.piconeros}, "amountVerifiedAt" = NULL
+            WHERE id = ${tip.id} AND state = 'PENDING'
+              AND "receiptRecordedAt" IS NULL
+              AND NOT EXISTS (
+                SELECT 1 FROM "ObservedTip" o
+                WHERE o."txHash" = ${claimHash} AND o.id <> ${tip.id}
+              )
+            RETURNING "piconeros"`
+          if (claimed.length > 0) {
+            const rankDelta = await applyTipDetected(tip.postId, tip.tipperId, claimed[0].piconeros, tx)
             // Persist the applied rank delta for exact reorg reversal.
             await tx.$executeRaw`
               UPDATE "ObservedTip" SET "rankPiconeros" = ${rankDelta}
@@ -364,15 +442,23 @@ export async function handleWebhook (req, res, models = prisma, monero = lwsClie
       } catch (err) {
         // The NOT EXISTS above loses the common race; two concurrent callbacks
         // for different pids claiming the same hash can still collide inside
-        // the Serializable transaction. Either way the verdict is the same:
-        // the hash is already credited — refuse, alert (deduped), 200 no-op.
-        if (isUniqueViolation(err)) {
+        // the Serializable transaction. The fact decides: is the hash credited
+        // to another tip?
+        let collision = false
+        try {
+          collision = claimHash != null && await hashCreditedToAnotherTip(models, tip.id, claimHash)
+        } catch {}
+        if (collision) {
           alert('warn', 'tip txHash collision refused',
-            `tip ${tip.id} callback replayed tx ${verifiedHash} already credited to another tip — no-op`,
-            { dedupeKey: `tip-collision-${verifiedHash}` })
+            `tip ${tip.id} callback replayed tx ${claimHash} already credited to another tip — no-op`,
+            { dedupeKey: `tip-collision-${claimHash}` })
           return res.status(200).end()
         }
-        throw err
+        // Only a durable receipt can be retried without fresh evidence.
+        alert('warn', 'tip claim write failed',
+          `${claimWriteCategory(err)} — tip ${tip.id}: ${durable ? 'receipt recorded; the reconciler finishes the credit' : 'provisional claim rolled back; callback can retry'}`,
+          { dedupeKey: 'tip-claim-write-failed' })
+        return res.status(durable ? 200 : 500).end()
       }
       return res.status(200).end()
     }
@@ -401,6 +487,20 @@ export async function handleWebhook (req, res, models = prisma, monero = lwsClie
         allowProvisional: false
       })
       if (!verdict) return
+      // Maturity is bound to the RECORDED receipt's transaction. The callback
+      // is verified (tx + pid + amount), but the same invoice payment id can be
+      // carried by more than one tx; recheckDetectedTip would then switch the
+      // evidence to the row's recorded hash while maturity came from the
+      // callback's tx, confirming the recorded tip early. For a scannable
+      // recipient only the recorded hash's own transaction may advance the
+      // row: a different hash is a 200 no-op and the recorded tx's callback (or
+      // the finalizer) advances it. The unscannable fail-open path
+      // (verdict.skipped: no chain view, callback count is the only maturity
+      // source) is unchanged.
+      if (!verdict.skipped && tip.txHash != null &&
+          String(verdict.tx?.hash ?? '').toLowerCase() !== String(tip.txHash).toLowerCase()) {
+        return res.status(200).end()
+      }
       const verifiedHeight = verdict.tx?.height ?? null
       const derivedConfirmations = verdict.skipped
         ? confirmations

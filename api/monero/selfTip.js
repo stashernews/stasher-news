@@ -180,7 +180,7 @@ export function chainMismatch (tip, tx) {
 // the only two claimers of DETECTED -> CONFIRMED) and at the webhook's first
 // callback that carries a block height.
 //
-// RETURN CONTRACT: { action, reason?, piconeros?, txHash?, rankDelta? }
+// RETURN CONTRACT: { action, reason?, piconeros?, txHash?, rankDelta?, txHeight? }
 //   - 'clean'     — nothing to do (unscannable account, another claimer won
 //                   the transition, or a bound row that matches the chain).
 //                   When a caller loses the correctAndBind binding race, the
@@ -188,6 +188,11 @@ export function chainMismatch (tip, tx) {
 //                   claimer bound, so credit callers never use their stale
 //                   in-memory snapshot (which can be the pre-correction
 //                   provisional amount — a wrong-money credit).
+//                   A scannable clean carries `txHeight` = the recorded tx's
+//                   CURRENT chain height (null when the tx is back in the
+//                   mempool), so maturity comes from the observation, not a
+//                   stale stored height. The unscannable early return makes no
+//                   chain observation and carries no `txHeight`.
 //   - 'excluded'  — THIS caller claimed DETECTED -> EXCLUDED (reason:
 //                   DIRECT_SELF_TIP | SELF_SEND | CHAIN_MISMATCH |
 //                   TX_NOT_FOUND); the ranking delta was reversed and the
@@ -198,7 +203,9 @@ export function chainMismatch (tip, tx) {
 //                   piconeros/txHash/rankPiconeros/height. Two-phase amount
 //                   correction — an unbound row is TRUSTED-CORRECTED, never
 //                   CHAIN_MISMATCH-excluded; only a BOUND row that still
-//                   disagrees with the chain is forged evidence.
+//                   disagrees with the chain is forged evidence. Carries
+//                   `txHeight` = the recorded tx's current chain height (null
+//                   when unmined).
 //   - 'deferred'  — no exclusion claimed; retry later (reason:
 //                   'daemon_unreachable' | 'lws_miss_monerod_has_tx' |
 //                   'amount_unavailable').
@@ -322,9 +329,13 @@ async function correctAndBind ({ models, tip, tx, confirmations, height }) {
       WHERE id = ${tip.id} AND state = 'DETECTED'`
   }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable })
   if (claimed === 0) {
-    return boundPiconeros == null ? { action: 'clean' } : { action: 'clean', piconeros: boundPiconeros }
+    // Lost the binding race: report the winner-bound amount (when known) and
+    // the height observed for the recorded tx.
+    return boundPiconeros == null
+      ? { action: 'clean', txHeight: tx.height ?? null }
+      : { action: 'clean', piconeros: boundPiconeros, txHeight: tx.height ?? null }
   }
-  return { action: 'corrected', piconeros: newAmount, txHash: tx.hash, rankDelta }
+  return { action: 'corrected', piconeros: newAmount, txHash: tx.hash, rankDelta, txHeight: tx.height ?? null }
 }
 
 export async function recheckDetectedTip ({ models, monero, daemon = null, tip, confirmations = 0, height = null, prefetchedTx = null }) {
@@ -371,13 +382,17 @@ export async function recheckDetectedTip ({ models, monero, daemon = null, tip, 
   if (!tip.amountVerifiedAt) return correctAndBind({ models, tip, tx, confirmations, height })
   if (chainMismatch(tip, tx)) return claimExclusion({ models, tip, reason: 'CHAIN_MISMATCH', confirmations, height, tx })
   // Verified-write rule: a bound row still missing its block height gets it
-  // from the lws tx (never from the callback). The finalizer computes maturity
-  // from this height, so it must land before the credit pass.
+  // from the lws tx (never from the callback). The stored height is the durable
+  // anchor (the finalizer's cheap prefilter reads it); the maturity DECISION
+  // uses the `txHeight` observation returned below.
   if (tip.height == null && tx.height != null) {
     await models.observedTip.updateMany({
       where: { id: tip.id, state: 'DETECTED', height: null },
       data: { height: tx.height }
     })
   }
-  return { action: 'clean' }
+  // The observation that decides maturity: the recorded tx's CURRENT height,
+  // which a reorg can move away from the stored snapshot (null = back in the
+  // mempool). The finalizer uses it instead of the stale stored height.
+  return { action: 'clean', txHeight: tx.height ?? null }
 }

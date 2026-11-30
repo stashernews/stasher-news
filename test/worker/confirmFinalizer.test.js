@@ -285,6 +285,77 @@ test('idempotent: running twice does not double-bump the author denorm', async (
   expect((await readUser(authorId)).stackedPiconeros).toBe(7_000_000n)
 })
 
+// After a reorg the recorded tx can sit at a NEWER height than the stored
+// snapshot (or back in the mempool), so the stored-height prefilter alone can
+// confirm early. The re-check observes the tx's current height; that
+// observation decides maturity and is what the stored count reflects.
+test('a reorg that moves the recorded tx to a newer height withholds confirmation until the observed height matures', async () => {
+  const authorId = await createUser(); created.users.push(authorId)
+  const postId = await createRoot(authorId, 'reorg-observed-height'); created.items.push(postId)
+  const account = await seedAccount()
+  // Stored 200 would be 10 confirmations at chain 209, but the re-check
+  // observes the recorded tx at 205: only 5 confirmations so far.
+  const tip = await seedTip({ postId, piconeros: 5_000_000n, height: 200, recipientAccountId: account.id })
+  const realRecheck = recheckDetectedTip.getMockImplementation()
+  recheckDetectedTip.mockImplementation(async (args) =>
+    args.tip.id === tip.id ? { action: 'clean', txHeight: 205 } : realRecheck(args))
+  try {
+    await runConfirmFinalizerOnce({ models: prisma, daemonClient: mockClient(209), lwsClient: emptyLws() })
+    let after = await readTip(tip.id)
+    expect(after.state).toBe('DETECTED')
+    expect(after.confirmedAt).toBeNull()
+    expect((await readUser(authorId)).stackedPiconeros).toBe(0n)
+
+    // A later tick: the stored height is still the stale 200, but the observed
+    // height has matured. The effective height decides, and the count stored is
+    // the effective one (10), not chainHeight - storedHeight + 1 (15).
+    await runConfirmFinalizerOnce({ models: prisma, daemonClient: mockClient(214), lwsClient: emptyLws() })
+    after = await readTip(tip.id)
+    expect(after.state).toBe('CONFIRMED')
+    expect(after.confirmations).toBe(10)
+    expect((await readUser(authorId)).stackedPiconeros).toBe(5_000_000n)
+  } finally {
+    recheckDetectedTip.mockImplementation(realRecheck)
+  }
+})
+
+test('a re-check that observes the recorded tx back in the mempool withholds confirmation', async () => {
+  const authorId = await createUser(); created.users.push(authorId)
+  const postId = await createRoot(authorId, 'reorg-back-to-mempool'); created.items.push(postId)
+  const account = await seedAccount()
+  // The stored height is long mature, but the tx was reorged out: an observed
+  // null height means there is nothing to confirm against yet.
+  const tip = await seedTip({ postId, piconeros: 5_000_000n, height: 200, recipientAccountId: account.id })
+  const realRecheck = recheckDetectedTip.getMockImplementation()
+  recheckDetectedTip.mockImplementation(async (args) =>
+    args.tip.id === tip.id ? { action: 'clean', txHeight: null } : realRecheck(args))
+  try {
+    await runConfirmFinalizerOnce({ models: prisma, daemonClient: mockClient(9999), lwsClient: emptyLws() })
+    const after = await readTip(tip.id)
+    expect(after.state).toBe('DETECTED')
+    expect(after.confirmedAt).toBeNull()
+    expect((await readUser(authorId)).stackedPiconeros).toBe(0n)
+  } finally {
+    recheckDetectedTip.mockImplementation(realRecheck)
+  }
+})
+
+test('an unscannable re-check (no observed txHeight) confirms from the stored height', async () => {
+  const authorId = await createUser(); created.users.push(authorId)
+  const postId = await createRoot(authorId, 'unscannable-stored-height'); created.items.push(postId)
+  // No view key: recheckDetectedTip's documented fail-open 'clean' carries no
+  // chain observation, so maturity keeps today's stored-height behaviour.
+  const account = await seedAccount()
+  const tip = await seedTip({ postId, piconeros: 5_000_000n, height: 200, recipientAccountId: account.id })
+
+  await runConfirmFinalizerOnce({ models: prisma, daemonClient: mockClient(209), lwsClient: emptyLws() })
+
+  const after = await readTip(tip.id)
+  expect(after.state).toBe('CONFIRMED')
+  expect(after.confirmations).toBe(10)
+  expect((await readUser(authorId)).stackedPiconeros).toBe(5_000_000n)
+})
+
 test('a mature DETECTED wash tip (self-send from the recipient own wallet) is EXCLUDED, reversed, and never credited', async () => {
   const authorId = await createUser(); created.users.push(authorId)
   const tipperId = await createUser(); created.users.push(tipperId)

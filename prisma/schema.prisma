@@ -1787,6 +1787,12 @@ model ObservedTip {
   paidAt             DateTime?
   confirmedAt        DateTime?
   amountVerifiedAt   DateTime?
+  // Durable proof of a known payment while the row is PENDING: set by the
+  // receipt writer before a verified credit claim, together with the verified
+  // txHash/height/piconeros and amountVerifiedAt. A non-null value means the
+  // verified receipt is committed, so expiry must never touch the row and the
+  // reconciler can retry the credit from these values alone.
+  receiptRecordedAt  DateTime?
 
   post             Item          @relation(fields: [postId], references: [id])
   recipientAccount MoneroAccount @relation(fields: [recipientAccountId], references: [id])
@@ -1800,6 +1806,7 @@ model ObservedTip {
   @@unique([txHash, recipientAccountId, recipientMajor, recipientMinor])
   @@index([postId])
   @@index([state])
+  @@index([state, receiptRecordedAt])
   @@index([state, confirmedAt])
   @@index([postId, tipperId, state])
   @@index([postId, state])
