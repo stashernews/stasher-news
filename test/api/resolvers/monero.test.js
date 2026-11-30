@@ -85,9 +85,11 @@ async function createUser () {
   return id
 }
 
-async function createPost (userId) {
+// The column default feeStatus is FEE_NOT_REQUIRED, so a plain createPost row
+// is a live post. Pass overrides for a row that is not live.
+async function createPost (userId, data = {}) {
   const item = await prisma.item.create({
-    data: { userId, title: 'test post for tipping', status: 'ACTIVE' }
+    data: { userId, title: 'test post for tipping', status: 'ACTIVE', ...data }
   })
   created.items.push(item.id)
   return item
@@ -618,6 +620,131 @@ describe('Mutation.initiateTip', () => {
     const otherId = await createUser()
     await expect(tip({ id: otherId })).resolves.toHaveProperty('paymentId')
   })
+
+  describe('a post that is not live for the caller', () => {
+    // The URI carries the post title and the mutation takes anonymous callers,
+    // so the post must pass the same fee/bounty gate as every other by-id
+    // read. A hidden post and a missing one answer alike.
+    // Own limiter bucket, emptied before each test: the refusal comes after
+    // the burst check.
+    const headers = { 'x-forwarded-for': '203.0.113.21' }
+    beforeEach(() => __resetForTests())
+    const tip = (post, me, lws) => resolvers.Mutation.initiateTip(null, {
+      postId: String(post.id), amount: '1000000000'
+    }, { me, models: prisma, monero: lws, headers })
+
+    const NOT_LIVE = [
+      ['a PENDING_FEE post', { feeStatus: 'PENDING_FEE' }],
+      ['an unfunded bounty', { bountyPiconeros: 100000000000n, bountyStatus: 'UNFUNDED' }]
+    ]
+
+    test.each(NOT_LIVE)('a stranger and an anonymous caller are refused on %s and nothing is written', async (_, hidden) => {
+      const authorId = await createUser()
+      await registerFor(authorId)
+      const post = await createPost(authorId, hidden)
+      const strangerId = await createUser()
+      const lws = makeMockLws()
+
+      await expect(tip(post, { id: strangerId }, lws)).rejects.toThrow(/post not found/i)
+      await expect(tip(post, null, lws)).rejects.toThrow(/post not found/i)
+
+      expect(lws.addWebhook).not.toHaveBeenCalled()
+      expect(await prisma.observedTip.count({ where: { postId: post.id } })).toBe(0)
+    })
+
+    test.each(NOT_LIVE)('a missing id and %s produce the same error', async (_, hidden) => {
+      const authorId = await createUser()
+      await registerFor(authorId)
+      const post = await createPost(authorId, hidden)
+      const strangerId = await createUser()
+
+      const message = async (postId) => {
+        try {
+          await resolvers.Mutation.initiateTip(null, { postId: String(postId), amount: '1000000000' },
+            { me: { id: strangerId }, models: prisma, monero: makeMockLws(), headers })
+        } catch (err) {
+          return err.message
+        }
+      }
+      expect(await message(post.id)).toBe(await message(9999999))
+      expect(await message(post.id)).toMatch(/post not found/i)
+    })
+
+    test('the author tipping their own PENDING_FEE post still meets the self-tip gate', async () => {
+      const authorId = await createUser()
+      await registerFor(authorId)
+      const post = await createPost(authorId, { feeStatus: 'PENDING_FEE' })
+      const lws = makeMockLws()
+
+      await expect(tip(post, { id: authorId }, lws)).rejects.toThrow(/cannot tip your own post/i)
+      expect(lws.addWebhook).not.toHaveBeenCalled()
+      expect(await prisma.observedTip.count({ where: { postId: post.id } })).toBe(0)
+    })
+
+    // The pending-tip caps count ObservedTip rows by post id. They must run
+    // after the gated load: a hidden post that is already at a cap would
+    // otherwise answer with the cap message and be told apart from a missing
+    // post. The rows are cleaned up with the author's registered account.
+    const seedPendingTips = (post, acct, tipperId, n) => prisma.observedTip.createMany({
+      data: Array.from({ length: n }, (_, i) => ({
+        txHash: `hidden-cap-${post.id}-${tipperId ?? 'anon'}-${i}`,
+        postId: post.id,
+        tipperId,
+        recipientAccountId: acct.id,
+        paymentId: `hidden-cap-${post.id}-${tipperId ?? 'anon'}-${i}`,
+        piconeros: 1000000000n,
+        state: 'PENDING'
+      }))
+    })
+
+    test('a PENDING_FEE post at the anonymous pending-tip cap is still not found, and no webhook is added', async () => {
+      const authorId = await createUser()
+      const { acct } = await registerFor(authorId)
+      const post = await createPost(authorId, { feeStatus: 'PENDING_FEE' })
+      await seedPendingTips(post, acct, null, MAX_PENDING_ANON_TIPS_PER_POST)
+      const lws = makeMockLws()
+
+      await expect(tip(post, null, lws)).rejects.toThrow(/post not found/i)
+      expect(lws.addWebhook).not.toHaveBeenCalled()
+      expect(await prisma.observedTip.count({ where: { postId: post.id } })).toBe(MAX_PENDING_ANON_TIPS_PER_POST)
+    })
+
+    test('a PENDING_FEE post at a stranger’s own pending-tip cap is still not found', async () => {
+      const authorId = await createUser()
+      const { acct } = await registerFor(authorId)
+      const post = await createPost(authorId, { feeStatus: 'PENDING_FEE' })
+      const strangerId = await createUser()
+      await seedPendingTips(post, acct, strangerId, MAX_PENDING_TIPS_PER_TIPPER)
+      const lws = makeMockLws()
+
+      await expect(tip(post, { id: strangerId }, lws)).rejects.toThrow(/post not found/i)
+      expect(lws.addWebhook).not.toHaveBeenCalled()
+    })
+
+    test('a live post at the anonymous pending-tip cap still answers with the cap', async () => {
+      const authorId = await createUser()
+      const { acct } = await registerFor(authorId)
+      const post = await createPost(authorId)
+      await seedPendingTips(post, acct, null, MAX_PENDING_ANON_TIPS_PER_POST)
+      const lws = makeMockLws()
+
+      await expect(tip(post, null, lws)).rejects.toThrow(/too many pending anonymous tips/i)
+      expect(lws.addWebhook).not.toHaveBeenCalled()
+      expect(await prisma.observedTip.count({ where: { postId: post.id } })).toBe(MAX_PENDING_ANON_TIPS_PER_POST)
+    })
+
+    test('a live post at a signed-in tipper’s own cap still answers with that cap', async () => {
+      const authorId = await createUser()
+      const { acct } = await registerFor(authorId)
+      const post = await createPost(authorId)
+      const tipperId = await createUser()
+      await seedPendingTips(post, acct, tipperId, MAX_PENDING_TIPS_PER_TIPPER)
+      const lws = makeMockLws()
+
+      await expect(tip(post, { id: tipperId }, lws)).rejects.toThrow(/you have too many unpaid tips/i)
+      expect(lws.addWebhook).not.toHaveBeenCalled()
+    })
+  })
 })
 
 describe('Query.myMoneroAccount', () => {
@@ -642,7 +769,12 @@ describe('Query.myMoneroAccount', () => {
 
 const ONION = 'stasherabcdefghijklmnopqrstuvwxyz234567abcdefghijklmnopq.onion'
 const STOP = new Error('stop after the limiter')
-const stopModels = { observedTip: { count: async () => { throw STOP } } }
+// stop at the first database touch after the limiter, whichever the resolver
+// reaches first (the gated item load or the pending-tip count)
+const stopModels = {
+  item: { findFirst: async () => { throw STOP } },
+  observedTip: { count: async () => { throw STOP } }
+}
 const initiate = (me, headers) => initiateTipCore({ postId: '501', amount: '100000001', models: stopModels, monero: {}, me, headers })
 
 test('tips on the mirror: 100 a minute for all of Tor, 10 a minute per signed-in account', async () => {

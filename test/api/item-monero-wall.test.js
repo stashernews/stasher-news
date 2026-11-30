@@ -644,7 +644,8 @@ test('upsertComment: the comment gate receives moneroWallLoader through the reso
   const models = {
     item: {
       count: jest.fn(async () => 0),
-      findUnique: jest.fn(async () => walledRoot())
+      findUnique: jest.fn(async () => walledRoot()),
+      findFirst: jest.fn(async () => ({ id: 1 }))
     },
     itemPayIn: { findFirst: jest.fn(async () => ({ id: 1 })) }
   }

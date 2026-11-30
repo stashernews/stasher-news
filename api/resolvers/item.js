@@ -23,6 +23,7 @@ import assertGofacYourself from './ofac'
 import assertApiKeyNotPermitted from './apiKey'
 import { GqlAuthenticationError, GqlInputError } from '@/lib/error'
 import { assertNotAnonPlaceholder } from '@/lib/anon-principal'
+import { authorOrLiveWhere, authorOrLiveOrDeleted, authorOrLiveOrDeletedWhere, deletedItemProjection } from '@/lib/item-visibility'
 // Named import (never the barrel): keep boost-credit.js independent of
 // item.js — the wrapper below injects this module's getItem as ctx.readItem.
 import { useBoostCredit as redeemBoostCredit } from './boost-credit'
@@ -378,6 +379,25 @@ export const activeOrMine = (me) => {
         AND COALESCE("Item"."feeStatus", 'FEE_NOT_REQUIRED') <> 'PENDING_FEE'
         AND ("Item"."bountyPiconeros" = 0
           OR "Item"."bountyStatus" IN ('FUNDED','EXPIRED','AWARDED','REFUNDED','ROLLED_OVER')))`
+}
+
+// The fee and bounty half of activeOrMine lives in lib/item-visibility, which
+// has no imports, so light resolvers (a tip) can apply the same gate without
+// loading this module's graph. Re-exported for the importers that expect it
+// here.
+export { authorOrLive, authorOrLiveWhere, authorOrLiveOrDeleted, authorOrLiveOrDeletedWhere } from '@/lib/item-visibility'
+
+export async function assertCommentableParent ({ models, me, parentId }) {
+  // the fork's visibility gate, not the PayIn state: an ITEM_CREATE PayIn is
+  // born PAID (no custodial amount is owed), so it says nothing about whether
+  // the parent is live
+  const parent = await models.item.findFirst({
+    where: { id: parseInt(parentId), ...authorOrLiveWhere(me) },
+    select: { id: true }
+  })
+  if (!parent) {
+    throw new GqlInputError('cannot comment on unpaid item')
+  }
 }
 
 export const muteClause = me =>
@@ -1623,11 +1643,10 @@ export default {
       if (!item.rootId) {
         return null
       }
-      if (item.root) {
-        return item.root
-      }
-
-      // we can't use getItem because activeOrMine will prevent root from being fetched
+      // No preloaded fast path: item.root is a caller-supplied relation that may
+      // have been loaded without this gate, and every read must go through it.
+      // The deleted branch is the read-only tombstone predicate; the author and
+      // live branches keep the fee/bounty gate.
       const [root] = await itemQueryWithMeta({
         me,
         models,
@@ -1635,25 +1654,37 @@ export default {
           ${SELECT}
           FROM "Item"
           ${whereClause(
-            '"Item".id = $1')}`
+            '"Item".id = $1', authorOrLiveOrDeleted(me))}`
       }, Number(item.rootId))
 
-      return root
+      return deletedItemProjection(root, me)
     },
-    parent: async (item, args, { models }) => {
+    parent: async (item, args, { models, me }) => {
       if (!item.parentId) {
         return null
       }
-      return await models.item.findUnique({ where: { id: item.parentId } })
+      // Read-only tombstone predicate: a deleted row is blanked to its
+      // tombstone strings, and hiding it behind the fee gate would make a
+      // planted reply under a since-deleted unpaid parent unreadable. The
+      // public projection covers the columns deletion does NOT blank (the job
+      // fields and any legacy content), so a non-author reads a tombstone.
+      return deletedItemProjection(
+        await models.item.findFirst({ where: { id: item.parentId, ...authorOrLiveOrDeletedWhere(me) } }),
+        me)
     },
-    parentOtsHash: async (item, args, { models }) => {
+    parentOtsHash: async (item, args, { models, me }) => {
       if (!item.parentId) {
         return null
       }
       // ?. — a hard-missing parent row must not 500 the ots page / preimage
       // endpoint; a hashless parent yields null (standalone-stamped replies
-      // recompute exactly this preimage)
-      const parent = await models.item.findUnique({ where: { id: item.parentId } })
+      // recompute exactly this preimage). Use the same visibility gate as the
+      // parent field (deleted tombstones admitted): the hash is part of the
+      // reply's canonical preimage, but a fee-hidden live parent must not
+      // expose it to strangers.
+      const parent = await models.item.findFirst({
+        where: { id: item.parentId, ...authorOrLiveOrDeletedWhere(me) }
+      })
       return parent?.otsHash ?? null
     },
     deleteScheduledAt: async (item, args, { me, models }) => {
@@ -1980,10 +2011,7 @@ export const createItem = async (parent, { sendProtocolId, ...item }, { me, mode
   }
 
   if (item.parentId) {
-    const parent = await models.itemPayIn.findFirst({ where: { itemId: parseInt(item.parentId), payIn: { payInType: 'ITEM_CREATE', payInState: 'PAID' } } })
-    if (!parent) {
-      throw new GqlInputError('cannot comment on unpaid item')
-    }
+    await assertCommentableParent({ models, me, parentId: item.parentId })
     // Monerowall-covered discussion (2026-10-14): participation is paid —
     // a locked viewer cannot join, keeping bots and freeloaders out.
     const threadRoot = await threadRootFor(models, item.parentId)
