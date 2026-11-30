@@ -100,8 +100,57 @@ test('imgproxyResign writes through a compare-and-set and skips a concurrently c
   await fresh.imgproxyResign({ models })
   expect(models.item.updateMany).toHaveBeenCalledTimes(1)
   expect(models.item.updateMany).toHaveBeenCalledWith(expect.objectContaining({
-    where: { id: 1, xPreview: { equals: { image: staleEntry } } }
+    where: { id: 1, deletedAt: null, xPreview: { equals: { image: staleEntry } } }
   }))
+})
+
+test('imgproxyResign never re-signs a tombstone: a deleted row is not selected, and a deletion between the read and the write makes the write a no-op', async () => {
+  const staleEntry = makeEntry('http://minio:9000/uploads/1')
+  process.env.IMGPROXY_KEY = 'c'.repeat(64)
+  jest.resetModules()
+  const fresh = await import('@/worker/imgproxyResign')
+  const freshLib = await import('@/lib/imgproxy')
+  // the same module registry as the re-imported worker, so its DbNull is identical
+  const { Prisma } = await import('@prisma/client')
+  // A deletion sets deletedAt and clears the map. The map/preview filter alone
+  // still matches a tombstone whose preview was already SQL NULL (most items
+  // with images), and so does the xPreview compare-and-set.
+  const deletedAt = new Date('2026-11-30T00:00:00Z')
+  const rows = [
+    { id: 1, deletedAt, imgproxyUrls: { u: staleEntry }, xPreview: null }, // deleted, map left behind
+    { id: 2, deletedAt: null, imgproxyUrls: { u: staleEntry }, xPreview: null },
+    { id: 3, deletedAt: null, imgproxyUrls: { u: staleEntry }, xPreview: null }
+  ]
+  // answers each call the way the database would, honouring every condition
+  const matches = (row, where) =>
+    row.id === where.id &&
+    (where.deletedAt === undefined || row.deletedAt === where.deletedAt) &&
+    (where.xPreview.equals === Prisma.DbNull ? row.xPreview === null : row.xPreview === where.xPreview.equals)
+  const writes = []
+  const models = {
+    item: {
+      // a copy per read, as the database would return: the job works from a
+      // snapshot while the rows behind it change
+      findMany: async ({ where }) => rows.filter(row => where.deletedAt === undefined || row.deletedAt === where.deletedAt).map(row => ({ ...row })),
+      updateMany: async ({ where, data }) => {
+        if (writes.length === 0) Object.assign(rows[2], { deletedAt, imgproxyUrls: null }) // lands after the read, before the writes
+        const hit = rows.filter(row => matches(row, where))
+        for (const row of hit) Object.assign(row, data)
+        writes.push({ id: where.id, live: where.deletedAt === null, count: hit.length })
+        return { count: hit.length }
+      }
+    }
+  }
+  await fresh.imgproxyResign({ models })
+  // the deleted row was never selected, so nothing was written for it
+  expect(writes.map(w => w.id)).toEqual([2, 3])
+  // every write carries the live-row condition: the deletion that landed on
+  // row 3 between the read and the write made that write a no-op
+  expect(writes.every(w => w.live)).toBe(true)
+  expect(writes.map(w => w.count)).toEqual([1, 0])
+  expect(freshLib.verifyImgproxyPath(rows[1].imgproxyUrls.u['640w'])).toBe(true) // live row re-signed as before
+  expect(rows[2].imgproxyUrls).toBeNull() // the deletion's cleared map stays cleared
+  expect(rows[0].imgproxyUrls.u['640w']).toBe(staleEntry['640w']) // the tombstone is untouched
 })
 
 test('imgproxyResign with zero matching rows terminates without updates', async () => {

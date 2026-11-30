@@ -7,7 +7,7 @@
 // calls pay()).
 //
 //   docker exec -u apprunner app npx jest test/api/item-addendum-integrity.test.js
-import { PrismaClient } from '@prisma/client'
+import { PrismaClient, Prisma } from '@prisma/client'
 import addendumResolvers from '@/api/resolvers/item-addendum'
 import { deleteItemByAuthor } from '@/lib/item'
 import { createMoneroWallLoader } from '@/lib/monero-wall/loader'
@@ -100,7 +100,7 @@ test('save then author-delete leaves no addendum; delete then save is rejected',
   const userId = await createUser()
   const savedFirst = await createExpiredOwnedItem(userId)
   await save(savedFirst, 'kept until deletion', 0, userId)
-  await deleteItemByAuthor({ models: prisma, id: savedFirst })
+  await deleteItemByAuthor({ models: prisma, dbNull: Prisma.DbNull, id: savedFirst })
   const deleted = await prisma.item.findUnique({ where: { id: savedFirst } })
   expect(deleted.addendumText).toBeNull()
   expect(deleted.addendumUpdatedAt).toBeNull()
@@ -109,7 +109,7 @@ test('save then author-delete leaves no addendum; delete then save is rejected',
   await expect(save(savedFirst, 'zombie', 1, userId)).rejects.toThrow(/item not found/)
 
   const deletedFirst = await createExpiredOwnedItem(userId)
-  await deleteItemByAuthor({ models: prisma, id: deletedFirst })
+  await deleteItemByAuthor({ models: prisma, dbNull: Prisma.DbNull, id: deletedFirst })
   await expect(save(deletedFirst, 'late', 0, userId)).rejects.toThrow(/item not found/)
 })
 

@@ -23,6 +23,13 @@ const prisma = new PrismaClient()
 
 const created = { users: [], items: [], payIns: [], subFees: [], pidMaps: [], feeObservations: [] }
 
+// The media columns are Json?: a deletion must leave SQL NULL, read here
+// through raw SQL because Prisma's own reads cannot tell JSON null from it.
+const MEDIA = { imgproxyUrls: { 'https://example.com/a.png': { width: 1 } }, xPreview: { text: 'a tweet' } }
+const mediaIsNull = async (id) => (await prisma.$queryRaw`
+  SELECT ("imgproxyUrls" IS NULL) AS "imgNull", ("xPreview" IS NULL) AS "xNull"
+  FROM "Item" WHERE id = ${id}`)[0]
+
 async function createUser () {
   const rows = await prisma.$queryRaw`INSERT INTO users DEFAULT VALUES RETURNING id::int AS id`
   created.users.push(rows[0].id)
@@ -30,8 +37,9 @@ async function createUser () {
 }
 
 // Seed a PENDING_FEE item + its fee PayIn (mirrors itemCreate.onBegin's shape),
-// created `ageMs` ago. Returns { item, payIn }.
-async function seedPendingFeeItem (minor, { ageMs = 0, feeStatus = 'PENDING_FEE', pollCost, moneroPaymentId } = {}) {
+// created `ageMs` ago. `media` gives the row a media map and a tweet preview.
+// Returns { item, payIn }.
+async function seedPendingFeeItem (minor, { ageMs = 0, feeStatus = 'PENDING_FEE', pollCost, moneroPaymentId, media = false } = {}) {
   const userId = await createUser()
   const createdAt = new Date(Date.now() - ageMs)
   const payIn = await prisma.payIn.create({
@@ -58,7 +66,8 @@ async function seedPendingFeeItem (minor, { ageMs = 0, feeStatus = 'PENDING_FEE'
       feeStatus,
       feePayInId: payIn.id,
       pollCost,
-      createdAt
+      createdAt,
+      ...(media ? MEDIA : {})
     }
   })
   await prisma.$executeRaw`UPDATE "Item" SET path = ${String(item.id)}::ltree WHERE id = ${item.id}::int`
@@ -88,7 +97,7 @@ afterAll(async () => {
 const DAY_MS = 24 * 60 * 60 * 1000
 
 test('abandons a PENDING_FEE item older than FEE_ITEM_ABANDON_DAYS', async () => {
-  const { item, payIn } = await seedPendingFeeItem(501, { ageMs: (FEE_ITEM_ABANDON_DAYS + 1) * DAY_MS, pollCost: 10 })
+  const { item, payIn } = await seedPendingFeeItem(501, { ageMs: (FEE_ITEM_ABANDON_DAYS + 1) * DAY_MS, pollCost: 10, media: true })
 
   const out = await runAbandonFeeItemsOnce({ models: prisma })
 
@@ -99,6 +108,8 @@ test('abandons a PENDING_FEE item older than FEE_ITEM_ABANDON_DAYS', async () =>
   expect(live.title).toBe('deleted by author')
   // pollCost is nulled like deleteItemByAuthor does
   expect(live.pollCost).toBeNull()
+  // so are the media map and the tweet preview, as SQL NULL
+  expect(await mediaIsNull(item.id)).toEqual({ imgNull: true, xNull: true })
   // the fee PayIn is gone (subaddress stays ASSIGNED in the pool — no reuse)
   expect(await prisma.payIn.findUnique({ where: { id: payIn.id } })).toBeNull()
   expect(await prisma.itemPayIn.findFirst({ where: { itemId: item.id } })).toBeNull()
@@ -198,7 +209,7 @@ test('abandons an item with an ObservedSubFee receipt: PayIn deleted, receipt su
 // them too, claims inside the transaction, and preserves the prior deletion.
 
 test('cleans an already-deleted stale fee item without rewriting its deletion', async () => {
-  const { item, payIn } = await seedPendingFeeItem(508, { ageMs: 3 * DAY_MS })
+  const { item, payIn } = await seedPendingFeeItem(508, { ageMs: 3 * DAY_MS, media: true })
   const deletedAt = new Date(Date.now() - 2 * DAY_MS)
   await prisma.item.update({ where: { id: item.id }, data: { deletedAt, text: 'retained deletion marker' } })
 
@@ -211,6 +222,8 @@ test('cleans an already-deleted stale fee item without rewriting its deletion', 
   expect(after.title).toBe('abandon-fixture-508')
   expect(after.feePayInId).toBeNull()
   expect(await prisma.payIn.findUnique({ where: { id: payIn.id } })).toBeNull()
+  // the prior deletion is preserved column for column, the media included
+  expect(await mediaIsNull(item.id)).toEqual({ imgNull: false, xNull: false })
 })
 
 test('abandoned counts only rows the claim actually cleaned (fee flip won the race)', async () => {

@@ -63,7 +63,10 @@ export async function imgproxyResign ({ models }) {
   let updated = 0
   while (true) {
     const items = await models.item.findMany({
-      where: { OR: [{ imgproxyUrls: { not: Prisma.AnyNull } }, { xPreview: { not: Prisma.AnyNull } }] },
+      // live rows only: a deletion clears the map and the preview, but a row
+      // whose preview was already SQL NULL still matches on its own, and the
+      // job would put the old map back on the tombstone
+      where: { deletedAt: null, OR: [{ imgproxyUrls: { not: Prisma.AnyNull } }, { xPreview: { not: Prisma.AnyNull } }] },
       orderBy: { id: 'asc' },
       take: BATCH_SIZE,
       ...(cursor && { skip: 1, cursor: { id: cursor } }),
@@ -77,10 +80,12 @@ export async function imgproxyResign ({ models }) {
       if (imgproxyUrls !== item.imgproxyUrls || xPreview !== item.xPreview) {
         // compare-and-set on the preview the re-sign was computed from: a
         // concurrent edit may have cleared or replaced it, and a stale write
-        // would restore a provenance claim the edit removed
+        // would restore a provenance claim the edit removed. The live-row
+        // condition makes a deletion that landed since the read a no-op.
         const { count } = await models.item.updateMany({
           where: {
             id: item.id,
+            deletedAt: null,
             xPreview: { equals: item.xPreview === null ? Prisma.DbNull : item.xPreview }
           },
           data: { imgproxyUrls, xPreview }

@@ -90,7 +90,8 @@ export async function imgproxy ({ data: { id, forceFetch = false }, models }) {
     text: item.text,
     url: item.url,
     moneroWallEnabledAt: item.moneroWallEnabledAt,
-    moneroWallRemovedAt: item.moneroWallRemovedAt
+    moneroWallRemovedAt: item.moneroWallRemovedAt,
+    deletedAt: null
   }
 
   // one selected status per item: the main URL first, else the first X link

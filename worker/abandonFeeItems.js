@@ -60,14 +60,17 @@ export async function runAbandonFeeItemsOnce ({ models }) {
       // PostgreSQL SET expressions read the pre-update row, so the CASE guards
       // preserve an already-deleted item's content: only a freshly abandoned
       // (not-yet-deleted) row is blanked, and coalesce keeps an existing
-      // deletedAt.
+      // deletedAt. The media map and the tweet preview are nulled to SQL NULL
+      // like deleteItemByAuthor does (Json? columns hold a JSON null otherwise).
       const [row] = await tx.$queryRaw`
         UPDATE "Item"
         SET "deletedAt" = coalesce("deletedAt", NOW()),
           text = CASE WHEN "deletedAt" IS NULL AND text IS NOT NULL THEN '*deleted by author*' ELSE text END,
           title = CASE WHEN "deletedAt" IS NULL AND title IS NOT NULL THEN 'deleted by author' ELSE title END,
           url = CASE WHEN "deletedAt" IS NULL THEN NULL ELSE url END,
-          "pollCost" = CASE WHEN "deletedAt" IS NULL THEN NULL ELSE "pollCost" END
+          "pollCost" = CASE WHEN "deletedAt" IS NULL THEN NULL ELSE "pollCost" END,
+          "imgproxyUrls" = CASE WHEN "deletedAt" IS NULL THEN NULL ELSE "imgproxyUrls" END,
+          "xPreview" = CASE WHEN "deletedAt" IS NULL THEN NULL ELSE "xPreview" END
         WHERE id = ${item.id}::int
           AND "feeStatus" = 'PENDING_FEE'
           AND "feePayInId" = ${item.feePayInId}::int

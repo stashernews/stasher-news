@@ -1,5 +1,5 @@
 /* eslint-env jest */
-import { PrismaClient } from '@prisma/client'
+import { PrismaClient, Prisma } from '@prisma/client'
 import { turfPinFixture } from '../helpers/turf-pins'
 import { setTurfPin, readTurfPins, lockTurfRows } from '@/api/turf-pins'
 import { applyItemUpdate } from '@/api/payIn/types/itemUpdate'
@@ -113,7 +113,7 @@ const isolated = (() => {
     const item = await f.post(owner, [a])
     await Promise.allSettled([
       setTurfPin({ id: item.id, subName: a.name, pinned: true }, { me: owner, models: f.db }),
-      deleteItemByAuthor({ models: f.db, id: item.id })
+      deleteItemByAuthor({ models: f.db, dbNull: Prisma.DbNull, id: item.id })
     ])
     const saved = await f.db.item.findUnique({ where: { id: item.id } })
     expect(saved.deletedAt).not.toBeNull()
@@ -135,7 +135,7 @@ const isolated = (() => {
     await setTurfPin({ id: item.id, subName: a.name, pinned: true }, ctx)
     await setTurfPin({ id: item.id, subName: b.name, pinned: true }, ctx)
 
-    await deleteItemByAuthor({ models: f.db, id: item.id })
+    await deleteItemByAuthor({ models: f.db, dbNull: Prisma.DbNull, id: item.id })
 
     expect(await readTurfPins(f.db, item.id)).toEqual([])
     expect(await f.db.itemSub.count({ where: { itemId: item.id, pinPosition: { not: null } } })).toBe(0)
@@ -157,13 +157,13 @@ const isolated = (() => {
     const item = await f.post(author, [a])
     await setTurfPin({ id: item.id, subName: a.name, pinned: true }, { me: owner, models: f.db })
     // The fixture's item snapshot predates the pin; deletion takes only its ID.
-    await deleteItemByAuthor({ models: f.db, id: item.id })
+    await deleteItemByAuthor({ models: f.db, dbNull: Prisma.DbNull, id: item.id })
     expect(await readTurfPins(f.db, item.id)).toEqual([])
     expect(await f.db.itemSub.count({ where: { itemId: item.id, pinPosition: { not: null } } })).toBe(0)
   })
 
   test('deleting a nonexistent item stays a no-op', async () => {
-    await expect(deleteItemByAuthor({ models: f.db, id: 987654321 })).resolves.toBeUndefined()
+    await expect(deleteItemByAuthor({ models: f.db, dbNull: Prisma.DbNull, id: 987654321 })).resolves.toBeUndefined()
   })
 
   test('deleting one of two pinned posts compacts the survivor', async () => {
@@ -173,7 +173,7 @@ const isolated = (() => {
     const ctx = { me: owner, models: f.db }
     await setTurfPin({ id: p1.id, subName: a.name, pinned: true }, ctx)
     await setTurfPin({ id: p2.id, subName: a.name, pinned: true }, ctx)
-    await deleteItemByAuthor({ models: f.db, id: p1.id })
+    await deleteItemByAuthor({ models: f.db, dbNull: Prisma.DbNull, id: p1.id })
     expect(await readTurfPins(f.db, p2.id)).toEqual([{ subName: a.name, position: 1 }])
   })
 
@@ -348,7 +348,7 @@ const isolated = (() => {
       }
       const write = action === 'unpin'
         ? setTurfPin({ id: target.id, subName: a.name, pinned: false }, { me: owner, models })
-        : deleteItemByAuthor({ id: target.id, models })
+        : deleteItemByAuthor({ id: target.id, models, dbNull: Prisma.DbNull })
       const results = await Promise.allSettled([edit, write])
       expect(results.map(r => r.status === 'rejected' ? r.reason.message : r.status))
         .toEqual(['fulfilled', 'fulfilled'])

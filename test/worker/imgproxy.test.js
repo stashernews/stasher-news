@@ -217,3 +217,12 @@ it('falls through to the probe pipeline when the upload row is missing', async (
 
   expect(result['https://stasher.news/uploads/9999']['640w']).toMatch(/^\//)
 })
+
+it('never writes a media map onto a deleted item', async () => {
+  const { imgproxy } = await import('@/worker/imgproxy')
+  const models = { item: { findUnique: async () => ({ id: 1, text: '', url: null }), updateMany: jest.fn(async () => ({ count: 0 })) } }
+  await imgproxy({ data: { id: 1 }, models })
+  expect(models.item.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+    where: expect.objectContaining({ id: 1, deletedAt: null })
+  }))
+})

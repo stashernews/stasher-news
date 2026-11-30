@@ -1,3 +1,4 @@
+import { Prisma } from '@prisma/client'
 import { ensureProtocol, removeTracking, stripTrailingSlash } from '@/lib/url'
 import { snFetch } from '@/lib/fetch'
 import { decodeCursor, nextCursorEncoded } from '@/lib/cursor'
@@ -1003,7 +1004,7 @@ export default {
         throw new GqlInputError('cannot delete bio')
       }
 
-      return await deleteItemByAuthor({ models, id })
+      return await deleteItemByAuthor({ models, id, dbNull: Prisma.DbNull })
     },
     upsertLink: async (parent, { id, ...item }, ctx) => {
       const { me, models } = ctx
@@ -1268,7 +1269,7 @@ export default {
       const rootView = await rootWallStateFor(item, ctx)
       return rootView?.locked === true
     },
-    // H1 (2026-09-26 review): imgproxyUrls is content-bearing — the worker
+    // imgproxyUrls is content-bearing — the worker
     // derives signed derivative URLs from the FULL stored text, below the wall
     // included, and signed imgproxy URLs are bearer URLs (possession = fetch).
     // Locked viewers get only entries the teaser references as a whole-token
@@ -1286,9 +1287,10 @@ export default {
     // read item.imgproxyUrls off the row directly, so server-side rendering
     // of the teaser is unaffected by this filter.
     imgproxyUrls: async (item, args, ctx) => {
+      if (item.deletedAt != null) return null
       if (item.imgproxyUrls == null) return item.imgproxyUrls
       if (item.parentId != null) {
-        // H1 precedent (2026-09-26): signed imgproxy URLs are bearer URLs —
+        // Signed imgproxy URLs are bearer URLs —
         // possession = fetch. A locked viewer gets no derivatives for a
         // walled-discussion comment (the worker derives them from the FULL
         // comment text).
@@ -1315,6 +1317,7 @@ export default {
     // teaser; old rows written without provenance fail closed unless they
     // match the validated main URL. One DataLoader load per walled item.
     xPreview: async (item, args, ctx) => {
+      if (item.deletedAt != null) return null
       const preview = item.xPreview
       if (!preview) return preview
       if (item.parentId != null) {

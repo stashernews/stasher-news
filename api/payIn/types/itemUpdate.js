@@ -143,6 +143,11 @@ export async function onBegin (tx, payInId, args) {
   return await applyItemUpdate(tx, payIn, args)
 }
 
+// updateItem's own message for a deleted item (api/resolvers/item.js): the
+// reread under the row lock refuses a tombstone with the same input error, and
+// the deferred apply recognises the refusal by it.
+const ITEM_DELETED = 'item is deleted'
+
 // The edit body — factored out of onBegin so the observer can run it when a
 // deferred edit's fee lands (applyPendingItemUpdate) and the free-edit path can
 // run it immediately.
@@ -167,7 +172,7 @@ export async function applyItemUpdate (tx, payIn, args) {
     await tx.$queryRaw`SELECT id FROM "Item" WHERE id = ${parseInt(id)} FOR NO KEY UPDATE`
   }
 
-  // M3 (2026-09-26 review): a text-less update — reposts carry only
+  // A text-less update — reposts carry only
   // id/userId/subNames; title-only edits carry no text — must NOT reconcile
   // text-derived relations. extractMentions(undefined) returns empty lists, so
   // the set-differences below would compute old − ∅ = ALL and wipe every
@@ -187,6 +192,14 @@ export async function applyItemUpdate (tx, payIn, args) {
       itemUploads: true
     }
   })
+
+  // The callers each check deletedAt before they get here (updateItem before
+  // the transaction, applyPendingItemUpdate before this lock), so a deletion
+  // that commits while the edit waits for the row lock would be missed and the
+  // edit written onto the tombstone. The reread under the lock is the last
+  // word, and it comes before any write: the deferred path can still drop the
+  // edit in this transaction.
+  if (old.deletedAt) throw new GqlInputError(ITEM_DELETED)
 
   // createMany is the set difference of the new - old
   // deleteMany is the set difference of the old - new
@@ -453,7 +466,16 @@ export async function applyPendingItemUpdate (models, payIn) {
       }
     }
 
-    await applyItemUpdate(tx, payIn, args)
+    try {
+      await applyItemUpdate(tx, payIn, args)
+    } catch (err) {
+      // The item was deleted after the lifecycle read above, while the edit
+      // waited for the row lock. The refusal came before any write, so the
+      // transaction is still usable for the drop.
+      if (!(err instanceof GqlInputError) || err.message !== ITEM_DELETED) throw err
+      logWarn('applyPendingItemUpdate: item deleted while the edit waited for the row lock; dropped deferred edit', { payInId: payIn.id, itemId: pending.itemId })
+      return await drop()
+    }
     return true
   }, { timeout: 10000 })
 

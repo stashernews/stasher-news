@@ -46,13 +46,22 @@ export async function detachUnpaidUpload ({ models, itemId, uploadId }) {
   if (!upload) throw new Error(`upload ${uploadId} not found`)
   if (upload.paid) throw new Error(`upload ${uploadId} is paid — refusing to detach`)
 
-  const item = await models.item.findUnique({ where: { id: itemId } })
-  if (!item) throw new Error(`item ${itemId} not found`)
-
-  const text = stripUploadFromText(item.text, uploadId)
-  const imgproxyUrls = stripUploadFromImgproxyUrls(item.imgproxyUrls, uploadId)
-
+  let text
   await models.$transaction(async tx => {
+    // Lock the row first, then read text/imgproxyUrls under that lock. A read
+    // outside the transaction can go stale: a concurrent deletion blanks both
+    // columns, and writing values computed from the stale snapshot would
+    // resurrect the deleted content. A deleted row is a tombstone and is never
+    // rewritten.
+    const [item] = await tx.$queryRaw`
+      SELECT id, text, "imgproxyUrls", "deletedAt"
+      FROM "Item" WHERE id = ${itemId} FOR NO KEY UPDATE`
+    if (!item) throw new Error(`item ${itemId} not found`)
+    if (item.deletedAt != null) throw new Error(`item ${itemId} is deleted — refusing to detach`)
+
+    text = stripUploadFromText(item.text, uploadId)
+    const imgproxyUrls = stripUploadFromImgproxyUrls(item.imgproxyUrls, uploadId)
+
     await tx.itemUpload.delete({ where: { itemId_uploadId: { itemId, uploadId } } })
     await tx.item.update({ where: { id: itemId }, data: { text, imgproxyUrls } })
   })

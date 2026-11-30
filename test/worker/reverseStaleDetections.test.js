@@ -217,6 +217,11 @@ test('fee reversal soft-deletes the live item only when NO CONFIRMED receipt exi
   expect(out.itemsAbandoned).toBe(1)
   const del = execs.map(String).find(s => s.includes('*deleted — fee never confirmed*'))
   expect(del).toBeDefined()
+  // the soft-delete blanks the media map and the tweet preview to SQL NULL
+  // too (deleteItemByAuthor's contract) and only touches a live row
+  expect(del).toContain('"imgproxyUrls" = NULL')
+  expect(del).toContain('"xPreview" = NULL')
+  expect(del).toContain('"deletedAt" IS NULL')
 
   // now the confirmed-receipt case: item must NOT be deleted
   confirmedCount = 1

@@ -1,3 +1,4 @@
+import { pathToFileURL } from 'url'
 import { PrismaClient, Prisma } from '@prisma/client'
 import { createImgproxyUrls } from '@/worker/imgproxy'
 
@@ -6,27 +7,30 @@ const prisma = new PrismaClient()
 const imgProxyEnabled = process.env.NODE_ENV === 'production' ||
   (process.env.NEXT_PUBLIC_IMGPROXY_URL && process.env.IMGPROXY_SALT && process.env.IMGPROXY_KEY)
 
-if (!imgProxyEnabled) {
-  console.warn('IMGPROXY_* env vars must be set')
-  process.exit(1)
-}
-
 // queue size determines how many items can be processed at the same time.
 // this is roughly equivalent to how many requests should be in flight.
 // if queue is too large, we might run out of memory and too many requests fail due to timeouts.
 const MAX_QUEUE = 1000
 
-async function main () {
+// Backfill Item.imgproxyUrls in id order. A deletion writer blanks the row and
+// sets deletedAt (the row becomes a tombstone), so this script must never write
+// to a deleted row: the page selects deletedAt: null, and each write is itself
+// conditional on deletedAt: null so a row deleted while its URLs are being
+// extracted is skipped (the fetch can take seconds).
+export async function backfillImgproxyUrls ({ models = prisma, createUrls = createImgproxyUrls, log = console.log } = {}) {
   let cursor = 1
   try {
     while (true) {
-      const r = await prisma.item.findMany({
+      const r = await models.item.findMany({
         take: MAX_QUEUE,
         skip: 1, // Skip the cursor
         cursor: {
           id: cursor
         },
         where: {
+          // deleted rows are sanitized tombstones: their media map is cleared
+          // and must not be repopulated
+          deletedAt: null,
           // items whose imgproxyUrls is NULL (never processed) or {} (processed
           // while self-hosted uploads failed the media gate — the prod-mode bug
           // fixed in worker/imgproxy.js). Empty is idempotent: re-extracting a
@@ -53,20 +57,26 @@ async function main () {
         let imgproxyUrls = {}
         try {
           if (item.text) {
-            imgproxyUrls = await createImgproxyUrls(id, item.text, {})
+            imgproxyUrls = await createUrls(id, item.text, {})
           }
           if (item.url && !isJob) {
-            imgproxyUrls = { ...imgproxyUrls, ...(await createImgproxyUrls(id, item.url, {})) }
+            imgproxyUrls = { ...imgproxyUrls, ...(await createUrls(id, item.url, {})) }
           }
         } catch (err) {
-          console.log('[imgproxy] error:', err)
+          log('[imgproxy] error:', err)
           // rethrow for retry
           throw err
         }
 
-        console.log('[imgproxy] updating item', id, 'with urls', imgproxyUrls)
-
-        await prisma.item.update({ where: { id }, data: { imgproxyUrls } })
+        const { count } = await models.item.updateMany({
+          where: { id, deletedAt: null },
+          data: { imgproxyUrls }
+        })
+        if (count === 0) {
+          log('[imgproxy] item', id, 'was deleted during extraction; not updated')
+        } else {
+          log('[imgproxy] updating item', id, 'with urls', imgproxyUrls)
+        }
       }
     }
   } catch (err) {
@@ -74,4 +84,14 @@ async function main () {
   }
 }
 
-main()
+async function main () {
+  if (!imgProxyEnabled) {
+    console.warn('IMGPROXY_* env vars must be set')
+    process.exit(1)
+  }
+  await backfillImgproxyUrls()
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  main()
+}

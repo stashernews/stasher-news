@@ -212,7 +212,8 @@ export async function runReverseStaleDetectionsOnce ({
 }
 
 // Soft-delete a live fee-gated item whose payIn never saw a CONFIRMED receipt —
-// abandonFeeItems semantics (blank text/title/url) with an explicit marker.
+// abandonFeeItems semantics (blank text/title/url, null the media map and the
+// tweet preview) with an explicit marker.
 // Runs INSIDE the caller's Serializable tx. Returns the item id, or null when
 // the item is not live on this payIn.
 async function abandonUnconfirmedFeeItem (tx, payInId) {
@@ -222,7 +223,9 @@ async function abandonUnconfirmedFeeItem (tx, payInId) {
       text = CASE WHEN text IS NOT NULL THEN '*deleted — fee never confirmed*' ELSE text END,
       title = CASE WHEN title IS NOT NULL THEN 'deleted — fee never confirmed' ELSE title END,
       url = NULL,
-      "pollCost" = NULL
+      "pollCost" = NULL,
+      "imgproxyUrls" = NULL,
+      "xPreview" = NULL
     WHERE "feePayInId" = ${payInId}::int AND "feeStatus" = 'FEE_PAID' AND "deletedAt" IS NULL
     RETURNING id`
   return rows?.[0]?.id ?? null

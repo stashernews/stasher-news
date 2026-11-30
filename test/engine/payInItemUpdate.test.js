@@ -575,6 +575,92 @@ test('an unexpected apply failure is contained by flipPendingToLive and does not
   )
 })
 
+// --- a deletion that lands while the edit waits for the Item row lock ---
+// updateItem checks deletedAt before its transaction and applyPendingItemUpdate
+// before it takes the row lock, so a deletion that commits while the edit is
+// already waiting for that lock is invisible to both checks. Only the reread
+// under the lock can see it. One transaction holds the lock, the edit is
+// started and blocks on it, then the holder marks the item deleted and
+// commits, and the edit proceeds with the tombstone in place.
+async function deleteUnderRowLock (itemId, startEdit) {
+  let release
+  let acquired
+  const released = new Promise(resolve => { release = resolve })
+  const holding = new Promise(resolve => { acquired = resolve })
+  const holder = prisma.$transaction(async tx => {
+    await tx.$queryRaw`SELECT id FROM "Item" WHERE id = ${itemId}::int FOR NO KEY UPDATE`
+    acquired()
+    await released
+    await tx.item.update({ where: { id: itemId }, data: { deletedAt: new Date() } })
+  }, { timeout: 8000 })
+  await holding
+  let settled = false
+  const edit = startEdit().finally(() => { settled = true })
+  edit.catch(() => {}) // the caller observes the outcome
+  // let the deletion land only once the edit is blocked on the row lock
+  const deadline = Date.now() + 5000
+  for (;;) {
+    if (settled || Date.now() > deadline) {
+      release()
+      await holder
+      throw new Error(settled
+        ? 'the edit finished without waiting for the Item row lock'
+        : 'the edit never waited for the Item row lock')
+    }
+    const [{ n }] = await prisma.$queryRaw`SELECT count(*)::int AS n FROM pg_stat_activity
+      WHERE datname = current_database() AND wait_event_type = 'Lock' AND query LIKE '%FOR NO KEY UPDATE%'`
+    if (n > 0) break
+    await new Promise(resolve => setTimeout(resolve, 25))
+  }
+  release()
+  await holder
+  return edit
+}
+
+test('a free edit that waited for the row lock while the item was deleted is refused, not written onto the tombstone', async () => {
+  const userId = await createUser()
+  const { id: itemId } = await createRootPost(userId)
+  getItem.mockResolvedValue({ id: itemId, payIn: null })
+  // the resolver's own read, before its transaction, sees the item live
+  expect((await prisma.item.findUnique({ where: { id: itemId } })).deletedAt).toBeNull()
+
+  await expect(deleteUnderRowLock(itemId, () =>
+    pay('ITEM_UPDATE', { id: String(itemId), text: 'late edit' }, { me: { id: userId } })
+  )).rejects.toThrow('item is deleted')
+
+  const item = await prisma.item.findUnique({ where: { id: itemId } })
+  expect(item.deletedAt).toBeTruthy()
+  expect(item.text).toBeNull()
+  // the resolver's transaction rolled back: no ITEM_UPDATE payIn was left behind
+  expect(await prisma.itemPayIn.count({ where: { itemId } })).toBe(1)
+})
+
+test('a deferred edit that waited for the row lock while the item was deleted is dropped, not written onto the tombstone', async () => {
+  const userId = await createUser()
+  const { id: itemId } = await createRootPost(userId)
+  const uploadId = await createUpload(userId, { size: 11 * 1024 * 1024 })
+  getItem.mockResolvedValue({ id: itemId, payIn: null })
+  const result = await pay(
+    'ITEM_UPDATE',
+    { id: String(itemId), text: 'deferred edit', uploadIds: [uploadId] },
+    { me: { id: userId } }
+  )
+  created.payIns.push(result.id)
+  const payInRow = await prisma.payIn.findUnique({ where: { id: result.id } })
+
+  await expect(deleteUnderRowLock(itemId, () => flipPendingToLive(prisma, payInRow, 1_000_000_000n))).resolves.toBeUndefined()
+
+  const item = await prisma.item.findUnique({ where: { id: itemId } })
+  expect(item.deletedAt).toBeTruthy()
+  expect(item.text).toBeNull()
+  expect(await prisma.itemUpload.findFirst({ where: { itemId, uploadId } })).toBeNull()
+  // dropped through the drop path: the pending row is consumed and the fee
+  // payIn is deleted, while the upload stays paid (see the vanished-upload test)
+  expect(await prisma.pendingItemUpdate.findUnique({ where: { payInId: result.id } })).toBeNull()
+  expect(await prisma.payIn.findUnique({ where: { id: result.id } })).toBeNull()
+  expect((await prisma.upload.findUnique({ where: { id: uploadId } })).paid).toBe(true)
+})
+
 // --- R10: turf-addition fees on edit ---
 // Turf repost (2026-09-24): updateItem rejects any turf change, so repostItem
 // is now the API entry point for these fees (one added turf per call). These
