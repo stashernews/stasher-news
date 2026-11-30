@@ -97,7 +97,8 @@ export default {
         where: { draftId: draft.id },
         select: { upload: { select: { size: true } } }
       })
-      return pins.reduce((acc, p) => acc + BigInt(p.upload?.size ?? 0), 0n)
+      // a negative stored size must never buy draft capacity
+      return pins.reduce((acc, p) => acc + BigInt(Math.max(p.upload?.size ?? 0, 0)), 0n)
     },
     // row meta "· N file(s)": number of uploads pinned by this draft
     pinnedMediaCount: async (draft, args, { models }) =>

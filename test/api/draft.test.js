@@ -141,6 +141,12 @@ describe('Draft field resolvers', () => {
     await expect(resolvers.Draft.pinnedMediaBytes(draftRow(), {}, { me, models })).resolves.toBe(3072n)
   })
 
+  test('pinnedMediaBytes clamps a negative stored size to zero', async () => {
+    const models = modelsWith([draftRow()])
+    models.draftUpload.findMany.mockResolvedValue([{ upload: { size: 1024 } }, { upload: { size: -2147483648 } }])
+    await expect(resolvers.Draft.pinnedMediaBytes(draftRow(), {}, { me, models })).resolves.toBe(1024n)
+  })
+
   test('pinnedMediaCount counts the draft\'s pinned uploads', async () => {
     const models = modelsWith([draftRow()])
     await expect(resolvers.Draft.pinnedMediaCount(draftRow(), {}, { me, models })).resolves.toBe(2)

@@ -43,6 +43,17 @@ export default {
         throw new GqlInputError(`upload must be less than ${UPLOAD_SIZE_MAX / (1024 ** 2)} megabytes`)
       }
 
+      // size is summed by the unpaid-upload quota and the draft media cap:
+      // a non-positive value would create capacity, not consume it.
+      if (!Number.isInteger(size) || size < 1) {
+        throw new GqlInputError('upload size must be a positive integer')
+      }
+
+      // dimensions are metadata only, but never negative
+      if (width < 0 || height < 0) {
+        throw new GqlInputError('image dimensions must not be negative')
+      }
+
       // free uploads: avatars are bound to the caller's photoId, sub assets to a sub they own.
       const isFreeAsset = avatar || subName
       if (isFreeAsset) {
@@ -148,12 +159,12 @@ export async function uploadFees (s3Keys, { models, me }) {
 
   const [{ bytesUnpaid, nUnpaid, totalFeesPiconeros }] = await models.$queryRaw`
     SELECT
-      COALESCE(SUM(size) FILTER (WHERE paid = 'f' AND id IN (${Prisma.join(s3Keys)})), 0)::BIGINT AS "bytesUnpaid",
+      COALESCE(SUM(GREATEST(size, 0)) FILTER (WHERE paid = 'f' AND id IN (${Prisma.join(s3Keys)})), 0)::BIGINT AS "bytesUnpaid",
       COALESCE(COUNT(id) FILTER (WHERE paid = 'f' AND id IN (${Prisma.join(s3Keys)}) AND (size > ${UPLOAD_FREE_BYTES_MAX}::INTEGER OR ${userId} = ${USER_ID.anon})), 0)::BIGINT AS "nUnpaid",
       COALESCE(SUM(
         CASE
-          WHEN size > ${UPLOAD_FREE_BYTES_MAX}::INTEGER
-            THEN ${UPLOAD_FEE_PICONEROS} * (size / ${UPLOAD_FREE_BYTES_MAX}::INTEGER)::BIGINT
+          WHEN GREATEST(size, 0) > ${UPLOAD_FREE_BYTES_MAX}::INTEGER
+            THEN ${UPLOAD_FEE_PICONEROS} * (GREATEST(size, 0) / ${UPLOAD_FREE_BYTES_MAX}::INTEGER)::BIGINT
           WHEN ${userId} = ${USER_ID.anon} THEN ${UPLOAD_FEE_PICONEROS}
           ELSE 0::BIGINT
         END
