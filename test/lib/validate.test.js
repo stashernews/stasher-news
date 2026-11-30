@@ -1,5 +1,5 @@
 /* eslint-env jest */
-import { settingsSchema, territorySchema, filterXmrValidator, bountySchema, actSchema, validateSchema } from '@/lib/validate'
+import { settingsSchema, territorySchema, filterXmrValidator, bountySchema, actSchema, validateSchema, discussionSchema, jobSchema } from '@/lib/validate'
 import { BOUNTY_MIN_PICONEROS, BOOST_MIN, BOOST_MAX } from '@/lib/constants'
 import { GqlInputError, E_BAD_INPUT } from '@/lib/error'
 import { formatGraphqlError } from '@/lib/formatGraphqlError'
@@ -191,5 +191,60 @@ describe('settingsSchema emailNotifications', () => {
 
   test('rejects non-booleans', async () => {
     await expect(settingsSchema.fields.emailNotifications.validate('yes')).rejects.toThrow()
+  })
+})
+
+describe('control characters are refused', () => {
+  // fixtures are otherwise valid, so only the control character can fail: a
+  // short job title ('ok') fails the 5-character minimum, and discussionSchema's
+  // subNames test needs a real territory to resolve.
+  const models = { sub: { findMany: async () => [{ name: 'test', postTypes: ['DISCUSSION'] }] } }
+  const discussion = { title: 'hello', text: 'body', subNames: ['test'] }
+  const job = { title: 'hello', company: 'Acme', text: 'body', url: 'https://acme.example', location: 'berlin' }
+
+  test('the same values without control characters pass', async () => {
+    await expect(validateSchema(discussionSchema({ models }), discussion)).resolves.toBeTruthy()
+    await expect(validateSchema(jobSchema({}), job)).resolves.toBeTruthy()
+  })
+
+  test('titles, company and location reject control characters', async () => {
+    await expect(validateSchema(discussionSchema({ models }), { ...discussion, title: 'hello\u000Bworld' })).rejects.toThrow(GqlInputError)
+    await expect(validateSchema(jobSchema({}), { ...job, company: 'Ac\u000Bme' })).rejects.toThrow(GqlInputError)
+    await expect(validateSchema(jobSchema({}), { ...job, location: 'ber\u0001lin' })).rejects.toThrow(GqlInputError)
+  })
+
+  test('the XML noncharacters U+FFFE and U+FFFF are refused too', async () => {
+    await expect(validateSchema(discussionSchema({ models }), { ...discussion, title: 'hello\uFFFEworld' })).rejects.toThrow(GqlInputError)
+    await expect(validateSchema(discussionSchema({ models }), { ...discussion, title: 'hello\uFFFFworld' })).rejects.toThrow(GqlInputError)
+  })
+
+  test('tab, LF and CR are XML-valid and allowed', async () => {
+    for (const title of ['hello\tworld', 'hello\nworld', 'hello\rworld']) {
+      await expect(validateSchema(discussionSchema({ models }), { ...discussion, title })).resolves.toBeTruthy()
+    }
+    await expect(validateSchema(jobSchema({}), { ...job, company: 'Acme\tInc' })).resolves.toBeTruthy()
+  })
+
+  // .trim() removes a leading/trailing vertical tab (0x0B) before the test
+  // sees `value`; the raw input in ctx.originalValue still carries it. Checking
+  // only the transformed value let such a title/company/location through.
+  test.each([
+    ['title, leading', { title: '\u000Bhello' }],
+    ['title, trailing', { title: 'hello\u000B' }],
+    ['title, leading 0x01', { title: '\u0001hello' }],
+    ['title, trailing 0x01', { title: 'hello\u0001' }]
+  ])('a trimmed control in %s is refused', async (_, patch) => {
+    await expect(validateSchema(discussionSchema({ models }), { ...discussion, ...patch })).rejects.toThrow(GqlInputError)
+  })
+
+  test.each([
+    ['company, leading', { company: '\u000BAcme' }],
+    ['company, trailing', { company: 'Acme\u000B' }],
+    ['company, leading 0x01', { company: '\u0001Acme' }],
+    ['location, leading', { location: '\u000Bberlin' }],
+    ['location, trailing', { location: 'berlin\u000B' }],
+    ['location, trailing 0x01', { location: 'berlin\u0001' }]
+  ])('a trimmed control in a job field is refused: %s', async (_, patch) => {
+    await expect(validateSchema(jobSchema({}), { ...job, ...patch })).rejects.toThrow(GqlInputError)
   })
 })
