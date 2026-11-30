@@ -253,6 +253,7 @@ export async function proxy (req) {
   const headers = new Headers(req.headers)
   headers.delete('x-stacker-news-subname')
   headers.delete('x-stacker-news-domain')
+  headers.delete('x-stacker-news-referrer')
   const request = new NextRequest(req, { headers })
 
   // Removing the old page would otherwise fall through to /[name] and
@@ -303,7 +304,7 @@ export async function proxy (req) {
   if (isPrefetchRequest(request)) {
     return mapping
       ? customDomainMiddleware(request, domain, mapping.subName)
-      : NextResponse.next()
+      : NextResponse.next({ request: { headers } })
   }
 
   // non-prefetch reqs: referrer + custom domain + security headers
@@ -331,10 +332,8 @@ export const config = {
     {
       source: '/((?!api|_next/static|_error|404|500|offline|_next/image|_next/webpack-hmr|favicon.ico).*)'
     },
-    // the invite gate also protects the GraphQL API and the media-check proxy
-    // (media-check joined the gated set per the capture-infra plan; gate-off
-    // is a no-op); all other /api/* routes (next-auth, webhooks, metrics,
-    // health, ots) are intentionally NOT gated
+    // The invite gate covers GraphQL and media-check. Other API routes
+    // are outside this matcher.
     {
       source: '/api/graphql'
     },

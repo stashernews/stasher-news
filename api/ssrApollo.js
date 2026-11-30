@@ -84,12 +84,13 @@ export default async function getSSRApolloClient ({ req, res, me = null }) {
   return client
 }
 
-function oneDayReferral (request, { me }) {
+export function oneDayReferral (request, { me }) {
   if (!me) return
   const refHeader = request.headers['x-stacker-news-referrer']
   if (!refHeader) return
 
-  const referrers = refHeader.split('; ').filter(Boolean)
+  // the middleware writes at most two entries: an explicit and a content referrer
+  const referrers = [...new Set(refHeader.split('; ').filter(Boolean))].slice(0, 2)
   for (const referrer of referrers) {
     let prismaPromise, getData
 
