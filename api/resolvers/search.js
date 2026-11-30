@@ -732,8 +732,28 @@ const SEARCH_HIGHLIGHT = {
   }
 }
 
-async function hitsToItems (hits, { me, models, orderBy }) {
-  const values = hits.map((e, i) => `(${e._source.id}, ${i})`).join(',')
+// The id of the item a hit names, or null when its _source.id cannot be one.
+// An OpenSearch document is a secondary store: its _source.id is text until
+// proven otherwise and it is pasted into SQL. Item.id is a 32-bit integer
+// column, so only a number that is a safe integer in that range, or a string
+// of decimal digits (no sign, space or leading zero) whose value is, may name
+// an item. Number() alone would turn a boolean, an array, exponent or hex
+// notation, a padded string and a leading zero into an id.
+const MAX_ITEM_ID = 0x7fffffff
+function parseHitId (value) {
+  if (typeof value === 'number') {
+    return Number.isSafeInteger(value) && value >= 1 && value <= MAX_ITEM_ID ? value : null
+  }
+  if (typeof value === 'string' && /^[1-9]\d*$/.test(value)) {
+    const n = Number(value)
+    return n <= MAX_ITEM_ID ? n : null
+  }
+  return null
+}
+
+export async function hitsToItems (hits, { me, models, orderBy }) {
+  const safe = hits.map(e => parseHitId(e._source?.id)).filter(id => id !== null)
+  const values = safe.map((id, i) => `(${id}, ${i})`).join(',')
 
   if (values.length === 0) return []
 
@@ -749,12 +769,19 @@ async function hitsToItems (hits, { me, models, orderBy }) {
   })
 }
 
-function attachHighlights (items, hits) {
+export function attachHighlights (items, hits) {
   // Build a lookup by item id so we pair each DB item with its correct
   // OpenSearch hit. hitsToItems can return fewer rows than hits when items
   // have been deleted from the DB (the SQL JOIN drops missing rows), so
-  // matching by array index would attach the wrong highlights.
-  const hitById = new Map(hits.map(h => [Number(h._source.id), h]))
+  // matching by array index would attach the wrong highlights. A hit whose
+  // _source.id cannot name an item (defensive: OpenSearch documents are
+  // secondary stores) cannot map to any item, so skip it rather than
+  // dereferencing null.
+  const hitById = new Map()
+  for (const h of hits) {
+    const id = parseHitId(h._source?.id)
+    if (id !== null) hitById.set(id, h)
+  }
 
   return items.map(item => {
     const hit = hitById.get(item.id)
@@ -837,9 +864,12 @@ export default {
         return { cursor: null, items: [] }
       }
 
-      const items = await hitsToItems(results.body.hits.hits, { me, models, orderBy: 'ORDER BY rank ASC' })
+      const hits = results.body.hits.hits
+      const items = await hitsToItems(hits, { me, models, orderBy: 'ORDER BY rank ASC' })
       return {
-        cursor: items.length === limit ? nextCursorEncoded(decodedCursor, limit) : null,
+        // The raw hit page, not the hydrated rows: a hit whose id cannot name
+        // an item shrinks `items` and must not end pagination.
+        cursor: hits.length === limit ? nextCursorEncoded(decodedCursor, limit) : null,
         items
       }
     },
@@ -996,7 +1026,9 @@ export default {
       )
 
       return {
-        cursor: items.length === LIMIT ? nextCursorEncoded(decodedCursor) : null,
+        // The raw hit page, not the hydrated rows: a hit whose id cannot name
+        // an item shrinks `items` and must not end pagination.
+        cursor: hits.length === LIMIT ? nextCursorEncoded(decodedCursor) : null,
         items,
         searchSuggestion
       }
