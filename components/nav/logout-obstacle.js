@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { useApolloClient } from '@apollo/client/react'
 import { useRouter } from 'next/router'
 import { COPY } from '@/lib/rebrand-copy'
 import { useServiceWorker } from '@/components/serviceworker'
@@ -9,6 +10,7 @@ import { ObstacleButtons } from '@/components/obstacle'
 
 export default function LogoutObstacle ({ onClose }) {
   const { prepareAccountSwitch, resumePushSubscription } = useServiceWorker()
+  const client = useApolloClient()
   const router = useRouter()
   const [pointerCookie] = useCookie(MULTI_AUTH_POINTER)
   const accounts = useAccounts()
@@ -28,6 +30,9 @@ export default function LogoutObstacle ({ onClose }) {
 
     // the server ends this account's session, so it cannot be resumed from
     // this browser without signing in again
+    // Cancel observed queries before logout so a late response can't restore
+    // the session cookie. In-flight mutations are not canceled by stop().
+    client.stop()
     let response = null
     try {
       response = await fetch('/api/logout', { method: 'POST', credentials: 'include' })
