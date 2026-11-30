@@ -142,6 +142,46 @@ export async function assertUploadsWithinFreeSize (uploadIds, { models }) {
   }
 }
 
+// A profile photo or a job logo must be an upload the caller created through
+// the free avatar path (getSignedPOST with avatar: true): their own, an image,
+// within the avatar size cap and already marked paid. Pins are never swept and
+// carry no upload fee, so nothing else may be pinned.
+// The lookup is shared with the deferred-edit apply (api/payIn/types/
+// itemUpdate.js), which runs long after the resolver's own check.
+export const ownedAvatarUploadWhere = (uploadId, userId) => ({
+  id: Number(uploadId),
+  userId: Number(userId),
+  paid: true,
+  type: { in: AVATAR_TYPES_ALLOW },
+  size: { lte: UPLOAD_SIZE_MAX_AVATAR }
+})
+
+// The id of an upload a caller may pin, or null for anything that cannot be
+// one. Upload.id is a 32-bit integer column, so anything but a positive 32-bit
+// integer is the caller's mistake: handed to Prisma it is a wasted lookup or
+// a validation error (an internal error for the client). Shared by the
+// resolver check and the deferred-edit apply.
+export function parseUploadId (value) {
+  const n = Number(value)
+  return Number.isInteger(n) && n > 0 && n <= 0x7fffffff ? n : null
+}
+
+export async function assertOwnedAvatarUpload (uploadId, { models, me }) {
+  const message = `must be one of your image uploads of at most ${UPLOAD_SIZE_MAX_AVATAR / (1024 ** 2)} megabytes`
+  // refuse an id that cannot name an upload before the lookup
+  const n = parseUploadId(uploadId)
+  if (n === null) {
+    throw new GqlInputError(message)
+  }
+  const upload = await models.upload.findFirst({
+    where: ownedAvatarUploadWhere(n, me.id),
+    select: { id: true }
+  })
+  if (!upload) {
+    throw new GqlInputError(message)
+  }
+}
+
 export async function uploadFees (s3Keys, { models, me }) {
   const userId = me?.id ?? USER_ID.anon
 

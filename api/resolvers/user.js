@@ -11,6 +11,7 @@ import { territoryFeePrivatesFor } from '@/api/monero/territoryFee'
 import { availableBoostCredits } from '@/api/quests/boost-credit'
 import { bioSchema, settingsSchema, validateSchema, userSchema } from '@/lib/validate'
 import { getItem, updateItem, filterClause, createItem, whereClause, muteClause, activeOrMine, payInJoinFilter } from './item'
+import { assertOwnedAvatarUpload } from './upload'
 import { USER_ID, PAY_IN_NOTIFICATION_TYPES, WALLET_RETRY_BEFORE_MS, WALLET_MAX_RETRIES, SN_SYSTEM_ONLY_IDS } from '@/lib/constants'
 import { whenRange } from '@/lib/time'
 import assertApiKeyNotPermitted from './apiKey'
@@ -747,6 +748,8 @@ export default {
       if (!me) {
         throw new GqlAuthenticationError()
       }
+
+      await assertOwnedAvatarUpload(photoId, { models, me })
 
       await models.user.update({
         where: { id: me.id },

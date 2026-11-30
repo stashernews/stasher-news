@@ -82,6 +82,17 @@ export async function deleteUnusedImages ({ models, boss }) {
           JOIN "PayIn" ON "PayIn"."id" = "UploadPayIn"."payInId"
           JOIN "PendingItemUpdate" ON "PendingItemUpdate"."payInId" = COALESCE("PayIn"."benefactorId", "PayIn"."id")
           WHERE "UploadPayIn"."uploadId" = "Upload"."id"))
+      -- a job logo waiting in a deferred edit's stored arguments
+      -- (PendingItemUpdate.args ->> 'uploadId') is attached nowhere until the
+      -- edit applies: the item still carries its old logo, so no pin above
+      -- covers the upload, and reaping it at 24h would strip the paid edit of
+      -- its logo when the fee lands. The stored id is compared as text with
+      -- the upload id, never cast: a malformed, zero-padded or oversized value
+      -- simply matches nothing, so it can never fail the sweep. The exemption
+      -- lapses by itself when the pending edit is purged.
+      AND NOT EXISTS (
+        SELECT 1 FROM "PendingItemUpdate"
+        WHERE ("PendingItemUpdate"."args"->>'uploadId') = "Upload"."id"::text)
       AND created_at < date_trunc('hour', now() - interval '24 hours')`
 
   const s3Keys = unpaidImages.map(({ id }) => id)

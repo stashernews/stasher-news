@@ -17,7 +17,7 @@ import { string } from '@/lib/yup'
 import { defaultCommentSort, isJob, deleteItemByAuthor } from '@/lib/item'
 import { itemPostType } from '@/lib/subs'
 import { datePivot, whenRange } from '@/lib/time'
-import { uploadIdsFromText } from './upload'
+import { uploadIdsFromText, assertOwnedAvatarUpload } from './upload'
 import { makeExcerpt } from '@/lib/excerpt'
 import assertGofacYourself from './ofac'
 import assertApiKeyNotPermitted from './apiKey'
@@ -1139,6 +1139,11 @@ export default {
       item.location = item.location?.toLowerCase() === 'remote' ? undefined : item.location
       await validateSchema(jobSchema, item, { models })
       if (item.logo !== undefined) {
+        // null clears the logo (no validation lookup); only a non-null id is
+        // bound to the caller's avatar upload
+        if (item.logo != null) {
+          await assertOwnedAvatarUpload(item.logo, { models, me })
+        }
         item.uploadId = item.logo
         delete item.logo
       }

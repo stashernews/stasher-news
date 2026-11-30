@@ -3,7 +3,7 @@ import { Prisma } from '@prisma/client'
 import { GqlInputError } from '@/lib/error'
 import { alert } from '@/lib/alert'
 import { logWarn } from '@/lib/logger'
-import { uploadFees } from '../../resolvers/upload'
+import { uploadFees, ownedAvatarUploadWhere, parseUploadId } from '../../resolvers/upload'
 import { getItemMentions, getMentions, performBotBehavior, getSubs } from '../lib/item'
 import { extractMentions } from '@/lib/lexical/server/mentions'
 import { canonicalizeItemText } from '@/lib/url'
@@ -360,7 +360,9 @@ export async function applyItemUpdate (tx, payIn, args) {
 // replayed flips cannot apply it twice. Returns false when there is no pending
 // row, or the edit was dropped because the item is gone or changed after the
 // deferral, or its uploads no longer exist — in that case the upload can be
-// re-attached for free if it still exists, and the fee stays recorded.
+// re-attached for free if it still exists, and the fee stays recorded. A job
+// logo that is no longer the author's avatar upload costs only the logo: the
+// edit itself still applies.
 export async function applyPendingItemUpdate (models, payIn) {
   const pending = await models.pendingItemUpdate.findUnique({ where: { payInId: payIn.id } })
   if (!pending) return false
@@ -389,7 +391,7 @@ export async function applyPendingItemUpdate (models, payIn) {
 
     const item = await tx.item.findUnique({
       where: { id: pending.itemId },
-      select: { deletedAt: true, text: true, subNames: true }
+      select: { deletedAt: true, text: true, subNames: true, userId: true }
     })
     if (!item || item.deletedAt) {
       logWarn('applyPendingItemUpdate: item missing/deleted; dropped deferred edit', { payInId: payIn.id, itemId: pending.itemId })
@@ -424,6 +426,30 @@ export async function applyPendingItemUpdate (models, payIn) {
         logWarn('applyPendingItemUpdate: uploads missing; dropped deferred edit', { payInId: payIn.id, itemId: pending.itemId })
         alert('warn', 'deferred edit dropped: uploads missing', `payIn ${payIn.id}, item ${pending.itemId}`, { dedupeKey: `applyPendingItemUpdate-missing-${payIn.id}` })
         return await drop()
+      }
+    }
+
+    // A job logo (Item.uploadId) is pinned and never swept, so upsertJob binds
+    // it to the author's own paid avatar upload at submission. This apply runs
+    // long after, from stored arguments: check the same binding against the
+    // item's author again and drop only the logo when it no longer holds. The
+    // rest of the paid edit is still valid, and a throw here would wedge the
+    // observer (its cursor only advances on a clean run). A stored id that is
+    // not a 32-bit upload id fails the binding outright and never reaches a
+    // lookup.
+    if (args.uploadId != null) {
+      const logoId = parseUploadId(args.uploadId)
+      const logo = logoId === null
+        ? null
+        : await tx.upload.findFirst({ where: ownedAvatarUploadWhere(logoId, item.userId), select: { id: true } })
+      if (!logo) {
+        logWarn('applyPendingItemUpdate: logo is not an avatar upload of the item author; dropped logo', { payInId: payIn.id, itemId: pending.itemId })
+        alert('warn', 'deferred edit: logo dropped', `payIn ${payIn.id}, item ${pending.itemId}`, { dedupeKey: `applyPendingItemUpdate-logo-${payIn.id}` })
+        delete args.uploadId
+      } else {
+        // the binding was checked on the parsed number; write that number,
+        // never the stored value it was parsed from (a numeric string)
+        args.uploadId = logoId
       }
     }
 

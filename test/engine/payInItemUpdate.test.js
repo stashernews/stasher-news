@@ -154,8 +154,8 @@ async function createSub (ownerId, name, { postPremiumPiconeros = 0n } = {}) {
   return name
 }
 
-async function createUpload (userId, { size }) {
-  const upload = await prisma.upload.create({ data: { userId, size, type: 'image/png' } })
+async function createUpload (userId, { size, paid = false, type = 'image/png' }) {
+  const upload = await prisma.upload.create({ data: { userId, size, type, paid } })
   created.uploads.push(upload.id)
   return upload.id
 }
@@ -476,6 +476,65 @@ test('a deferred edit whose upload vanished is dropped without an FK failure', a
     expect.stringContaining(String(result.id)),
     expect.objectContaining({ dedupeKey: expect.any(String) })
   )
+})
+
+// --- job logo: the avatar binding is checked again when a deferred edit applies ---
+// upsertJob binds a non-null logo to the author's own paid avatar upload, but a
+// fee-bearing edit is applied from stored arguments once the fee lands. A logo
+// carries no fee, so it rides along with a >10MB upload here.
+describe('a deferred job edit carries a logo', () => {
+  beforeEach(() => jest.clearAllMocks())
+
+  const applyDeferredLogoEdit = async (editorId, itemId, logoId) => {
+    const bigUploadId = await createUpload(editorId, { size: 11 * 1024 * 1024 })
+    getItem.mockResolvedValue({ id: itemId, payIn: null })
+    const result = await pay(
+      'ITEM_UPDATE',
+      {
+        id: String(itemId),
+        text: `edited ![](http://media.test/uploads/${bigUploadId})`,
+        uploadIds: [bigUploadId],
+        uploadId: logoId
+      },
+      { me: { id: editorId } }
+    )
+    created.payIns.push(result.id)
+    await flipPendingToLive(prisma, await prisma.payIn.findUnique({ where: { id: result.id } }), 1_000_000_000n)
+    return result
+  }
+
+  test('keeps a logo that is the author’s own paid image upload', async () => {
+    const userId = await createUser()
+    const { id: itemId } = await createRootPost(userId)
+    const logoId = await createUpload(userId, { size: 1024, paid: true })
+
+    await applyDeferredLogoEdit(userId, itemId, logoId)
+
+    expect((await prisma.item.findUnique({ where: { id: itemId } })).uploadId).toBe(logoId)
+    expect(alert).not.toHaveBeenCalled()
+  })
+
+  test('drops a logo that is another user’s upload and applies the rest of the edit', async () => {
+    const userId = await createUser()
+    const { id: itemId } = await createRootPost(userId)
+    const foreignLogoId = await createUpload(await createUser(), { size: 1024, paid: true })
+
+    const result = await applyDeferredLogoEdit(userId, itemId, foreignLogoId)
+
+    const item = await prisma.item.findUnique({ where: { id: itemId } })
+    expect(item.uploadId).toBeNull()
+    expect(item.text).toContain('edited')
+    // the paid edit was applied, not dropped
+    expect(await prisma.pendingItemUpdate.findUnique({ where: { payInId: result.id } })).toBeNull()
+    expect(await prisma.payIn.findUnique({ where: { id: result.id } })).toBeTruthy()
+    expect(alert).toHaveBeenCalledTimes(1)
+    expect(alert).toHaveBeenCalledWith(
+      'warn',
+      expect.stringContaining('logo'),
+      expect.stringContaining(String(result.id)),
+      expect.objectContaining({ dedupeKey: expect.any(String) })
+    )
+  })
 })
 
 // Any unexpected apply failure must not fail the observer run: the cursor only

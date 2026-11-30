@@ -2,9 +2,11 @@ import { Checkbox, Form, Input, SNInput, SubmitButton } from './form'
 import Row from 'react-bootstrap/Row'
 import Col from 'react-bootstrap/Col'
 import Image from 'react-bootstrap/Image'
+import Button from 'react-bootstrap/Button'
 import { useState } from 'react'
 import styles from '@/styles/post.module.css'
 import Avatar from './avatar'
+import { jobLogoPayload } from './job-logo'
 import { jobSchema } from '@/lib/validate'
 import { MAX_TITLE_LENGTH, MEDIA_URL } from '@/lib/constants'
 import { UPSERT_JOB } from '@/fragments/payIn'
@@ -17,7 +19,7 @@ export default function JobForm ({ item, subs }) {
   const storageKeyPrefix = item ? undefined : 'job'
   const [logoId, setLogoId] = useState(item?.uploadId)
 
-  const extraValues = logoId ? { logo: Number(logoId) } : {}
+  const extraValues = jobLogoPayload(item?.uploadId, logoId)
   const onSubmit = useItemSubmit(UPSERT_JOB, { item, sub: subs[0], extraValues })
 
   return (
@@ -41,11 +43,16 @@ export default function JobForm ({ item, subs }) {
       >
         <div className='form-group'>
           <label className='form-label'>logo</label>
-          <div className='position-relative' style={{ width: 'fit-content' }}>
-            <Image
-              src={logoId ? `${MEDIA_URL}/${logoId}` : '/jobs-default.png'} width='135' height='135' roundedCircle
-            />
-            <Avatar onSuccess={setLogoId} />
+          <div className='d-flex align-items-center'>
+            <div className='position-relative me-2' style={{ width: 'fit-content' }}>
+              <Image
+                src={logoId ? `${MEDIA_URL}/${logoId}` : '/jobs-default.png'} width='135' height='135' roundedCircle
+              />
+              <Avatar onSuccess={setLogoId} />
+            </div>
+            {logoId && (
+              <Button variant='link' size='sm' onClick={() => setLogoId(null)}>remove logo</Button>
+            )}
           </div>
         </div>
         <Input

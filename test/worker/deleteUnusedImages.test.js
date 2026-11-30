@@ -370,6 +370,78 @@ test('an old unpaid fee-due upload linked to a live deferred edit is not swept, 
   expect(remaining.map(({ id }) => id).sort()).toEqual([pinned.id, directPinned.id].sort())
 })
 
+// A job logo rides along in a deferred edit's stored arguments (args.uploadId)
+// and is attached nowhere until the edit applies: the item still carries its
+// old logo, so no pin covers the new upload and the sweep would reap it at
+// 24h, after which the apply drops the paid edit's logo. The upload is pinned
+// while the pending edit lives; purging the pending edit lets the next sweep
+// reap it. A stored id that is not a plain integer must never reach the cast.
+describe('a deferred edit’s job logo', () => {
+  // a fee-bearing edit waiting on its fee payIn; `uploadId` is the logo
+  const deferredLogoEdit = async (userId, uploadId) => {
+    const feePayIn = await prisma.payIn.create({
+      data: {
+        userId,
+        payInType: 'ITEM_UPDATE',
+        payInState: 'PAID',
+        piconeros: 0n,
+        moneroUri: `monero:5${'F'.repeat(94)}?tx_amount=0.001`,
+        moneroSubaddressMajor: 1,
+        moneroSubaddressMinor: 996
+      }
+    })
+    created.payIns.push(feePayIn.id)
+    const item = await createItem(userId)
+    await prisma.pendingItemUpdate.create({
+      data: { itemId: item.id, payInId: feePayIn.id, oldText: null, args: { id: String(item.id), uploadId } }
+    })
+    return item
+  }
+
+  const survivors = async (...uploads) => {
+    const boss = { send: jest.fn() }
+    await deleteUnusedImages({ models: prisma, boss })
+    const remaining = await prisma.upload.findMany({ where: { id: { in: uploads.map(u => u.id) } }, select: { id: true } })
+    return remaining.map(({ id }) => id).sort()
+  }
+
+  test('an old paid upload named as the logo of a live deferred edit is not swept, an identical unlinked one is', async () => {
+    const userId = await createUser()
+    const pinned = await seedUpload({ userId, ageMs: 8 * DAY_MS, paid: true })
+    const unpinned = await seedUpload({ userId, ageMs: 8 * DAY_MS, paid: true })
+    await deferredLogoEdit(userId, pinned.id)
+
+    expect(await survivors(pinned, unpinned)).toEqual([pinned.id])
+  })
+
+  test('the exemption lapses once the pending edit is purged', async () => {
+    const userId = await createUser()
+    const logo = await seedUpload({ userId, ageMs: 8 * DAY_MS, paid: true })
+    const item = await deferredLogoEdit(userId, logo.id)
+    await prisma.pendingItemUpdate.deleteMany({ where: { itemId: item.id } })
+
+    expect(await survivors(logo)).toEqual([])
+  })
+
+  test('a pending edit whose stored logo id is not an integer breaks nothing and pins nothing', async () => {
+    const userId = await createUser()
+    const unlinked = await seedUpload({ userId, ageMs: 8 * DAY_MS, paid: true })
+    await deferredLogoEdit(userId, 'abc')
+
+    // the sweep completes and still reaps the unlinked upload
+    expect(await survivors(unlinked)).toEqual([])
+  })
+
+  test('a zero-padded stored logo id is not the canonical text of any id and pins nothing', async () => {
+    const userId = await createUser()
+    // ids are sequence-assigned: pad a seeded upload's own id (e.g. '0556' for 556)
+    const logo = await seedUpload({ userId, ageMs: 8 * DAY_MS, paid: true })
+    await deferredLogoEdit(userId, `0${logo.id}`)
+
+    expect(await survivors(logo)).toEqual([])
+  })
+})
+
 test('a failing deleteObjects rejects the run — no DB deletion, no requeue — so pg-boss retries and alerts instead of reporting completed', async () => {
   const userId = await createUser()
   const orphan = await seedUpload({ userId, ageMs: 25 * 60 * 60 * 1000 })
