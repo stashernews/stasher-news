@@ -1,6 +1,8 @@
 /* eslint-env jest */
-import { checkEmailSendAllowance, AUTH_EMAIL_IP_LIMIT, AUTH_EMAIL_IDENTIFIER_LIMIT } from '@/lib/auth-send-limiter'
+import { checkEmailSendAllowance, checkPubkeySignupAllowance, AUTH_EMAIL_IP_LIMIT, AUTH_EMAIL_IP_LIMIT_ONION, AUTH_EMAIL_IDENTIFIER_LIMIT, AUTH_PUBKEY_SIGNUP_LIMIT_ONION } from '@/lib/auth-send-limiter'
 import { __resetForTests } from '@/lib/rate-limit'
+
+jest.mock('../../lib/logger', () => ({ __esModule: true, logWarn: jest.fn() }))
 
 const hdr = (ip) => ({ 'x-forwarded-for': `spoof.example, ${ip}` })
 
@@ -30,4 +32,37 @@ test('blocks the per-IP burst regardless of identifier rotation', () => {
     expect(checkEmailSendAllowance({ identifier: `u${i}@example.com`, headers: hdr('10.0.0.9') })).toBeNull()
   }
   expect(checkEmailSendAllowance({ identifier: 'another@example.com', headers: hdr('10.0.0.9') })).toBe('ip')
+})
+
+const ONION = 'stasherabcdefghijklmnopqrstuvwxyz234567abcdefghijklmnopq.onion'
+
+describe('onion mirror', () => {
+  afterEach(() => { delete process.env.ONION_HOST })
+
+  test('email codes share the larger mirror budget instead of the per-address one', () => {
+    process.env.ONION_HOST = ONION
+    const headers = { host: ONION, 'x-forwarded-for': '127.0.0.1' }
+    for (let i = 0; i < AUTH_EMAIL_IP_LIMIT_ONION; i++) {
+      expect(checkEmailSendAllowance({ identifier: `m${i}@example.com`, headers })).toBeNull()
+    }
+    expect(checkEmailSendAllowance({ identifier: 'one-more@example.com', headers })).toBe('ip')
+  })
+
+  test('phrase signups share the larger mirror budget', () => {
+    process.env.ONION_HOST = ONION
+    const headers = { host: ONION, 'x-forwarded-for': '127.0.0.1' }
+    for (let i = 0; i < AUTH_PUBKEY_SIGNUP_LIMIT_ONION; i++) {
+      expect(checkPubkeySignupAllowance({ headers })).toBe(true)
+    }
+    expect(checkPubkeySignupAllowance({ headers })).toBe(false)
+  })
+
+  test('a clearnet request that names the mirror in a forwarded header keeps its own address limit', () => {
+    process.env.ONION_HOST = ONION
+    const headers = { host: 'stasher.news', 'x-forwarded-host': ONION, 'x-forwarded-for': '10.9.0.1' }
+    for (let i = 0; i < AUTH_EMAIL_IP_LIMIT; i++) {
+      expect(checkEmailSendAllowance({ identifier: `c${i}@example.com`, headers })).toBeNull()
+    }
+    expect(checkEmailSendAllowance({ identifier: 'c-more@example.com', headers })).toBe('ip')
+  })
 })

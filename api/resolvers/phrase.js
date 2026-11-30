@@ -7,19 +7,21 @@ import assertApiKeyNotPermitted from './apiKey'
 import { authMethods } from './user'
 import { GqlAuthenticationError, GqlInputError } from '@/lib/error'
 import { verifyChallengeSignature } from '@/lib/recoveryPhrase'
-import { rateLimit } from '@/lib/rate-limit'
-import { clientIp } from '@/lib/client-ip'
+import { limitSubject, subjectRateLimit } from '@/lib/limit-subject'
 
 export const AUTH_CHALLENGE_EXPIRY_MS = 5 * 60_000
 export const AUTH_CHALLENGE_SWEEP_MS = 60 * 60_000
 
 export const AUTH_CHALLENGE_IP_LIMIT = Number(process.env.AUTH_CHALLENGE_IP_LIMIT) || 20
+export const AUTH_CHALLENGE_IP_LIMIT_ONION = Number(process.env.AUTH_CHALLENGE_IP_LIMIT_ONION) || AUTH_CHALLENGE_IP_LIMIT * 10
 export const AUTH_CHALLENGE_IP_WINDOW_MS = Number(process.env.AUTH_CHALLENGE_IP_WINDOW_MS) || 15 * 60_000
 
 export function checkChallengeAllowance ({ headers, socketAddress }) {
-  return rateLimit({
-    key: `auth-challenge-ip:${clientIp(headers, socketAddress)}`,
+  return subjectRateLimit({
+    name: 'auth-challenge-ip',
+    subject: limitSubject({ headers, socketAddress }),
     limit: AUTH_CHALLENGE_IP_LIMIT,
+    onionLimit: AUTH_CHALLENGE_IP_LIMIT_ONION,
     windowMs: AUTH_CHALLENGE_IP_WINDOW_MS
   }).allowed
 }

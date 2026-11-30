@@ -1,6 +1,8 @@
 /* eslint-env jest */
-import phraseResolvers, { consumeChallenge, AUTH_CHALLENGE_EXPIRY_MS } from '@/api/resolvers/phrase'
+import phraseResolvers, { consumeChallenge, checkChallengeAllowance, AUTH_CHALLENGE_EXPIRY_MS, AUTH_CHALLENGE_IP_LIMIT_ONION } from '@/api/resolvers/phrase'
 import { E_UNAUTHENTICATED } from '@/lib/error'
+
+jest.mock('../../../lib/logger', () => ({ __esModule: true, logWarn: jest.fn() }))
 
 // api/resolvers/phrase.js imports authMethods from api/resolvers/user.js,
 // which transitively imports api/resolvers/item.js, which drags in ESM-only
@@ -138,4 +140,15 @@ describe('Mutation.linkPhrase', () => {
     await expect(phraseResolvers.Mutation.linkPhrase(null, { ...KP, k1 }, { models, me: ME }))
       .rejects.toThrow(/already linked/)
   })
+})
+
+test('auth challenges share the larger mirror budget', () => {
+  process.env.ONION_HOST = 'stasherabcdefghijklmnopqrstuvwxyz234567abcdefghijklmnopq.onion'
+  try {
+    const headers = { host: process.env.ONION_HOST, 'x-forwarded-for': '127.0.0.1' }
+    for (let i = 0; i < AUTH_CHALLENGE_IP_LIMIT_ONION; i++) expect(checkChallengeAllowance({ headers })).toBe(true)
+    expect(checkChallengeAllowance({ headers })).toBe(false)
+  } finally {
+    delete process.env.ONION_HOST
+  }
 })
