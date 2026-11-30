@@ -17,10 +17,13 @@
 // live, migrated database.
 
 import { PrismaClient } from '@prisma/client'
-import resolvers from '@/api/resolvers/monero'
+import resolvers, { initiateTipCore } from '@/api/resolvers/monero'
 import { LwsHttpError } from '@/api/monero/lwsClient'
+import { __resetForTests } from '@/lib/rate-limit'
 import { sweepFakeRewardsWallets } from '../../helpers/sweepRewardsWallets'
 import { MAX_PENDING_TIPS_PER_TIPPER, MAX_PENDING_ANON_TIPS_PER_POST } from '@/lib/constants'
+
+jest.mock('../../../lib/logger', () => ({ __esModule: true, logWarn: jest.fn() }))
 
 process.env.VIEWKEY_MASTER_KEY = Buffer.from('a'.repeat(32)).toString('base64')
 process.env.MONERO_NETWORK = 'stagenet'
@@ -635,4 +638,24 @@ describe('Query.myMoneroAccount', () => {
     const userId = await createUser()
     expect(await resolvers.Query.myMoneroAccount(null, {}, { me: { id: userId }, models: prisma })).toBeNull()
   })
+})
+
+const ONION = 'stasherabcdefghijklmnopqrstuvwxyz234567abcdefghijklmnopq.onion'
+const STOP = new Error('stop after the limiter')
+const stopModels = { observedTip: { count: async () => { throw STOP } } }
+const initiate = (me, headers) => initiateTipCore({ postId: '501', amount: '100000001', models: stopModels, monero: {}, me, headers })
+
+test('tips on the mirror: 100 a minute for all of Tor, 10 a minute per signed-in account', async () => {
+  process.env.ONION_HOST = ONION
+  try {
+    const headers = { host: ONION, 'x-forwarded-for': '127.0.0.1' }
+    for (let i = 0; i < 100; i++) await expect(initiate(null, headers)).rejects.toBe(STOP)
+    await expect(initiate(null, headers)).rejects.toThrow('too many tips initiated')
+    __resetForTests()
+    for (let i = 0; i < 10; i++) await expect(initiate({ id: 11 }, headers)).rejects.toBe(STOP)
+    await expect(initiate({ id: 11 }, headers)).rejects.toThrow('too many tips initiated')
+    await expect(initiate({ id: 12 }, headers)).rejects.toBe(STOP)
+  } finally {
+    delete process.env.ONION_HOST
+  }
 })

@@ -1,5 +1,6 @@
-import { rateLimit } from '@/lib/rate-limit'
-import { clientIp } from '@/lib/client-ip'
+import { limitSubject, subjectRateLimit } from '@/lib/limit-subject'
+
+const MEDIA_CHECK_RATE_LIMIT_ONION = Number(process.env.MEDIA_CHECK_RATE_LIMIT_ONION) || 600
 
 // Same-origin media-type check proxy (audit B-1). The browser used to call the
 // capture service directly through the public Caddy /media-check route — an
@@ -14,9 +15,11 @@ export default async function handler (req, res) {
   const url = typeof req.query.url === 'string' ? req.query.url : ''
   if (!/^(https?:\/\/)/.test(url)) return res.status(400).json({ error: 'Invalid URL' })
 
-  const rl = rateLimit({
-    key: `media-check:${clientIp(req.headers, req.socket?.remoteAddress)}`,
+  const rl = subjectRateLimit({
+    name: 'media-check',
+    subject: limitSubject({ headers: req.headers, socketAddress: req.socket?.remoteAddress }),
     limit: 60,
+    onionLimit: MEDIA_CHECK_RATE_LIMIT_ONION,
     windowMs: 60_000
   })
   if (!rl.allowed) return res.status(429).json({ error: 'Too many requests' })

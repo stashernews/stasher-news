@@ -1,5 +1,4 @@
-import { rateLimit } from '@/lib/rate-limit'
-import { clientIp } from '@/lib/client-ip'
+import { limitSubject, subjectRateLimit } from '@/lib/limit-subject'
 import { GqlInputError } from '@/lib/error'
 import { USER_ID } from '@/lib/constants'
 
@@ -28,10 +27,18 @@ export const ATTEMPTS_PER_IP = Number(process.env.ITEM_CREATE_ATTEMPTS_PER_IP) |
 export const IP_WINDOW_MS = Number(process.env.ITEM_CREATE_IP_WINDOW_MS) || 10 * 60_000
 export const ANON_ATTEMPTS_PER_HOUR = Number(process.env.ITEM_CREATE_ANON_ATTEMPTS_PER_HOUR) || 5
 export const MAX_PENDING_FEE_ITEMS = Number(process.env.ITEM_CREATE_MAX_PENDING_FEE_ITEMS) || 5
+export const ITEM_CREATE_ATTEMPTS_PER_IP_ONION = Number(process.env.ITEM_CREATE_ATTEMPTS_PER_IP_ONION) || ATTEMPTS_PER_IP * 10
+export const ANON_ATTEMPTS_PER_HOUR_ONION = Number(process.env.ITEM_CREATE_ANON_ATTEMPTS_PER_HOUR_ONION) || ANON_ATTEMPTS_PER_HOUR * 10
 
 export async function assertItemCreateAllowance ({ models, me, headers }) {
-  const ip = clientIp(headers)
-  const ipRl = rateLimit({ key: `itemcreate:${ip}`, limit: ATTEMPTS_PER_IP, windowMs: IP_WINDOW_MS })
+  const subject = limitSubject({ me, headers })
+  const ipRl = subjectRateLimit({
+    name: 'itemcreate',
+    subject,
+    limit: ATTEMPTS_PER_IP,
+    onionLimit: ITEM_CREATE_ATTEMPTS_PER_IP_ONION,
+    windowMs: IP_WINDOW_MS
+  })
   if (!ipRl.allowed) throw new GqlInputError('too many items created, try again shortly')
 
   const authenticated = me?.id != null && me.id !== USER_ID.anon
@@ -43,7 +50,13 @@ export async function assertItemCreateAllowance ({ models, me, headers }) {
       throw new GqlInputError('too many unpaid items awaiting fees, complete or abandon them first')
     }
   } else {
-    const anonRl = rateLimit({ key: `itemcreate-anon:${ip}`, limit: ANON_ATTEMPTS_PER_HOUR, windowMs: 60 * 60_000 })
+    const anonRl = subjectRateLimit({
+      name: 'itemcreate-anon',
+      subject,
+      limit: ANON_ATTEMPTS_PER_HOUR,
+      onionLimit: ANON_ATTEMPTS_PER_HOUR_ONION,
+      windowMs: 60 * 60_000
+    })
     if (!anonRl.allowed) throw new GqlInputError('anonymous posting rate limit reached, try again later')
   }
 }

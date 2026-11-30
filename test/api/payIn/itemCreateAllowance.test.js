@@ -1,7 +1,12 @@
 /* eslint-env jest */
-import { assertItemCreateAllowance, ANON_ATTEMPTS_PER_HOUR, ATTEMPTS_PER_IP, MAX_PENDING_FEE_ITEMS } from '@/api/payIn/itemCreateAllowance'
+import { assertItemCreateAllowance, ANON_ATTEMPTS_PER_HOUR, ANON_ATTEMPTS_PER_HOUR_ONION, ATTEMPTS_PER_IP, MAX_PENDING_FEE_ITEMS } from '@/api/payIn/itemCreateAllowance'
 import { __resetForTests } from '@/lib/rate-limit'
 import { USER_ID } from '@/lib/constants'
+
+jest.mock('../../../lib/logger', () => ({ __esModule: true, logWarn: jest.fn() }))
+
+const ONION = 'stasherabcdefghijklmnopqrstuvwxyz234567abcdefghijklmnopq.onion'
+const mirror = { host: ONION, 'x-forwarded-for': '127.0.0.1' }
 
 const noItems = { item: { count: async () => 0 } }
 const hdr = (ip) => ({ 'x-forwarded-for': `spoof.example, ${ip}` })
@@ -55,4 +60,21 @@ test('limits are env-overridable for operational tuning (audit follow-up #4)', (
     delete process.env.ITEM_CREATE_ATTEMPTS_PER_IP
     delete process.env.ITEM_CREATE_MAX_PENDING_FEE_ITEMS
   }
+})
+
+describe('onion mirror', () => {
+  afterEach(() => { delete process.env.ONION_HOST })
+
+  test('a signed-in mirror user is counted per account at the ordinary attempt limit', async () => {
+    process.env.ONION_HOST = ONION
+    for (let i = 0; i < ATTEMPTS_PER_IP; i++) await assertItemCreateAllowance({ models: noItems, me: { id: 900 }, headers: mirror })
+    await expect(assertItemCreateAllowance({ models: noItems, me: { id: 900 }, headers: mirror })).rejects.toThrow('too many items created')
+    await expect(assertItemCreateAllowance({ models: noItems, me: { id: 901 }, headers: mirror })).resolves.toBeUndefined()
+  })
+
+  test('anonymous mirror callers share one hourly budget', async () => {
+    process.env.ONION_HOST = ONION
+    for (let i = 0; i < ANON_ATTEMPTS_PER_HOUR_ONION; i++) await assertItemCreateAllowance({ models: noItems, me: null, headers: mirror })
+    await expect(assertItemCreateAllowance({ models: noItems, me: null, headers: mirror })).rejects.toThrow('anonymous posting rate limit')
+  })
 })

@@ -10,8 +10,7 @@ import { LwsHttpError } from '../monero/lwsClient'
 import { REQUIRED_CONFIRMATIONS, MAX_PENDING_TIPS_PER_TIPPER, MAX_PENDING_ANON_TIPS_PER_POST } from '@/lib/constants'
 import { maybeGrantVerifiedBadge } from '@/api/verifiedBadge'
 import { GqlAuthenticationError, GqlInputError } from '@/lib/error'
-import { rateLimit } from '@/lib/rate-limit'
-import { clientIp } from '@/lib/client-ip'
+import { limitSubject, subjectRateLimit } from '@/lib/limit-subject'
 
 // StasherNews Monero wallet-setup + tip-initiation resolvers.
 //
@@ -44,11 +43,19 @@ function networkForEnv () {
 // webhook receiver (pages/api/monero/webhook.js) handles detection + confirmation
 // and calls applyTipDetected (the ranking hook). 100% P2P — no PayIn, no platform
 // output. `me` is the tipper (auth is the caller's responsibility).
+const TIP_INITIATE_LIMIT_ONION = Number(process.env.TIP_INITIATE_LIMIT_ONION) || 100
+
 export async function initiateTipCore ({ postId, amount, models, monero, me, headers }) {
   const id = Number(postId)
   const piconeros = BigInt(amount)
 
-  const ipRl = rateLimit({ key: `tip:${clientIp(headers)}`, limit: 10, windowMs: 60_000 })
+  const ipRl = subjectRateLimit({
+    name: 'tip',
+    subject: limitSubject({ me, headers }),
+    limit: 10,
+    onionLimit: TIP_INITIATE_LIMIT_ONION,
+    windowMs: 60_000
+  })
   if (!ipRl.allowed) throw new GqlInputError('too many tips initiated, try again shortly')
 
   // Count only this tipper's unpaid invoices on the post (tipperId null = the

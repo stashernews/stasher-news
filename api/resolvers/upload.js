@@ -1,7 +1,7 @@
 import { USER_ID, IMAGE_PIXELS_MAX, UPLOAD_SIZE_MAX, UPLOAD_SIZE_MAX_AVATAR, UPLOAD_FREE_BYTES_MAX, UPLOAD_FEE_PICONEROS, UPLOAD_TYPES_ALLOW, AWS_S3_URL_REGEXP, AVATAR_TYPES_ALLOW, PUBLIC_MEDIA_URL, DOMAIN_BETA_IDS } from '@/lib/constants'
 import { createPresignedPost } from '@/api/s3'
 import { GqlAuthenticationError, GqlAuthorizationError, GqlInputError } from '@/lib/error'
-import { rateLimit } from '@/lib/rate-limit'
+import { limitSubject, subjectRateLimit } from '@/lib/limit-subject'
 import { clientIp } from '@/lib/client-ip'
 import { assertUploadQuota } from '@/lib/upload-quota'
 import { Prisma } from '@prisma/client'
@@ -25,7 +25,13 @@ export default {
   Mutation: {
     getSignedPOST: async (parent, { type, size, width, height, avatar, subName }, { models, me, headers }) => {
       if (!me) {
-        const rl = rateLimit({ key: `upload:${clientIp(headers)}`, limit: 20, windowMs: 60 * 60_000 })
+        const rl = subjectRateLimit({
+          name: 'upload',
+          subject: limitSubject({ me, headers }),
+          limit: 20,
+          onionLimit: Number(process.env.UPLOAD_RATE_LIMIT_ONION) || 200,
+          windowMs: 60 * 60_000
+        })
         if (!rl.allowed) throw new GqlInputError('upload rate limit exceeded, try again later')
       }
 

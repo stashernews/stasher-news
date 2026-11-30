@@ -19,8 +19,7 @@ import { createMoneroWallRatingLoader } from '@/lib/monero-wall/rating-loader'
 import { createUserLoader, createSubLoader } from '@/api/loaders'
 import { createCreatorRewardLoader } from '@/lib/creatorRewards'
 import { lwsClient } from '@/api/monero/lwsClient'
-import { rateLimit } from '@/lib/rate-limit'
-import { clientIp } from '@/lib/client-ip'
+import { isIngressOnion, limitSubject, subjectRateLimit } from '@/lib/limit-subject'
 import { GqlInputError } from '@/lib/error'
 import { assertSelectionBudget, SELECTION_BUDGET } from '@/lib/graphqlSelectionBudget'
 
@@ -74,33 +73,36 @@ const apolloServer = new ApolloServer({
   }, apiKeyGuardPlugin(), ApolloServerPluginLandingPageDisabled()]
 })
 
-const apolloHandler = startServerAndCreateNextHandler(apolloServer, {
-  context: async (req, res) => {
-    const apiKey = req.headers['x-api-key']
-    let session
-    if (apiKey) {
-      const [user] = await models.$queryRaw`
+async function resolveGraphqlIdentity (req, res) {
+  const apiKey = req.headers['x-api-key']
+  if (apiKey) {
+    const [user] = await models.$queryRaw`
       SELECT id, name, "apiKeyEnabled"
       FROM users
       WHERE "apiKeyHash" = encode(digest(${apiKey}, 'sha256'), 'hex')
       LIMIT 1`
-      if (user?.apiKeyEnabled) {
-        const { apiKeyEnabled, ...sessionFields } = user
-        session = { user: { ...sessionFields, apiKey: true } }
-      }
-    } else {
-      req = await multiAuthMiddleware(req, res)
-      session = await getServerSession(req, res, getAuthOptions(req))
+    if (user?.apiKeyEnabled) {
+      const { apiKeyEnabled, ...sessionFields } = user
+      return { me: { ...sessionFields, apiKey: true }, headers: req.headers }
     }
-    const me = session
-      ? session.user
-      : null
+    return { me: null, headers: req.headers }
+  }
+  req = await multiAuthMiddleware(req, res)
+  const session = await getServerSession(req, res, getAuthOptions(req))
+  return { me: session?.user ?? null, headers: req.headers }
+}
+
+const admittedIdentities = new WeakMap()
+
+const apolloHandler = startServerAndCreateNextHandler(apolloServer, {
+  context: async (req, res) => {
+    const { me, headers } = admittedIdentities.get(req) ?? await resolveGraphqlIdentity(req, res)
     const userLoader = createUserLoader(models)
     const subLoader = createSubLoader(models)
     const moneroWallLoader = createMoneroWallLoader({ models, me })
     return {
       models,
-      headers: req.headers,
+      headers,
       me,
       search,
       userLoader,
@@ -115,9 +117,25 @@ const apolloHandler = startServerAndCreateNextHandler(apolloServer, {
   }
 })
 
+// The burst limits of the entry point. The mirror budget defaults to ten times
+// the burst, so an operator who overrides the burst moves the onion default
+// with it — but only from a finite positive number: a non-numeric or
+// non-positive GRAPHQL_RATE_LIMIT makes `burst` unusable (its own pre-existing
+// behaviour, left alone here) and must never drag the mirror budget below the
+// literal the derived default replaced. An explicit onion limit always wins.
+export function resolveGraphqlBursts (env = process.env) {
+  const burst = Number(env.GRAPHQL_RATE_LIMIT ?? 300)
+  const configuredOnion = Number(env.GRAPHQL_RATE_LIMIT_ONION)
+  const defaultOnion = burst * 10
+  const burstOnion = Number.isFinite(configuredOnion) && configuredOnion > 0
+    ? configuredOnion
+    : Number.isFinite(defaultOnion) && defaultOnion > 0 ? defaultOnion : 3000
+  return { burst, burstOnion }
+}
+
 // Reject GET requests with non-standard Content-Type headers (e.g. message/*)
 // to prevent cross-site timing attacks that bypass CORS preflight checks.
-export default function protectedContentTypeHandler (req, res) {
+export default async function protectedContentTypeHandler (req, res) {
   // Check raw headers so duplicate Content-Type headers can't hide an invalid value.
   const invalidGetContentType = req.method === 'GET' &&
     req.rawHeaders.some((name, i, headers) =>
@@ -132,12 +150,19 @@ export default function protectedContentTypeHandler (req, res) {
     return res.status(400).json({ error: 'Invalid Content-Type' })
   }
 
-  const burst = Number(process.env.GRAPHQL_RATE_LIMIT ?? 300)
-  const rl = rateLimit({ key: `gql:${clientIp(req.headers, req.socket?.remoteAddress)}`, limit: burst, windowMs: 10_000 })
-  if (!rl.allowed) {
+  const { burst, burstOnion } = resolveGraphqlBursts()
+  const onion = isIngressOnion(req.headers)
+  const subjectFor = me => limitSubject({ me, headers: req.headers, socketAddress: req.socket?.remoteAddress })
+  const admit = (name, subject, onionLimit) => {
+    const rl = subjectRateLimit({ name, subject, limit: burst, onionLimit, windowMs: 10_000 })
+    if (rl.allowed) return true
     res.setHeader('Retry-After', Math.ceil(rl.retryAfterMs / 1000))
-    return res.status(429).json({ error: 'Too many requests' })
+    res.status(429).json({ error: 'Too many requests' })
+    return false
   }
+  // Bound mirror authentication work separately from the per-account and
+  // anonymous budgets, leaving room for signed-in traffic.
+  if (!admit(onion ? 'gql-ingress' : 'gql', subjectFor(null), burstOnion * 2)) return
 
   // Bound the document before Apollo parses and validates it.
   try {
@@ -147,5 +172,23 @@ export default function protectedContentTypeHandler (req, res) {
     return res.status(400).json({ errors: [{ message: e.message, extensions: e.extensions }] })
   }
 
-  return apolloHandler(req, res)
+  if (!onion) return apolloHandler(req, res)
+
+  // Both multi-auth and NextAuth may stage cookies while resolving identity.
+  // Publish them only after the effective identity passes admission.
+  let cookies = [res.getHeader('Set-Cookie') ?? []].flat()
+  const authResponse = {
+    getHeader: () => cookies,
+    setHeader: (_, values) => { cookies = values },
+    appendHeader: (_, value) => { cookies = [cookies, value].flat() }
+  }
+  const identity = await resolveGraphqlIdentity(req, authResponse)
+  if (!admit('gql', subjectFor(identity.me), burstOnion)) return
+  if (cookies.length) res.setHeader('Set-Cookie', cookies)
+  admittedIdentities.set(req, identity)
+  try {
+    return await apolloHandler(req, res)
+  } finally {
+    admittedIdentities.delete(req)
+  }
 }
