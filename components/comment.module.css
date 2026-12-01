@@ -36,6 +36,12 @@
     vertical-align: text-top;
 }
 
+/* a host's reply in an official AMA thread */
+.amaAnswer > .item {
+    background-color: rgba(var(--bs-success-rgb), 0.06);
+    border-radius: 0.4rem;
+}
+
 .collapsed .hunk {
     margin-bottom: .5rem;
 }

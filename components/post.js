@@ -18,6 +18,8 @@ import CancelButton from './cancel-button'
 import { subNames, subsPostPrefix, postFormType, defaultPostType } from '@/lib/subs'
 import PostTypeSwitcher, { POST_TYPES, turfAllowsType } from './post-type-switcher'
 import { PostCarryContext } from './use-post-form-shared'
+import { AmaHostPostHint } from './ama'
+import { AMA_TURF } from '@/lib/constants'
 
 const POST_TYPE_FORMS = {
   link: LinkForm,
@@ -49,6 +51,9 @@ export function PostForm ({ type, subs, children }) {
   }, [selectedSubNames, activeSubsData, subs])
 
   const draftId = router.query.draft
+  // the thread of an official AMA, opened from the host's invite: the
+  // server checks the caller hosts it and makes it free
+  const amaPost = formType === 'discussion' && !!router.query.amaId
 
   // Type switching keeps what the author typed: the live form's values are
   // reported into valuesRef, and a switch hands title/text (and url, for the
@@ -88,14 +93,16 @@ export function PostForm ({ type, subs, children }) {
 
   return (
     <FeeButtonProvider
-      baseLineItems={postCommentBaseLineItems({ me, subs: estimateSubs, siteSettings })}
-      useRemoteLineItems={postCommentUseRemoteLineItems({ subs: estimateSubs })}
+      baseLineItems={postCommentBaseLineItems({ me, subs: estimateSubs, siteSettings, amaFree: amaPost })}
+      useRemoteLineItems={postCommentUseRemoteLineItems({ subs: estimateSubs, amaFree: amaPost })}
     >
-      <PostTypeSwitcher value={formType} subs={subs} onSelect={switchType} />
+      {!amaPost && subs?.some(s => s.name?.toLowerCase() === AMA_TURF) && <AmaHostPostHint />}
+      {!amaPost && <PostTypeSwitcher value={formType} subs={subs} onSelect={switchType} />}
       <PostCarryContext.Provider value={carried}>
-        {/* remount when the type or the loaded draft changes: Formik's
-            one-shot initialValues would silently ignore a newly opened draft */}
-        <FormType key={`${formType}:${draftId ?? ''}`} subs={subs}>
+        {/* remount when the type, the loaded draft or the AMA changes: Formik's
+            one-shot initialValues would silently ignore a newly opened draft
+            or the AMA id */}
+        <FormType key={`${formType}:${draftId ?? ''}:${router.query.amaId ?? ''}`} subs={subs}>
           {children}
           <SelectedSubNamesReporter onChange={setSelectedSubNames} />
           <FormValuesReporter valuesRef={valuesRef} />
@@ -157,7 +164,9 @@ function SelectedSubNamesReporter ({ onChange }) {
 
 export default function Post ({ subs }) {
   const router = useRouter()
-  const type = defaultPostType(subs) ?? postFormType(router.query.type, subs) ?? fallbackPostType(subs)
+  // an official AMA's post is a discussion in the AMA turf: neither can change
+  const amaPost = !!router.query.amaId
+  const type = amaPost ? 'discussion' : defaultPostType(subs) ?? postFormType(router.query.type, subs) ?? fallbackPostType(subs)
 
   // Turf repost (2026-09-24): posts are created in one turf; more turfs are
   // added with the paid repost action. The bounties feed is type-based
@@ -167,15 +176,16 @@ export default function Post ({ subs }) {
   return (
     <>
       <PostForm type={type} subs={subs}>
-        <SubMultiSelect
-          subs={selectedSubs}
-          placeholder='pick turfs'
-          filterSubs={s => s.postTypes?.includes(type.toUpperCase())}
-          className='d-flex'
-          size='medium'
-          label='turf'
-          single
-        />
+        {!amaPost &&
+          <SubMultiSelect
+            subs={selectedSubs}
+            placeholder='pick turfs'
+            filterSubs={s => s.postTypes?.includes(type.toUpperCase())}
+            className='d-flex'
+            size='medium'
+            label='turf'
+            single
+          />}
       </PostForm>
     </>
   )

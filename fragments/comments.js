@@ -68,6 +68,8 @@ export const COMMENT_FIELDS = gql`
     cost
     feeStatus
     feeReceivedPiconeros
+    amaHost
+    amaAnswered
   }
 `
 
@@ -134,6 +136,8 @@ export const COMMENT_FIELDS_NO_CHILD_COMMENTS = gql`
     cost
     feeStatus
     feeReceivedPiconeros
+    amaHost
+    amaAnswered
   }
 `
 

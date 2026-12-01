@@ -1,0 +1,79 @@
+.bar {
+  border: 1px solid var(--theme-borderColor, rgba(127, 127, 127, 0.3));
+  border-radius: 0.5rem;
+  padding: 0.5rem 0.75rem;
+  margin-bottom: 0.75rem;
+}
+
+.tag {
+  font-size: 0.75rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--bs-success);
+}
+
+.status,
+.WAITING,
+.OPEN,
+.LIVE,
+.ENDED {
+  font-size: 0.75rem;
+  font-weight: 700;
+  border-radius: 0.25rem;
+  padding: 0 0.4rem;
+  background: var(--theme-clickToContextColor, rgba(127, 127, 127, 0.15));
+}
+
+.LIVE {
+  background: var(--bs-success);
+  color: var(--bs-white);
+}
+
+.tabs {
+  padding: 0.25rem 0.75rem 0;
+  gap: 0.5rem;
+  font-size: 0.85rem;
+}
+
+.tabs :global(.nav-link) {
+  padding: 0.25rem 0.5rem;
+  color: var(--theme-grey, #888);
+}
+
+.tabs :global(.nav-link.active) {
+  color: var(--theme-color, inherit);
+  font-weight: 700;
+}
+
+.qa {
+  margin-bottom: 0.5rem;
+}
+
+.answers {
+  margin-left: 1.5rem;
+}
+
+.events {
+  margin: 0.5rem 0 0.75rem;
+}
+
+.events section {
+  margin-bottom: 0.75rem;
+}
+
+.heading {
+  font-size: 0.75rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--theme-grey, #888);
+  margin-bottom: 0.25rem;
+}
+
+.event {
+  border: 1px solid var(--theme-borderColor, rgba(127, 127, 127, 0.3));
+  border-radius: 0.5rem;
+  padding: 0.5rem 0.75rem;
+  margin-bottom: 0.4rem;
+}

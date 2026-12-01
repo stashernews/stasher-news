@@ -56,6 +56,16 @@ describe('getItemEditMode', () => {
     expect(getItemEditMode(paidItem, { ...options, myBio: true, now: +anchor + 600000 })).toBe('FULL')
   })
 
+  test('an official AMA thread stays fully editable until the AMA ends', () => {
+    const endsAt = new Date(+anchor + 3 * 3600000)
+    const thread = { ...paidItem, ama: { endsAt: endsAt.toISOString() } }
+    expect(itemEditDeadline(thread).getTime()).toBe(+endsAt)
+    expect(getItemEditMode(thread, { ...options, now: +endsAt - 1 })).toBe('FULL')
+    expect(getItemEditMode(thread, { ...options, now: +endsAt })).toBe('ADDENDUM')
+    // an AMA ending inside the normal window doesn't shorten it
+    expect(itemEditDeadline({ ...paidItem, ama: { endsAt: new Date(+anchor + 60000) } }).getTime()).toBe(+anchor + 600000)
+  })
+
   test('bios never enter addendum mode', () => {
     expect(getItemEditMode({ ...paidItem, bio: true }, { ...options, myBio: false, now: +anchor + 600000 })).toBe('NONE')
   })

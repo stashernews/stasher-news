@@ -89,6 +89,24 @@ export async function clearItemTurfPins (tx, { id, subNames }) {
   await normalizeTurfPins(tx, names)
 }
 
+// Pins a post the caller just created in one of its turfs, at the end, when
+// the turf has a free pin slot. Returns whether it pinned. For system pins
+// (an official AMA thread), so there is no owner check.
+export async function pinInTurfIfRoom (tx, { itemId, subName }) {
+  const [turf] = await lockTurfRows(tx, [subName])
+  if (!turf) return false
+  await normalizeTurfPins(tx, [turf.name])
+  const [{ count }] = await tx.$queryRaw`
+    SELECT COUNT(*)::int AS count FROM "ItemSub"
+    WHERE "subName" = ${turf.name} AND "pinPosition" IS NOT NULL`
+  if (count >= MAX_PINS_PER_TURF) return false
+  const { count: updated } = await tx.itemSub.updateMany({
+    where: { itemId: Number(itemId), subName: turf.name, pinPosition: null },
+    data: { pinPosition: count + 1 }
+  })
+  return updated > 0
+}
+
 async function applyTurfPinState (tx, { item, turf, itemId, desired }) {
   const membership = await tx.itemSub.findUnique({
     where: { itemId_subName: { itemId, subName: turf.name } }

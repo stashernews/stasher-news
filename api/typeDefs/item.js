@@ -38,10 +38,11 @@ export default gql`
       id: ID, subNames: [String!], title: String!, url: String!, text: String,
       moneroWallPricePiconeros: BigInt, moneroWallThresholdPiconeros: BigInt, moneroWallCoversComments: Boolean,
       hash: String, hmac: String, sendProtocolId: Int): PayIn!
+    # amaId: on create, posts the thread of an official AMA the caller hosts
     upsertDiscussion(
       id: ID, subNames: [String!], title: String!, text: String,
       moneroWallPricePiconeros: BigInt, moneroWallThresholdPiconeros: BigInt, moneroWallCoversComments: Boolean,
-      hash: String, hmac: String, sendProtocolId: Int): PayIn!
+      hash: String, hmac: String, sendProtocolId: Int, amaId: Int): PayIn!
     upsertBounty(
       id: ID, subNames: [String!], title: String!, text: String, bountyPiconeros: BigInt,
       moneroWallPricePiconeros: BigInt, moneroWallThresholdPiconeros: BigInt, moneroWallCoversComments: Boolean,
@@ -189,7 +190,8 @@ export default gql`
     bio: Boolean!
     ncomments: Int!
     nDirectComments: Int!
-    comments(sort: String, cursor: String): Comments!
+    # filter: UNANSWERED lists an AMA thread's unanswered questions
+    comments(sort: String, cursor: String, filter: String): Comments!
     path: String
     position: Int
     prior: Int

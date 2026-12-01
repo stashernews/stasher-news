@@ -31,6 +31,8 @@ import { shuffleArray } from '@/lib/rand'
 import pay from '../payIn'
 import { lexicalHTMLGenerator } from '@/lib/lexical/server/html'
 import { resolveItemComments } from './comment-tree'
+import { amaForThread, issuedAmaOfThread } from '@/lib/ama/read'
+import { itemEditDeadline } from '@/lib/item-addendum'
 import { itemFeeReentryFunding, feeReceivedPiconerosForPayIn } from '@/api/monero/postingFee'
 import {
   moneroWallEnabled, splitMoneroWallText, stripMoneroWallMarker, buildMoneroWallView, moneroWallUpdateError,
@@ -281,7 +283,7 @@ export async function rootWallStateFor (item, ctx) {
 
 // Same gate for the thread's comment list: on a post it consults the post's
 // own comment wall, on a comment the thread root's.
-async function threadCommentsGate (item, ctx) {
+export async function threadCommentsGate (item, ctx) {
   if (item.parentId == null) {
     if (!moneroWallCommentsEnabled(item)) return null
     return await moneroWallStateFor(item, ctx)
@@ -993,9 +995,14 @@ export default {
         return await createItem(parent, item, ctx)
       }
     },
-    upsertDiscussion: async (parent, { id, ...item }, ctx) => {
+    upsertDiscussion: async (parent, { id, amaId, ...item }, ctx) => {
       const { me, models } = ctx
       await validateSchema(discussionSchema, item, { models, me })
+      if (amaId != null) {
+        if (id) throw new GqlInputError('a post can only become an AMA post when it is created')
+        if (me?.apiKey) throw new GqlInputError('AMA posts can\'t be made with an API key')
+        item.amaId = amaId
+      }
 
       if (id) {
         return await updateItem(parent, { id, ...item }, ctx)
@@ -1494,7 +1501,7 @@ export default {
       }
       return await models.user.findUnique({ where: { id: item.userId } })
     },
-    comments: async (item, { sort, cursor }, ctx) => {
+    comments: async (item, { sort, cursor, filter }, ctx) => {
       const { me } = ctx
       // Monerowall-covered discussion: a locked viewer gets no comment list —
       // before the pre-populated shortcut so even SSR-fetched trees are gated.
@@ -1532,7 +1539,13 @@ export default {
         pinnedForSort = turfPins.length > 0
       }
 
-      return await resolveItemComments(item, sort || defaultCommentSort(pinnedForSort, item.bioId, item.createdAt), cursor, { ...ctx, itemQueryWithMeta, payInJoinFilter, activeOrMine, select: SELECT })
+      // an AMA thread can list only its unanswered questions
+      let unansweredHostIds
+      if (filter === 'UNANSWERED' && item.parentId == null) {
+        unansweredHostIds = (await amaForThread(ctx, item))?.hostIds
+      }
+
+      return await resolveItemComments(item, sort || defaultCommentSort(pinnedForSort, item.bioId, item.createdAt), cursor, { ...ctx, itemQueryWithMeta, payInJoinFilter, activeOrMine, select: SELECT, unansweredHostIds })
     },
     freedFreebie: async (item) => {
       return item.weightedVotes - item.weightedDownVotes > 0
@@ -1783,6 +1796,15 @@ export const updateItem = async (parent, { hash, hmac, sendProtocolId, ...item }
   // (opening it goes through openMoneroWallComments, one-way).
   delete item.moneroWallCoversComments
   delete item.moneroWallEnabledAt // clients can never move the window; create stamps it once
+  // the issued official AMA this is the thread of: always a discussion, never
+  // a Monero wall, and editable until the AMA ends
+  const ama = await issuedAmaOfThread(models, old)
+  if (ama && (item.url || item.options?.length || item.pollCost != null || item.bountyPiconeros != null)) {
+    throw new GqlInputError('an AMA post must be a discussion')
+  }
+  if ((item.moneroWallPricePiconeros != null || item.moneroWallThresholdPiconeros != null) && ama) {
+    throw new GqlInputError('an AMA post can\'t have a Monero wall')
+  }
   await assertMoneroWallWrite({ models, me, item, old })
 
   // A bounty's amount is escrow-backed: once funding has been initiated
@@ -1802,11 +1824,12 @@ export const updateItem = async (parent, { hash, hmac, sendProtocolId, ...item }
 
   const user = await models.user.findUnique({ where: { id: meId } })
 
-  // edits are only allowed for own items within 10 minutes
+  // edits are only allowed for own items within 10 minutes (an official AMA's
+  // thread until the AMA ends)
   // but forever if an admin is editing an "admin item", it's their bio or a job
   const myBio = user.bioId === old.id
   const settings = await getSiteSettings(models)
-  const timer = Date.now() < datePivot(new Date(payIn?.payInStateChangedAt ?? old.createdAt), { seconds: settings.itemEditSeconds })
+  const timer = Date.now() < itemEditDeadline({ ...old, payIn, ama }, settings.itemEditSeconds).getTime()
   const canEdit = payIn?.payInState !== 'PAID' || (timer && ownerEdit) || adminEdit || myBio || isJob(old)
   if (!canEdit) {
     throw new GqlInputError('item can no longer be edited')

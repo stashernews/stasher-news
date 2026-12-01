@@ -9,6 +9,8 @@ import { ItemButtonBar } from './post'
 import { useShowModal } from './modal'
 import { Button } from 'react-bootstrap'
 import { useRoot } from './root'
+import { useAmaHostFree } from './ama'
+import { markAmaAnswered } from '@/lib/ama/cache'
 import { useQuery } from '@apollo/client/react'
 import { SUBS } from '@/fragments/subs'
 import { CREATE_COMMENT } from '@/fragments/payIn'
@@ -35,6 +37,7 @@ export default forwardRef(function Reply ({
   const { ref: replyEditorRef, onRef: onReplyEditorRef } = useCallbackRef()
   const showModal = useShowModal()
   const root = useRoot()
+  const amaFree = useAmaHostFree(root?.ama)
   const { markCommentViewedAt } = useCommentsView(root?.id)
   const { data: subsData } = useQuery(SUBS, {
     // Turf repost (2026-09-24): comment fee quotes must agree with the server,
@@ -66,6 +69,7 @@ export default forwardRef(function Reply ({
 
           // inject the new comment into the cache
           const injected = injectComment(cache, result)
+          markAmaAnswered(cache, result)
           if (injected) {
             markCommentViewedAt(result.createdAt, { ncomments: 1 })
           }
@@ -154,8 +158,8 @@ export default forwardRef(function Reply ({
       {reply &&
         <div className={styles.reply}>
           <FeeButtonProvider
-            baseLineItems={postCommentBaseLineItems({ comment: true, me, subs: subsData?.subs ?? [], siteSettings })}
-            useRemoteLineItems={postCommentUseRemoteLineItems({ parentId: item.id, subs: subsData?.subs ?? [] })}
+            baseLineItems={postCommentBaseLineItems({ comment: true, me, subs: subsData?.subs ?? [], siteSettings, amaFree })}
+            useRemoteLineItems={postCommentUseRemoteLineItems({ parentId: item.id, subs: subsData?.subs ?? [], amaFree })}
           >
             <Form
               initial={{

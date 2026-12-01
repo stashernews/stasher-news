@@ -15,6 +15,7 @@ import { createOwnerFeeLeg, createPlatformFeeLeg } from '@/api/monero/ownerFeeLe
 import { lwsClient } from '@/api/monero/lwsClient'
 import { uploadFees } from '@/api/resolvers/upload'
 import * as MEDIA_UPLOAD from './mediaUpload'
+import { amaHostWaiver, isAmaFreeItem, linkAmaThread, lockAmaForThread } from '@/lib/ama/waiver'
 
 export const anonable = true
 
@@ -141,6 +142,28 @@ export async function getInitial (models, args, { me }) {
   // The deaddrop bot's daily thread (worker/dailyDeadDrop.js) is a system post:
   // no posting fee, so it never lands PENDING_FEE once a free quota runs out.
   if (me.id === USER_ID.deadDrop && !args.parentId) {
+    return { payInType: 'ITEM_CREATE', userId: me.id, piconeros: 0n }
+  }
+
+  // Hosts of an official AMA post its thread and reply in it free, without
+  // using quota. The decision is made here once and rides the pay-in
+  // arguments to onBegin and onPaid. Upload fees still apply.
+  const amaWaiver = await amaHostWaiver(models, {
+    userId: me.id === USER_ID.anon ? null : me.id,
+    parentId: args.parentId,
+    amaId: args.amaId,
+    subNames: args.subNames,
+    args
+  })
+  args.amaWaiver = amaWaiver ?? undefined
+  if (amaWaiver) {
+    // the thread has to be visible the moment it's posted
+    if (amaWaiver.thread && uploadFeesPiconeros > 0n) {
+      throw new GqlInputError('an AMA post can\'t include uploads that carry a fee')
+    }
+    if (uploadFeesPiconeros > 0n) {
+      return await uploadFeeLeg(models, { me, uploadFeesPiconeros, beneficiaries })
+    }
     return { payInType: 'ITEM_CREATE', userId: me.id, piconeros: 0n }
   }
 
@@ -299,7 +322,7 @@ export async function getInitial (models, args, { me }) {
 }
 
 export async function onBegin (tx, payInId, args) {
-  const { parentId, uploadIds = [], options: pollOptions = [], subNames = [], ...data } = args
+  const { parentId, uploadIds = [], options: pollOptions = [], subNames = [], amaId, amaWaiver, ...data } = args
   // never persist signed imgproxy preview urls: decode them to their embedded
   // source url (canonical https://<host>/uploads/N) so text survives key rotations
   if (data.text) data.text = canonicalizeItemText(data.text)
@@ -333,7 +356,7 @@ export async function onBegin (tx, payInId, args) {
   // before the payer lock), and the loser must be rejected HERE — before any
   // payment — instead of alerting at its fee flip.
   let feeQuotaEligible = false
-  if (feeRequired && !data.bio && payIn.userId !== USER_ID.anon) {
+  if (feeRequired && !data.bio && payIn.userId !== USER_ID.anon && !amaWaiver) {
     const homeSub = parentId ? await getRootPrimarySub(tx, Number(parentId)) : null
     const markerSubs = parentId && homeSub ? [homeSub] : await getSubs(tx, { subNames, parentId })
     const ownerFree = markerSubs.length > 0 && countNonOwnedSubs(markerSubs, payIn.userId) === 0
@@ -398,6 +421,8 @@ export async function onBegin (tx, payInId, args) {
   }
 
   const imgproxyUrls = await getTempImgproxyUrls(tx, uploadIds)
+
+  if (amaWaiver?.thread) await lockAmaForThread(tx, amaWaiver.amaId)
 
   // freebie is true when no on-chain fee is required and it's a comment or bio
   const isFreebie = !feeRequired && !!(parentId || data.bio)
@@ -469,6 +494,10 @@ export async function onBegin (tx, payInId, args) {
     }
   }
 
+  if (amaWaiver?.thread) {
+    await linkAmaThread(tx, { amaId: amaWaiver.amaId, item })
+  }
+
   // Bind the created item to its platform fee intent (retained attribution:
   // a late receipt on an abandoned invoice still books the right postId).
   if (payIn.moneroPaymentId != null) {
@@ -488,7 +517,7 @@ export async function onRetry (tx, oldPayInId, newPayInId) {
   return await getItem(null, { id: itemPayIn.itemId }, { models: tx, me: { id: itemPayIn.payIn.userId } })
 }
 
-export async function onPaid (tx, payInId) {
+export async function onPaid (tx, payInId, args) {
   const { item, payIn } = await tx.itemPayIn.findUnique({
     where: { payInId },
     include: { item: true, payIn: true }
@@ -513,7 +542,12 @@ export async function onPaid (tx, payInId) {
   const homeSub = item.parentId ? await getRootPrimarySub(tx, item.parentId) : null
   const feeSubs = item.parentId && homeSub ? [homeSub] : itemSubs
   const ownerFree = feeSubs.length > 0 && countNonOwnedSubs(feeSubs, payIn.userId) === 0
-  if (!ownerFree) {
+  // AMA host items use no quota either. getInitial's decision travels in the
+  // pay-in arguments; without them, look it up.
+  const amaFree = args && Object.hasOwn(args, 'amaWaiver')
+    ? !!args.amaWaiver
+    : await isAmaFreeItem(tx, { item, userId: payIn.userId })
+  if (!ownerFree && !amaFree) {
     // If this is a freebie comment, increment the free comment counter.
     await incrementFreeCommentCount(tx, { item, userId: payIn.userId })
     // If this is a free top-level post within the monthly quota, increment the

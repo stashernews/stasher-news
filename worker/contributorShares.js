@@ -70,6 +70,7 @@ async function loadCandidates (tx, start, end) {
       i."pollCost", i."bountyPiconeros"::text AS "bountyPiconeros",
       i."weightedDownVotes",
       i."contributorDisqualifiedAt" IS NOT NULL AS disqualified,
+      EXISTS (SELECT 1 FROM "Ama" a WHERE a."itemId" = i.id) AS "amaThread",
       ${itemTurfSql(i, root)}::text AS turf,
       u.created_at AS "authorCreatedAt",
       (SELECT ma.address FROM "MoneroAccount" ma WHERE ma."ownerUserId" = i."userId" ORDER BY ma.id LIMIT 1) AS "recipientAddress",
@@ -155,6 +156,8 @@ export function ineligibleReason (c, { excludedIds, params }) {
   if (c.createdAt.getTime() - c.authorCreatedAt.getTime() < params.minAccountAgeDays * DAY_MS) return 'young_account'
   if (!c.recipientAddress) return 'no_wallet'
   if (c.disqualified) return 'disqualified'
+  // official AMA threads never win creator rewards
+  if (c.amaThread) return 'ama_thread'
   return null
 }
 

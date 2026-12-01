@@ -13,7 +13,7 @@ import Link from 'next/link'
 import Check from '@/svgs/check-double-line.svg'
 import HandCoin from '@/svgs/hand-coin-fill.svg'
 import UserAdd from '@/svgs/user-add-fill.svg'
-import { LOST_BLURBS, FOUND_BLURBS, PAY_IN_ACT_TYPES } from '@/lib/constants'
+import { LOST_BLURBS, FOUND_BLURBS, PAY_IN_ACT_TYPES, AMA_TURF } from '@/lib/constants'
 import FlameIcon from '@/svgs/flame.svg'
 import FlameLevel from './flame-level'
 import VerifiedIcon from '@/svgs/verified.svg'
@@ -39,6 +39,7 @@ import { useMe } from './me'
 import { getFailedRetryPayIn, runManualRetry, useRetryPayIn } from './payIn/hooks/use-retry-pay-in'
 import { withActBump } from './item-act'
 import { giftPeriodPhrase } from '@/lib/turfGift/copy'
+import { amaWindow, useAmaTimeZone } from '@/lib/ama/copy'
 import { isAutoRetryEligiblePayIn } from './payIn/hooks/use-auto-retry-pay-ins'
 import { isInvoiceSetupPending, toFailedPayIn } from '@/lib/pay-in'
 import { reconcileNotificationItemCounters } from '@/lib/apollo'
@@ -71,6 +72,7 @@ function Notification ({ n, fresh }) {
         (type === 'Reminder' && <Reminder n={n} />) ||
         (type === 'ContributorDisqualified' && <ContributorDisqualified n={n} />) ||
         (type === 'TurfGiftNotice' && <TurfGiftNotice n={n} />) ||
+        (type === 'AmaNotice' && <AmaNotice n={n} />) ||
         (type === 'PayInification' && (
           ((n.payIn.payInType === 'WITHDRAWAL' || n.payIn.payInType === 'AUTO_WITHDRAWAL') && <PayInWithdrawal n={n} />) ||
             <PayInFailed n={n} />
@@ -186,6 +188,7 @@ const defaultOnClick = n => {
   if (['Flame', 'NewVerified', 'QuestComplete', 'FlameDay'].includes(type)) return {}
   if (type === 'TerritoryTransfer') return { href: `/~${n.sub.name}` }
   if (type === 'TurfGiftNotice') return { href: '/gift' }
+  if (type === 'AmaNotice') return { href: amaNoticeHref(n) }
 
   // Referral carries its source item, not n.item: without a href the row
   // renders in NotificationLayout's plain-div branch — no click target and no
@@ -699,6 +702,33 @@ const DISQUALIFIED_REASONS = {
   AI_GENERATED: 'it appears to be AI-generated',
   RULES: 'it does not follow the site rules',
   OTHER: 'it does not meet the creator reward rules'
+}
+
+const amaNoticeHref = n => !n.ama
+  ? `/~${AMA_TURF}`
+  : n.ama.itemId
+    ? `/items/${n.ama.itemId}`
+    : `/~${AMA_TURF}/post?type=discussion&amaId=${n.ama.id}`
+
+function AmaNotice ({ n }) {
+  const tz = useAmaTimeZone()
+  if (!n.ama) return null
+  const { ama } = n
+  const host = ama.hosts[0]?.name
+  return (
+    <div className='fw-bold text-success'>
+      {n.kind === 'INVITE' && <>you're hosting an AMA in ~{AMA_TURF}, live {amaWindow(ama, tz)}</>}
+      {n.kind === 'STARTING' && <>the AMA with @{host} starts soon</>}
+      {n.kind === 'LIVE' && <>live now in ~{AMA_TURF}: {ama.item?.title ?? ama.title}</>}
+      <small className='text-muted d-block pb-1 fw-normal'>
+        {n.kind === 'INVITE'
+          ? (ama.itemId
+              ? 'your AMA post is up: questions are open'
+              : 'your AMA post is free. Click to write it.')
+          : ama.title}
+      </small>
+    </div>
+  )
 }
 
 function TurfGiftNotice ({ n }) {

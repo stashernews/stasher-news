@@ -201,6 +201,14 @@ export default function ItemInfo ({
         </span>}
       {sub?.nsfw &&
         <Badge className={styles.newComment} bg={null}>nsfw</Badge>}
+      {item.ama &&
+        <span>
+          {' '}<Badge className={`${styles.newComment} amaBadge`} bg={null}>official AMA{item.ama.status === 'LIVE' ? ' · live' : ''}</Badge>
+        </span>}
+      {item.amaAnswered &&
+        <span>
+          {' '}<Badge className={`${styles.newComment} amaAnsweredBadge`} bg={null}>answered</Badge>
+        </span>}
       {item.freebie && !item.position &&
         <Link href='/new/freebies'>
           {' '}<Badge className={styles.newComment} bg={null}>freebie</Badge>
@@ -277,7 +285,7 @@ export default function ItemInfo ({
                   {pinTurfs.map(turf =>
                     <TurfPinDropdownItem key={turf.name} item={item} turf={turf} />)}
                 </>}
-              {item.mine && !hasAnyPin(item) && !item.deletedAt && !item.bio &&
+              {item.mine && !hasAnyPin(item) && !item.deletedAt && !item.bio && !item.ama &&
                 <>
                   <hr className='dropdown-divider' />
                   <DeleteDropdownItem itemId={item.id} type={item.title ? 'post' : 'comment'} />
@@ -457,7 +465,8 @@ function EditInfo ({ item, edit, canEdit, setCanEdit, toggleEdit, editText, edit
     // window; the unpaid first-stage flow keeps its static placeholder and an
     // expired item transitions to ADDENDUM editing without a countdown
     const paid = !item.payIn?.payInState || item.payIn?.payInState === 'PAID'
-    const timedFull = editMode === 'FULL'
+    // an official AMA's thread is editable until the AMA ends: no countdown
+    const timedFull = editMode === 'FULL' && !item.ama
     return (
       <>
         <span> \ </span>

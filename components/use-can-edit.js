@@ -1,8 +1,7 @@
 import { useState, useEffect, useMemo, useCallback } from 'react'
-import { datePivot } from '@/lib/time'
 import { useMe } from '@/components/me'
 import { useSiteSettings } from './site-settings'
-import { getItemEditMode, nextExpiryLatch } from '@/lib/item-addendum'
+import { getItemEditMode, itemEditDeadline, nextExpiryLatch } from '@/lib/item-addendum'
 
 // Which editor an author gets for this item, computed live on the client from
 // the same rules the server enforces (lib/item-addendum.js):
@@ -28,7 +27,7 @@ import { getItemEditMode, nextExpiryLatch } from '@/lib/item-addendum'
 export default function useCanEdit (item) {
   const siteSettings = useSiteSettings()
   const itemEditSeconds = siteSettings?.itemEditSeconds ?? 0
-  const editThreshold = datePivot(new Date(item.payIn?.payInStateChangedAt ?? item.createdAt), { seconds: itemEditSeconds })
+  const editThreshold = itemEditDeadline(item, itemEditSeconds)
   // stable primitive for effect deps: a fresh Date identity every render would
   // re-run the timer/listener effects on every render
   const editThresholdMs = +editThreshold

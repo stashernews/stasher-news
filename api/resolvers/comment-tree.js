@@ -7,6 +7,7 @@ import {
 import { decodeCursor, nextCursorEncoded } from '@/lib/cursor'
 import { getSiteSettings } from '@/lib/siteSettings'
 import { sqlValueBinder } from '@/lib/sql-parameters'
+import { unansweredClause } from '@/lib/ama/read'
 
 const LIMITED_COMMENT_DEPTH = Math.min(COMMENT_DEPTH_LIMIT, COMMENTS_OF_COMMENT_LIMIT + 1)
 
@@ -84,7 +85,7 @@ async function fetchFullCommentRows ({ itemId, me, models, sortClause, sortValue
   )
 }
 
-async function fetchLimitedCommentRows ({ itemId, me, models, sortClause, sortValues, decodedCursor, itemQueryWithMeta, payInJoinFilter, activeOrMine, select }) {
+async function fetchLimitedCommentRows ({ itemId, me, models, sortClause, sortValues, decodedCursor, itemQueryWithMeta, payInJoinFilter, activeOrMine, select, topLevelFilter }) {
   const query = `
     WITH RECURSIVE base AS (
       (
@@ -97,6 +98,7 @@ async function fetchLimitedCommentRows ({ itemId, me, models, sortClause, sortVa
         WHERE "Item"."parentId" = $1
           AND "Item".created_at <= $2
           AND ${activeOrMine(me)}
+          ${topLevelFilter ? `AND ${topLevelFilter}` : ''}
         ORDER BY ${sortClause}
         LIMIT $3
         OFFSET $4
@@ -137,23 +139,34 @@ async function fetchLimitedCommentRows ({ itemId, me, models, sortClause, sortVa
   )
 }
 
-async function fetchComments ({ item, me, models, sortClause, sortValues, decodedCursor, itemQueryWithMeta, payInJoinFilter, activeOrMine, select }) {
-  const rows = item.ncomments > FULL_COMMENTS_THRESHOLD
-    ? await fetchLimitedCommentRows({ itemId: Number(item.id), me, models, sortClause, sortValues, decodedCursor, itemQueryWithMeta, payInJoinFilter, activeOrMine, select })
+async function fetchComments ({ item, me, models, sortClause, sortValues, decodedCursor, itemQueryWithMeta, payInJoinFilter, activeOrMine, select, topLevelFilter }) {
+  // a filtered list of top-level comments always takes the limited query,
+  // which applies the filter to the top level and pages it
+  const rows = item.ncomments > FULL_COMMENTS_THRESHOLD || topLevelFilter
+    ? await fetchLimitedCommentRows({ itemId: Number(item.id), me, models, sortClause, sortValues, decodedCursor, itemQueryWithMeta, payInJoinFilter, activeOrMine, select, topLevelFilter })
     : await fetchFullCommentRows({ itemId: Number(item.id), me, models, sortClause, sortValues, decodedCursor, itemQueryWithMeta, payInJoinFilter, activeOrMine, select })
 
   return buildCommentTree(rows, { rootId: Number(item.id) })
 }
 
-export async function resolveItemComments (item, sort, cursor, { me, models, userLoader, itemQueryWithMeta, payInJoinFilter, activeOrMine, select }) {
+// unansweredHostIds: list only the thread's unanswered questions (an AMA
+// thread's top-level comments by non-hosts with no host reply under them).
+export async function resolveItemComments (item, sort, cursor, { me, models, userLoader, itemQueryWithMeta, payInJoinFilter, activeOrMine, select, unansweredHostIds }) {
   let commentsPiconerosFilter = (await getSiteSettings(models)).defaultCommentsFilterPiconeros
   if (me) {
     const user = await userLoader.load(me.id)
     if (user) commentsPiconerosFilter = user.commentsPiconerosFilter
   }
 
-  const parameters = sqlValueBinder(item.ncomments > FULL_COMMENTS_THRESHOLD ? 6 : 3)
+  const limited = item.ncomments > FULL_COMMENTS_THRESHOLD || !!unansweredHostIds
+  const offset = limited ? 6 : 3
+  const parameters = sqlValueBinder(offset)
   const sortClause = commentsSortClause(sort, commentsPiconerosFilter == null ? null : parameters.bind(commentsPiconerosFilter))
+  let topLevelFilter = null
+  if (unansweredHostIds) {
+    parameters.values.push(unansweredHostIds.map(Number))
+    topLevelFilter = unansweredClause(`$${offset + parameters.values.length}`, '$2')
+  }
 
   if (!me && item.nDirectComments === 0) {
     return {
@@ -163,12 +176,13 @@ export async function resolveItemComments (item, sort, cursor, { me, models, use
   }
 
   const decodedCursor = decodeCursor(cursor)
-  const comments = await fetchComments({ item, me, models, sortClause, sortValues: parameters.values, decodedCursor, itemQueryWithMeta, payInJoinFilter, activeOrMine, select })
+  const comments = await fetchComments({ item, me, models, sortClause, sortValues: parameters.values, decodedCursor, itemQueryWithMeta, payInJoinFilter, activeOrMine, select, topLevelFilter })
 
+  const more = topLevelFilter
+    ? comments.length >= COMMENTS_LIMIT
+    : comments.length + decodedCursor.offset < item.nDirectComments
   return {
     comments,
-    cursor: comments.length + decodedCursor.offset < item.nDirectComments
-      ? nextCursorEncoded(decodedCursor, COMMENTS_LIMIT)
-      : null
+    cursor: more ? nextCursorEncoded(decodedCursor, COMMENTS_LIMIT) : null
   }
 }

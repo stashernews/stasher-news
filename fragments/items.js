@@ -2,6 +2,7 @@ import { gql } from '@apollo/client'
 import { COMMENTS } from './comments'
 import { STREAK_FIELDS } from './streak-fields'
 import { ITEM_ADDENDUM_FIELDS } from './item-addendum'
+import { AMA_FIELDS } from './ama'
 
 export const ITEM_FIELDS = gql`
   ${STREAK_FIELDS}
@@ -115,6 +116,11 @@ export const ITEM_FIELDS = gql`
     cost
     feeStatus
     meCommentsViewedAt
+    ama {
+      id
+      status
+      endsAt
+    }
   }`
 
 export const ITEM_FULL_FIELDS = gql`
@@ -147,6 +153,11 @@ export const ITEM_FULL_FIELDS = gql`
       ncomments
       lastCommentAt
       meCommentsViewedAt
+      ama {
+        id
+        meIsHost
+        freeUntil
+      }
       user {
         id
         name
@@ -210,12 +221,16 @@ export const ITEM_FULL = gql`
   ${ITEM_FULL_FIELDS}
   ${POLL_FIELDS}
   ${COMMENTS}
-  query Item($id: ID!, $sort: String, $cursor: String) {
+  ${AMA_FIELDS}
+  query Item($id: ID!, $sort: String, $cursor: String, $filter: String) {
     item(id: $id) {
       ...ItemFullFields
       prior
       ...PollFields
-      comments(sort: $sort, cursor: $cursor) {
+      ama {
+        ...AmaFields
+      }
+      comments(sort: $sort, cursor: $cursor, filter: $filter) {
         cursor
         comments {
           ...CommentsRecursive

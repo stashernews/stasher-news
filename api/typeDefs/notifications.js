@@ -139,6 +139,14 @@ export default gql`
     gift: TurfGift
   }
 
+  type AmaNotice {
+    id: ID!
+    sortTime: Date!
+    "INVITE for a host, STARTING 15 minutes before, LIVE at the start"
+    kind: String!
+    ama: Ama
+  }
+
   type SubStatus {
     id: ID!
     sub: Sub!
@@ -199,7 +207,7 @@ export default gql`
     | FollowActivity | Revenue | SubStatus
     | TerritoryPost | TerritoryTransfer | Reminder | ItemMention | PayInification
     | ReferralReward | Flame | NewVerified | QuestComplete | FlameDay
-    | Bulletinification | ContributorDisqualified | TurfGiftNotice
+    | Bulletinification | ContributorDisqualified | TurfGiftNotice | AmaNotice
 
   type Notifications {
     lastChecked: Date
