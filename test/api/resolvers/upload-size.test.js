@@ -2,7 +2,7 @@
 import resolvers from '@/api/resolvers/upload'
 import { outstandingUploadBytes } from '@/lib/upload-quota'
 import { assertDraftCaps } from '@/lib/drafts'
-import { DRAFT_MEDIA_CAP_BYTES } from '@/lib/constants'
+import { DRAFT_MEDIA_CAP_BYTES, PUBLIC_MEDIA_URL } from '@/lib/constants'
 
 const models = { $queryRaw: async () => [{ bytes: 0n }], upload: { create: jest.fn(async ({ data }) => ({ id: 1, ...data })) } }
 const presign = (overrides) => resolvers.Mutation.getSignedPOST(
@@ -32,7 +32,9 @@ test('the outstanding-upload sum cannot go down on a negative stored size', asyn
 })
 
 test('a negative stored size cannot buy draft capacity', async () => {
-  const media = process.env.NEXT_PUBLIC_MEDIA_URL
+  // Match the regex built from the same module-level URL even when CI has no
+  // public media env.
+  const media = PUBLIC_MEDIA_URL
   const caps = {
     draft: { count: async () => 0, findMany: async () => [] },
     upload: { findMany: async () => [{ id: 9, size: -2147483648 }, { id: 10, size: DRAFT_MEDIA_CAP_BYTES + 1 }] }

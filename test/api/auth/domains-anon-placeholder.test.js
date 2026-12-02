@@ -13,6 +13,9 @@ import { deriveChallenge } from '@/lib/domains/auth'
 import { getDomainMapping } from '@/lib/domains'
 import { USER_ID } from '@/lib/constants'
 
+// The suite mints real JWEs; CI has no ambient secret.
+process.env.NEXTAUTH_SECRET = process.env.NEXTAUTH_SECRET || 'domains-anon-placeholder-test-secret'
+
 jest.mock(`${process.cwd()}/api/models`, () => ({
   __esModule: true,
   default: {

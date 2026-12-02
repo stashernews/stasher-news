@@ -16,6 +16,9 @@ jobs:
       AWS_ACCESS_KEY_ID: testing
       AWS_SECRET_ACCESS_KEY: testing
       NEXT_PUBLIC_AWS_UPLOAD_BUCKET: test-uploads
+      NEXTAUTH_SECRET: testing-secret
+      NEXT_PUBLIC_MEDIA_URL: http://localhost:4566/uploads
+      NEXT_PUBLIC_MEDIA_DOMAIN: localhost:4566
 
     steps:
       - name: Checkout

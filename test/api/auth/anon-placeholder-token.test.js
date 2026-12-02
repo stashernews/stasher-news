@@ -16,6 +16,9 @@ import { SESSION_COOKIE } from '../../../lib/auth'
 import { EMAIL_BIND_COOKIE, emailBindValue } from '../../../lib/email-bind'
 import { USER_ID } from '../../../lib/constants'
 
+// The suite mints real JWEs; CI has no ambient secret.
+process.env.NEXTAUTH_SECRET = process.env.NEXTAUTH_SECRET || 'anon-placeholder-test-secret'
+
 jest.mock('../../../api/models', () => ({
   __esModule: true,
   default: {
