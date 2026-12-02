@@ -304,7 +304,9 @@ describe('recheckDetectedTip', () => {
       $transaction: jest.fn(async (fn) => {
         txHandle = {
           $executeRaw: jest.fn().mockResolvedValue(claimed),
-          $queryRaw: jest.fn().mockResolvedValue([{ subName: null }]),
+          $queryRaw: jest.fn(async sql => Array.isArray(sql) && sql.join('').includes('RETURNING')
+            ? (claimed ? [baseTip] : [])
+            : [{ subName: null }]),
           abuseSignal: { create: jest.fn().mockResolvedValue({}) }
         }
         return fn(txHandle)
@@ -438,7 +440,7 @@ describe('recheckDetectedTip', () => {
     expect(moneroFake.getAddressTxs).not.toHaveBeenCalled()
   })
 
-  test('reports clean when another claimer won the EXCLUDED transition', async () => {
+  test('defers when the evidence snapshot no longer qualifies for exclusion', async () => {
     const models = modelsWithClaim(0)
     const out = await recheckDetectedTip({
       models,
@@ -446,8 +448,12 @@ describe('recheckDetectedTip', () => {
       tip: { ...baseTip, amountVerifiedAt: boundAt },
       confirmations: 10
     })
-    expect(out).toEqual({ action: 'clean' })
+    expect(out).toEqual({ action: 'deferred', reason: 'receipt_changed' })
+    const [sql, , , , , hash, amount, verified, height] = txHandle.$queryRaw.mock.calls[0]
+    expect(sql.join('')).toContain('("amountVerifiedAt" IS NOT NULL) =')
+    expect([hash, amount, verified, height]).toEqual([baseTip.txHash, baseTip.piconeros, true, null])
     expect(reverseTip).not.toHaveBeenCalled()
+    expect(txHandle.abuseSignal.create).not.toHaveBeenCalled()
   })
 
   test('backfills a bound row\'s missing height from the lws tx (never from the callback), and reports the observation', async () => {
@@ -490,9 +496,12 @@ describe('recheckDetectedTip — zero-conf hardening (fail-closed + two-phase bi
 
   beforeEach(() => jest.clearAllMocks())
 
+  const exclusionQuery = (claimed = true) => jest.fn(async sql => Array.isArray(sql) && sql.join('').includes('RETURNING')
+    ? (claimed ? [tipRow()] : [])
+    : [{ subName: null }])
+
   test('a DETECTED row whose tx exists on neither lws nor monerod is TX_NOT_FOUND excluded', async () => {
-    const execRaw = jest.fn().mockResolvedValue(1)
-    const models = { observedTip: {}, moneroAccount: { updateMany: jest.fn() }, $transaction: jest.fn(async (fn) => fn({ $executeRaw: execRaw, abuseSignal: { create: jest.fn() }, $queryRaw: jest.fn().mockResolvedValue([{ subName: null }]) })) }
+    const models = { observedTip: {}, moneroAccount: { updateMany: jest.fn() }, $transaction: jest.fn(async (fn) => fn({ abuseSignal: { create: jest.fn() }, $queryRaw: exclusionQuery() })) }
     const monero = { getAddressTxs: jest.fn().mockResolvedValue({ transactions: [], blockchain_height: 100 }) }
     const daemon = { getTransactions: jest.fn().mockResolvedValue([]) }
     const out = await recheckDetectedTip({ models, monero, daemon, tip: tipRow() })
@@ -503,8 +512,7 @@ describe('recheckDetectedTip — zero-conf hardening (fail-closed + two-phase bi
   test('TX_NOT_FOUND exclusions increment the terminal-exclusion counter (lost claims and other reasons do not)', async () => {
     const count = async () => (await moneroTxNotFoundExclusionsTotal.get()).values[0].value
     const txStub = (claimed) => ({
-      $executeRaw: jest.fn().mockResolvedValue(claimed),
-      $queryRaw: jest.fn().mockResolvedValue([{ subName: null }]),
+      $queryRaw: exclusionQuery(claimed),
       abuseSignal: { create: jest.fn() }
     })
     const monero = { getAddressTxs: jest.fn().mockResolvedValue({ transactions: [], blockchain_height: 100 }) }
@@ -518,7 +526,7 @@ describe('recheckDetectedTip — zero-conf hardening (fail-closed + two-phase bi
 
     // A lost claim excluded nothing -> no increment.
     const lost = { observedTip: {}, moneroAccount: { updateMany: jest.fn() }, $transaction: jest.fn(async (fn) => fn(txStub(0))) }
-    expect((await recheckDetectedTip({ models: lost, monero, daemon, tip: tipRow() })).action).toBe('clean')
+    expect((await recheckDetectedTip({ models: lost, monero, daemon, tip: tipRow() })).action).toBe('deferred')
     expect(await count()).toBe(before + 1)
 
     // A different exclusion reason (SELF_SEND) never touches the counter.
@@ -606,13 +614,11 @@ describe('recheckDetectedTip — zero-conf hardening (fail-closed + two-phase bi
 
   test('closure is a property of the CHAIN row: an unbound row with a divergent provisional amount still excludes when the chain tx closes', async () => {
     // Stored 1000 != chain 400, but chain closure must still exclude.
-    const execRaw = jest.fn().mockResolvedValue(1)
     const models = {
       observedTip: {},
       moneroAccount: { updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
       $transaction: jest.fn(async (fn) => fn({
-        $executeRaw: execRaw,
-        $queryRaw: jest.fn().mockResolvedValue([{ subName: null }]),
+        $queryRaw: exclusionQuery(),
         abuseSignal: { create: jest.fn() }
       }))
     }

@@ -52,9 +52,10 @@ function claimTx (execs) {
   }
 }
 
-test('claims a stale NULL-height DETECTED tip REORGED and reverses it with the stored rank delta', async () => {
+test('reverses the corrected amount and rank delta if they changed after the stale-tip scan', async () => {
   const execs = []
   const reversals = []
+  const corrected = tipRow({ piconeros: 500000000n, rankPiconeros: 350000000n })
   const models = {
     observedTip: {
       findMany: async () => [tipRow({ id: 1n })],
@@ -64,7 +65,12 @@ test('claims a stale NULL-height DETECTED tip REORGED and reverses it with the s
     feeObservation: { findMany: async () => [] },
     observedSubFee: { findMany: async () => [] },
     item: { findUnique: async () => ({ id: 42, parentId: null }) },
-    $transaction: async (fn) => { await fn(claimTx(execs)) }
+    $transaction: async (fn) => {
+      return await fn({
+        ...claimTx(execs),
+        $queryRaw: async (sql) => { execs.push({ sql }); return [corrected] }
+      })
+    }
   }
   const monero = { deleteWebhook: async () => {} }
   const out = await runReverseStaleDetectionsOnce({
@@ -75,7 +81,7 @@ test('claims a stale NULL-height DETECTED tip REORGED and reverses it with the s
   expect(out.tips).toBe(1)
   const claim = execs.find(e => String(e.sql).includes("state = 'REORGED'"))
   expect(claim).toBeDefined()
-  expect(reversals).toEqual([[42, 5, 1000000000n, 700000000n, expect.anything()]])
+  expect(reversals).toEqual([[42, 5, corrected.piconeros, corrected.rankPiconeros, expect.anything()]])
 })
 
 test('skips rows with a height (they may still confirm) and fresh rows', async () => {
@@ -110,8 +116,8 @@ test('a lost claim (concurrent webhook advanced the row) reverses nothing', asyn
     feeObservation: { findMany: async () => [] },
     observedSubFee: { findMany: async () => [] },
     $transaction: async (fn) => {
-      const tx = { ...claimTx(execs), $executeRaw: async (...args) => { execs.push(args[0]); return 0 } }
-      await fn(tx)
+      const tx = { ...claimTx(execs), $executeRaw: async () => 0, $queryRaw: async () => [] }
+      return await fn(tx)
     }
   }
   const out = await runReverseStaleDetectionsOnce({ models, monero: {}, reverse: async () => { throw new Error('must not reverse') } })

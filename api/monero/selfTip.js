@@ -208,7 +208,7 @@ export function chainMismatch (tip, tx) {
 //                   when unmined).
 //   - 'deferred'  — no exclusion claimed; retry later (reason:
 //                   'daemon_unreachable' | 'lws_miss_monerod_has_tx' |
-//                   'amount_unavailable').
+//                   'amount_unavailable' | 'receipt_changed').
 //
 // HASH-FIRST ANCHOR: the row's own txHash — when a valid
 // 64-hex hash — is the only tx that counts as evidence; a same-pid tx selected
@@ -247,22 +247,28 @@ export function chainMismatch (tip, tx) {
 // lws errors propagate (webhook: non-200 so lws retries; finalizer: skip the
 // tip, retry next run).
 async function claimExclusion ({ models, tip, reason, confirmations, height, tx }) {
-  let claimed = 0
-  await models.$transaction(async (txh) => {
-    claimed = await txh.$executeRaw`
+  const claimed = await models.$transaction(async (txh) => {
+    // The chain check ran before this transaction. If a correction or height
+    // update won in the meantime, wait for a recheck of the current receipt.
+    const [current] = await txh.$queryRaw`
       UPDATE "ObservedTip"
       SET state = 'EXCLUDED', "exclusionReason" = ${reason}::"TipExclusionReason",
           confirmations = ${confirmations}, height = COALESCE("height", ${height}::INT)
-      WHERE id = ${tip.id} AND state = 'DETECTED'`
-    if (claimed > 0) {
-      await reverseTip(tip.postId, tip.tipperId, tip.piconeros, tip.rankPiconeros, txh)
+      WHERE id = ${tip.id} AND state = 'DETECTED'
+        AND "txHash" IS NOT DISTINCT FROM ${tip.txHash ?? null}
+        AND piconeros = ${tip.piconeros}
+        AND ("amountVerifiedAt" IS NOT NULL) = ${tip.amountVerifiedAt != null}
+        AND height IS NOT DISTINCT FROM ${tip.height ?? null}::int
+      RETURNING piconeros, "rankPiconeros", "txHash"`
+    if (current) {
+      await reverseTip(tip.postId, tip.tipperId, current.piconeros, current.rankPiconeros, txh)
       const subName = await resolveItemSubName(tip.postId, txh)
       const details = { lateRecheck: true }
       if (reason === 'SELF_SEND') details.note = 'amount recorded as lws reported it (change-output inflation possible)'
       if (reason === 'CHAIN_MISMATCH' || reason === 'TX_NOT_FOUND') {
-        details.storedPiconeros = String(tip.piconeros)
+        details.storedPiconeros = String(current.piconeros)
         details.onChainPiconeros = tx?.piconeros == null ? null : String(tx.piconeros)
-        details.storedTxHash = tip.txHash ?? null
+        details.storedTxHash = current.txHash ?? null
         details.onChainTxHash = tx?.hash ?? null
       }
       await txh.abuseSignal.create({
@@ -277,19 +283,20 @@ async function claimExclusion ({ models, tip, reason, confirmations, height, tx 
           tipId: tip.id,
           postId: tip.postId,
           subName,
-          piconeros: tip.piconeros,
-          txHash: tip.txHash || tx?.hash || 'unknown',
+          piconeros: current.piconeros,
+          txHash: current.txHash || tx?.hash || 'unknown',
           paymentId: tip.paymentId,
           details
         }
       })
     }
+    return Boolean(current)
   }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable })
   // Terminal TX_NOT_FOUND exclusions only (a won claim, not a lost race or a
   // different reason): the metric is the operator signal for the fail-closed
   // disposition — DETECTED rows that exist on neither lws nor monerod.
-  if (claimed > 0 && reason === 'TX_NOT_FOUND') moneroTxNotFoundExclusionsTotal.inc()
-  return claimed > 0 ? { action: 'excluded', reason } : { action: 'clean' }
+  if (claimed && reason === 'TX_NOT_FOUND') moneroTxNotFoundExclusionsTotal.inc()
+  return claimed ? { action: 'excluded', reason } : { action: 'deferred', reason: 'receipt_changed' }
 }
 
 async function correctAndBind ({ models, tip, tx, confirmations, height }) {

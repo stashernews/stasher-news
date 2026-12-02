@@ -62,22 +62,22 @@ export async function runReverseStaleDetectionsOnce ({
   const stale = { state: 'DETECTED', height: null, detectedAt: { lt: cutoff } }
 
   // --- ObservedTip ---
-  const tips = await models.observedTip.findMany({ where: stale, take: SCAN_BATCH_SIZE })
-  for (const tip of tips) {
-    let claimed = false
-    await models.$transaction(async (tx) => {
-      const n = await tx.$executeRaw`
+  const tips = await models.observedTip.findMany({ where: stale, select: { id: true }, take: SCAN_BATCH_SIZE })
+  for (const { id } of tips) {
+    const claimed = await models.$transaction(async (tx) => {
+      // A provisional tip may have been corrected since the scan.
+      const [tip] = await tx.$queryRaw`
         UPDATE "ObservedTip" SET state = 'REORGED'
-        WHERE id = ${tip.id} AND state = 'DETECTED' AND height IS NULL`
-      if (n > 0) {
-        claimed = true
-        await reverse(tip.postId, tip.tipperId, tip.piconeros, tip.rankPiconeros, tx)
-      }
+        WHERE id = ${id} AND state = 'DETECTED' AND height IS NULL
+        RETURNING "postId", "tipperId", piconeros, "rankPiconeros", "webhookEventId"`
+      if (!tip) return null
+      await reverse(tip.postId, tip.tipperId, tip.piconeros, tip.rankPiconeros, tx)
+      return tip
     }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable })
     if (claimed) {
       out.tips += 1
-      if (tip.webhookEventId) {
-        try { await monero.deleteWebhook(tip.webhookEventId) } catch { /* best-effort */ }
+      if (claimed.webhookEventId) {
+        try { await monero.deleteWebhook(claimed.webhookEventId) } catch { /* best-effort */ }
       }
     }
   }

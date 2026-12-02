@@ -21,6 +21,7 @@
 
 import { PrismaClient } from '@prisma/client'
 import { runConfirmFinalizerOnce, backfillNullBountyHeights, backfillNullObservationHeights } from '@/worker/confirmFinalizer'
+import { runReverseStaleDetectionsOnce } from '@/worker/reverseStaleDetections'
 import { bountyFeePiconeros } from '@/api/monero/bounties'
 import { recheckDetectedTip } from '@/api/monero/selfTip'
 import { DETECTED_NULL_HEIGHT_BACKSTOP_AGE_MS } from '@/lib/constants'
@@ -437,6 +438,51 @@ test('a mature DETECTED tip whose ring merely DECOY-references an own output is 
   expect(item.piconeros).toBe(5_000_000n)
   // no abuse signal for a decoy reference
   expect(await prisma.abuseSignal.findUnique({ where: { tipId: tip.id } })).toBe(null)
+})
+
+test('a concurrent receipt correction invalidates stale exclusion evidence and the sweep reverses the corrected totals', async () => {
+  const authorId = await createUser(); created.users.push(authorId)
+  const postId = await createRoot(authorId, 'tip reversal'); created.items.push(postId)
+  const account = await seedAccountWithViewKey()
+  const tip = await seedTip({ postId, piconeros: 500n, height: null, recipientAccountId: account.id, txHash: '7c'.repeat(32) })
+  const stale = await prisma.observedTip.findUnique({
+    where: { id: tip.id },
+    include: { post: true, recipientAccount: { include: { viewKey: true } } }
+  })
+
+  const result = await recheckDetectedTip({
+    models: prisma,
+    monero: {
+      getAddressTxs: async () => {
+        await prisma.$transaction([
+          prisma.observedTip.update({
+            where: { id: tip.id },
+            data: { piconeros: 300n, rankPiconeros: 210n, amountVerifiedAt: new Date() }
+          }),
+          prisma.item.update({ where: { id: postId }, data: { upvotes: 1, piconeros: 300n, tipRankPiconeros: 210n } })
+        ])
+        return { transactions: [] }
+      }
+    },
+    daemon: { getTransactions: async () => [] },
+    tip: stale
+  })
+  expect(result).toEqual({ action: 'deferred', reason: 'receipt_changed' })
+  expect(await prisma.abuseSignal.findUnique({ where: { tipId: tip.id } })).toBeNull()
+
+  const sweep = await runReverseStaleDetectionsOnce({
+    models: {
+      observedTip: { findMany: async () => [stale] },
+      observedDownvote: { findMany: async () => [] },
+      feeObservation: { findMany: async () => [] },
+      observedSubFee: { findMany: async () => [] },
+      $transaction: prisma.$transaction.bind(prisma)
+    },
+    monero: {}
+  })
+  expect(sweep.tips).toBe(1)
+  expect(await readTip(tip.id)).toMatchObject({ state: 'REORGED', piconeros: 300n, rankPiconeros: 210n })
+  expect(await prisma.item.findUnique({ where: { id: postId } })).toMatchObject({ piconeros: 0n, tipRankPiconeros: 0n })
 })
 
 test('a mature DETECTED tip whose stored amount disagrees with the chain is EXCLUDED (CHAIN_MISMATCH), reversed, and never credited', async () => {

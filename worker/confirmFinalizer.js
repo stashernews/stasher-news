@@ -174,6 +174,7 @@ export async function runConfirmFinalizerOnce ({ models, daemonClient: client = 
     }
     if (recheck.action === 'excluded') continue
     if (recheck.action === 'deferred') {
+      if (recheck.reason === 'receipt_changed') continue
       alert('warn', 'tip credit deferred: lws miss with on-chain tx',
         `tip ${tip.id}: ${recheck.reason} — no credit this pass; will retry`,
         { dedupeKey: `tip-credit-deferred-${tip.id}` })

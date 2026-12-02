@@ -109,6 +109,10 @@ function mockModels (overrides = {}) {
   const txQueryRaw = jest.fn(async (...call) => {
     const sql = Array.isArray(call[0]) ? call[0].join('') : call[0].text
     if (sql.includes('FOR UPDATE')) return [{ id: null, ...receiptRow }]
+    if (sql.includes('RETURNING piconeros, "rankPiconeros", "txHash"')) {
+      const tip = await overrides.observedTip.findFirst.mock.results[0].value
+      return [tip]
+    }
     if (sql.includes('UPDATE "ObservedTip"') && sql.includes('RETURNING "piconeros"')) {
       if (typeof claimRows === 'function') return await claimRows(...call)
       if (claimRows !== undefined) return claimRows
@@ -1689,7 +1693,7 @@ test('N-conf CONFIRMED callback re-runs the self-send check: a wash tip that fai
   const sqlOf = call => Array.isArray(call[0]) ? call[0].join('') : call[0].text
   const sqls = execRaw.mock.calls.map(sqlOf)
   // claimed EXCLUDED from DETECTED with reason SELF_SEND
-  const claimCall = execRaw.mock.calls.find(call => sqlOf(call).includes("state = 'EXCLUDED'") && sqlOf(call).includes("state = 'DETECTED'"))
+  const claimCall = models.txQueryRaw.mock.calls.find(call => sqlOf(call).includes("state = 'EXCLUDED'") && sqlOf(call).includes("state = 'DETECTED'"))
   expect(claimCall).toBeDefined()
   expect([...claimCall].slice(1).flat()).toContain('SELF_SEND')
   // never CONFIRMED, never credited
@@ -1759,7 +1763,7 @@ test('first mined callback (height arrives on a height-NULL DETECTED row) re-che
   }, res, models, monero)
   expect(res.status).toHaveBeenCalledWith(200)
   const sqlOf = call => Array.isArray(call[0]) ? call[0].join('') : call[0].text
-  const claimCall = execRaw.mock.calls.find(call => sqlOf(call).includes("state = 'EXCLUDED'") && sqlOf(call).includes("state = 'DETECTED'"))
+  const claimCall = models.txQueryRaw.mock.calls.find(call => sqlOf(call).includes("state = 'EXCLUDED'") && sqlOf(call).includes("state = 'DETECTED'"))
   expect(claimCall).toBeDefined()
   expect([...claimCall].slice(1).flat()).toContain('SELF_SEND')
   // early return: the plain height/confirmations backfill never ran
