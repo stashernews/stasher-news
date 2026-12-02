@@ -258,10 +258,12 @@ export default function Comment ({
   const op = root.user.name === item.user.name && Number(item.user.id) !== USER_ID.anon
     ? 'OP'
     : null
+  // a host's answers in an official AMA thread are tinted
+  const amaAnswer = !!item.amaHost
 
   return (
     <div
-      ref={ref} className={includeParent ? '' : `${styles.comment} ${collapse === 'yep' ? styles.collapsed : ''}`}
+      ref={ref} className={includeParent ? '' : `${styles.comment} ${collapse === 'yep' ? styles.collapsed : ''} ${amaAnswer ? styles.amaAnswer : ''}`}
       onMouseEnter={unsetOutline}
       onTouchStart={unsetOutline}
     >

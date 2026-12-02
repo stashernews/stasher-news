@@ -331,7 +331,7 @@ function CampaignPage ({ client, slug, onBack, onOpen, disabled }) {
   )
 }
 
-function Field ({ label, help, locked, children }) {
+export function Field ({ label, help, locked, children }) {
   return (
     <div className={styles.field}>
       <div><label>{label}</label>{help && <p className={styles.help}>{help}</p>}{locked && <small>locked</small>}</div>
@@ -386,7 +386,7 @@ function Recipients ({ client, campaign, revision, disabled, onRevoke, onAdd }) 
   )
 }
 
-function ConfirmDialog ({ title, lines = [], confirm, danger, retype, run, onClose }) {
+export function ConfirmDialog ({ title, lines = [], confirm, danger, retype, run, onClose }) {
   const [reason, setReason] = useState('')
   const [typed, setTyped] = useState('')
   const [busy, setBusy] = useState(false)

@@ -4,11 +4,12 @@ import { getGetServerSideProps } from '@/api/ssrApollo'
 import NewHeader from '@/components/new-header'
 import { useRouter } from 'next/router'
 import { SUB_FULL, SUB_ITEMS } from '@/fragments/subs'
-import { COMMENT_TYPE_QUERY } from '@/lib/constants'
+import { AMA_TURF, COMMENT_TYPE_QUERY } from '@/lib/constants'
 import { useQuery } from '@apollo/client/react'
 import PageLoading from '@/components/page-loading'
 import { useMe } from '@/components/me'
 import { COPY } from '@/lib/rebrand-copy'
+import { AmaEvents } from '@/components/ama'
 
 const staticVariables = { sort: 'new' }
 
@@ -50,6 +51,7 @@ export default function Index ({ ssrData }) {
   return (
     <Layout sub={sub?.name}>
       <NewHeader sub={sub} />
+      {sub?.name?.toLowerCase() === AMA_TURF && !COMMENT_TYPE_QUERY.includes(variables.type) && <AmaEvents />}
       <Items
         ssrData={ssrData}
         query={SUB_ITEMS}

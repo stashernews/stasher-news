@@ -4,6 +4,7 @@ import { SSR } from '../lib/constants'
 import preserveScroll from './preserve-scroll'
 import { GET_NEW_COMMENTS } from '../fragments/comments'
 import { injectComment } from '../lib/comments'
+import { markAmaAnswered } from '../lib/ama/cache'
 import useCommentsView from './use-comments-view'
 
 // live comments polling interval
@@ -24,6 +25,7 @@ function cacheNewComments (cache, latest, itemId, newComments, markCommentViewed
 
   const injectedLatest = newComments.reduce((latestTimestamp, newComment) => {
     const result = injectComment(cache, newComment, { live: true, rootId: itemId, optimistic: false })
+    markAmaAnswered(cache, newComment)
     // if any comment was injected, increment injected
     injected = result ? injected + 1 : injected
     return new Date(newComment.createdAt) > new Date(latestTimestamp)

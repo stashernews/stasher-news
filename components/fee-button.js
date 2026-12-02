@@ -23,8 +23,23 @@ function freeReplyNow (me) {
   return !!me?.privates?.freeReplyAvailable
 }
 
-export function postCommentBaseLineItems ({ comment = false, bio = false, me, subs = [], siteSettings }) {
+// amaFree: the viewer hosts an official AMA and this is its post or a reply
+// in its thread, which the server makes free.
+export function postCommentBaseLineItems ({ comment = false, bio = false, me, subs = [], siteSettings, amaFree = false }) {
   if (!siteSettings) return {}
+  if (amaFree && me) {
+    return {
+      baseCost: {
+        term: 1,
+        label: comment ? 'comment' : 'post',
+        op: '_',
+        modifier: (cost) => cost + 1,
+        allowFreebies: true,
+        isComment: comment,
+        ownerFree: true
+      }
+    }
+  }
   // Anonymous post and reply multipliers come from the server's public settings.
   const anonMultiplier = comment ? siteSettings.anonCommentFeeMultiplier : siteSettings.anonPostFeeMultiplier
   const anonCharge = me
@@ -170,7 +185,7 @@ export function postCommentBaseLineItems ({ comment = false, bio = false, me, su
   }
 }
 
-export function postCommentUseRemoteLineItems ({ parentId, subs = [] } = {}) {
+export function postCommentUseRemoteLineItems ({ parentId, subs = [], amaFree = false } = {}) {
   const query = parentId
     ? gql`{ itemRepetition(parentId: "${parentId}") }`
     : gql`{ itemRepetition }`
@@ -193,7 +208,7 @@ export function postCommentUseRemoteLineItems ({ parentId, subs = [] } = {}) {
       const feeApplies = multiplier > 0 && (parentId
         ? !freeReplyNow(me)
         : !!me?.privates?.postingFeeRequired)
-      if (!repetition || !feeApplies || !siteSettings) return setLine({})
+      if (!repetition || !feeApplies || !siteSettings || amaFree) return setLine({})
       const factor = siteSettings.spamEscalationNumerator / siteSettings.spamEscalationDenominator
       setLine({
         itemRepetition: {

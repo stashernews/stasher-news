@@ -4,7 +4,8 @@ import { useRouter } from 'next/router'
 import { getGetServerSideProps } from '@/api/ssrApollo'
 import TopHeader from '@/components/top-header'
 import { SUB_ITEMS } from '@/fragments/subs'
-import { COMMENT_TYPE_QUERY } from '@/lib/constants'
+import { AMA_TURF, COMMENT_TYPE_QUERY } from '@/lib/constants'
+import { AmaEvents } from '@/components/ama'
 
 const staticVariables = { sort: 'top' }
 const variablesFunc = vars => {
@@ -25,6 +26,7 @@ export default function Index ({ ssrData }) {
   return (
     <Layout sub={sub}>
       <TopHeader sub={variables.sub} cat={variables.type} />
+      {sub?.toLowerCase() === AMA_TURF && !COMMENT_TYPE_QUERY.includes(variables.type) && <AmaEvents />}
       <Items
         ssrData={ssrData}
         query={SUB_ITEMS}

@@ -36,6 +36,7 @@ import useCallbackRef from './use-callback-ref'
 import MoneroWallPanel from './monero-wall'
 import MoneroWallRating from './monero-wall-rating'
 import { LockedReply, LockedComments } from './locked-comments'
+import { AmaAnswers, AmaStatusBar, AmaViewTabs, useAmaView } from './ama'
 
 function BioItem ({ item, handleClick }) {
   const { me } = useMe()
@@ -113,6 +114,7 @@ function TopLevelItem ({ item, noReply, ...props }) {
       {...props}
     >
       <article className={classNames(styles.fullItemContainer, 'topLevel')} ref={textRef}>
+        {item.ama?.hosts && <AmaStatusBar ama={item.ama} />}
         {item.text && <ItemText item={item} readerRef={onReaderRef} />}
         {!item.bio && !isBelowFilter && item.xPreview &&
           <div className='mt-3'>
@@ -186,6 +188,32 @@ function ItemText ({ item, readerRef }) {
     : <Text className={moneroWallTeaserFadeClass(item)} itemId={item.id} state={item.lexicalState} html={item.html} topLevel rel={item.rel ?? UNKNOWN_LINK_REL} imgproxyUrls={item.imgproxyUrls} readerRef={readerRef} />
 }
 
+// An official AMA thread's replies, viewed as all questions, the unanswered
+// ones, or the answers only.
+function AmaThreadComments ({ item, fetchMoreComments, bio }) {
+  const view = useAmaView(item.ama)
+  return (
+    <div className={styles.comments}>
+      <AmaViewTabs item={item} />
+      {view === 'answers'
+        ? <AmaAnswers item={item} />
+        : item.comments &&
+          <Comments
+            parentId={item.id} parentCreatedAt={item.createdAt}
+            pinned={hasAnyPin(item)} bio={bio}
+            commentSats={item.commentPiconeros} commentCost={item.commentCost} commentBoost={item.commentBoost}
+            ncomments={item.ncomments}
+            comments={item.comments.comments}
+            commentsCursor={item.comments.cursor}
+            fetchMoreComments={fetchMoreComments}
+            lastCommentAt={item.lastCommentAt}
+            item={item}
+            paginate={view === 'unanswered'}
+          />}
+    </div>
+  )
+}
+
 export default function ItemFull ({ item, fetchMoreComments, bio, rank, ...props }) {
   // no cache update here because we need to preserve the initial value
   const { markItemViewed } = useCommentsView(item.id, { updateCache: false })
@@ -213,20 +241,22 @@ export default function ItemFull ({ item, fetchMoreComments, bio, rank, ...props
               </div>)}
           {item.moneroWall?.commentsLocked
             ? <LockedComments count={item.ncomments} />
-            : item.comments &&
-              <div className={styles.comments}>
-                <Comments
-                  parentId={item.id} parentCreatedAt={item.createdAt}
-                  pinned={hasAnyPin(item)} bio={bio}
-                  commentSats={item.commentPiconeros} commentCost={item.commentCost} commentBoost={item.commentBoost}
-                  ncomments={item.ncomments}
-                  comments={item.comments.comments}
-                  commentsCursor={item.comments.cursor}
-                  fetchMoreComments={fetchMoreComments}
-                  lastCommentAt={item.lastCommentAt}
-                  item={item}
-                />
-              </div>}
+            : item.ama?.hosts && !item.parentId
+              ? <AmaThreadComments item={item} fetchMoreComments={fetchMoreComments} bio={bio} />
+              : item.comments &&
+                <div className={styles.comments}>
+                  <Comments
+                    parentId={item.id} parentCreatedAt={item.createdAt}
+                    pinned={hasAnyPin(item)} bio={bio}
+                    commentSats={item.commentPiconeros} commentCost={item.commentCost} commentBoost={item.commentBoost}
+                    ncomments={item.ncomments}
+                    comments={item.comments.comments}
+                    commentsCursor={item.comments.cursor}
+                    fetchMoreComments={fetchMoreComments}
+                    lastCommentAt={item.lastCommentAt}
+                    item={item}
+                  />
+                </div>}
         </CarouselProvider>
       </RootProvider>
     </>

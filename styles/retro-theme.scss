@@ -338,8 +338,8 @@
   [class*='item_link'] { font-family: var(--rt-mono); color: var(--rt-ember) !important; }
   [class*='item_rank'] { font-family: var(--rt-mono); color: var(--rt-dim); font-weight: 400; }
 
-  // post/comment badges: ember tint by default; OP and bounty badges amber,
-  // monerowalled Monero orange. The two bright fills carry near-black text in
+  // post/comment badges: ember tint by default; OP, bounty and official AMA
+  // badges amber, monerowalled Monero orange. The two bright fills carry near-black text in
   // both themes (amber 10.8:1, orange 6.9:1); the tint is mode-aware.
   [class*='item_newComment'] {
     font-family: var(--rt-mono);
@@ -349,6 +349,7 @@
   }
 
   [class*='item_newComment'].bountyBadge,
+  [class*='item_newComment'].amaBadge,
   .badge.opBadge {
     background: #ffb000 !important;
     color: #0d0a08 !important;

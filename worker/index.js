@@ -19,6 +19,7 @@ import { deleteItem } from './ephemeralItems'
 import { deleteUnusedImages } from './deleteUnusedImages'
 import { territoryBilling } from './territory'
 import { turfGiftAnnounce, turfGiftRemind } from './turfGift'
+import { amaInvite, amaLive, amaStarting } from './ama'
 import { ofac } from './ofac'
 import { saltAndHashEmails } from './saltAndHashEmails'
 import { remindUser } from './reminder'
@@ -188,6 +189,10 @@ async function work () {
   await boss.work('territoryBilling', { includeMetadata: true }, jobWrapper(territoryBilling))
   await boss.work('turfGiftAnnounce', { includeMetadata: true }, jobWrapper(turfGiftAnnounce))
   await boss.work('turfGiftRemind', { includeMetadata: true }, jobWrapper(turfGiftRemind))
+  await boss.work('amaInvite', { includeMetadata: true }, jobWrapper(amaInvite))
+  const amaPushOptions = { includeMetadata: true, teamSize: 8, teamConcurrency: 4 }
+  await boss.work('amaStarting', amaPushOptions, jobWrapper(amaStarting))
+  await boss.work('amaLive', amaPushOptions, jobWrapper(amaLive))
 
   // territoryBilling chains are per-sub and self-requeue; a chain can end
   // (a permanently failed run, or a waiting job pg-boss archived), and a sub

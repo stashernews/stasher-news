@@ -8,6 +8,7 @@ import { Overview, Table, MaintenanceBanner, InviteCodes, AuditLog, Treasury } f
 import styles from '@/styles/admin.module.css'
 import ContributorReview from './contributor-review'
 import GiftCampaigns from './gift-campaigns'
+import Amas from './amas'
 
 export function Sidebar ({ sections, active, onSelect, changes }) {
   return (
@@ -117,6 +118,7 @@ export function AdminPanel () {
             {active === 'environment' && <Table rows={data.adminEnvironment} columns={[{ key: 'key', label: 'Name' }, { key: 'value', label: 'Effective value / presence' }, { key: 'source', label: 'Source' }, { key: 'help', label: 'Why read-only' }]} />}
             {active === 'audit' && <AuditLog key={data.adminOverview?.fetchedAt ?? 'initial'} initial={data.adminAudit} client={client} />}
             {active === 'gifts' && <GiftCampaigns client={client} disabled={busy || review} />}
+            {active === 'amas' && <Amas client={client} disabled={busy || review} />}
             {active === 'rewards' && <ContributorReview client={client} refreshRevision={refreshRevision} onCommitted={refresh} disabled={busy || review} onActivityChange={setContributorActive} />}
           </main>
         </div>

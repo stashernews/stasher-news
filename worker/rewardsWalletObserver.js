@@ -355,6 +355,7 @@ export async function flipPendingToLive (models, payIn, feePiconeros) {
       const rows = await tx.$queryRaw`
         UPDATE "Item"
         SET "feeStatus" = 'FEE_PAID',
+            "feePublishedAt" = clock_timestamp(),
             "feeInvestmentPiconeros" = GREATEST("feeInvestmentPiconeros", ${feePiconeros}::bigint)
         WHERE "feePayInId" = ${payIn.id} AND "feeStatus" = 'PENDING_FEE'
           AND "deletedAt" IS NULL

@@ -8,6 +8,8 @@ import { useQuery } from '@apollo/client/react'
 import PageLoading from '@/components/page-loading'
 import TerritoryHeader from '@/components/territory-header'
 import { feedSortRedirect } from '@/lib/feed-sort'
+import { AmaEvents } from '@/components/ama'
+import { AMA_TURF } from '@/lib/constants'
 
 const getSubProps = getGetServerSideProps({
   query: SUB_ITEMS,
@@ -33,6 +35,7 @@ export default function Sub ({ ssrData }) {
   return (
     <Layout sub={sub?.name}>
       {sub && <TerritoryHeader sub={sub} />}
+      {sub?.name?.toLowerCase() === AMA_TURF && <AmaEvents />}
       {!sub && !variables.sub && <FrontpageHeader />}
       <Items ssrData={ssrData} variables={variables} rank />
     </Layout>

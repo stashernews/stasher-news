@@ -265,6 +265,20 @@ describeDb('computeContributorShares', () => {
     expect(r.ineligible).toEqual({ disqualified: 1, link_post: 1, poll: 1, bounty: 1, young_account: 1, excluded_author: 1 })
   })
 
+  it('excludes official AMA threads', async () => {
+    const { id } = await tippedPost(3)
+    const ama = await prisma.ama.create({
+      data: { title: 'ama', status: 'ISSUED', startsAt: POST_AT, endsAt: new Date(POST_AT.getTime() + 3600_000), freeUntil: new Date(POST_AT.getTime() + 5400_000), itemId: id }
+    })
+    try {
+      const r = await run()
+      expect(wonIds(r)).not.toContain(id)
+      expect(r.ineligible).toEqual({ ama_thread: 1 })
+    } finally {
+      await prisma.ama.delete({ where: { id: ama.id } })
+    }
+  })
+
   it('ignores self tips and tips from excluded tippers', async () => {
     const author = await user()
     const id = await post(author)

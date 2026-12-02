@@ -66,7 +66,7 @@ export function CommentsHeader ({ handleSort, pinned, bio, parentCreatedAt, comm
 
 export default function Comments ({
   parentId, pinned, bio, parentCreatedAt,
-  commentSats, commentCost, commentBoost, comments, commentsCursor, fetchMoreComments, ncomments, lastCommentAt, item, ...props
+  commentSats, commentCost, commentBoost, comments, commentsCursor, fetchMoreComments, ncomments, lastCommentAt, item, paginate, ...props
 }) {
   const router = useRouter()
 
@@ -91,7 +91,11 @@ export default function Comments ({
                 query: { ...query, commentsViewedAt, sort }
               }, {
                 pathname: `/items/${parentId}`,
-                query: sort === defaultCommentSort(pinned, bio, parentCreatedAt) ? undefined : { sort }
+                query: {
+                  ...(sort === defaultCommentSort(pinned, bio, parentCreatedAt) ? {} : { sort }),
+                  ...(query.view ? { view: query.view } : {}),
+                  ...(query.filter ? { filter: query.filter } : {})
+                }
               }, { scroll: false })
             }}
           />
@@ -104,7 +108,7 @@ export default function Comments ({
       {comments.filter(({ position }) => !position).map(item => (
         <Comment depth={1} key={item.id} item={item} navigator={navigator} {...props} />
       ))}
-      {ncomments > FULL_COMMENTS_THRESHOLD &&
+      {(ncomments > FULL_COMMENTS_THRESHOLD || paginate) &&
         <MoreFooter
           cursor={commentsCursor} fetchMore={fetchMoreComments} noMoreText=' '
           count={comments?.length}

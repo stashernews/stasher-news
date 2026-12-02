@@ -14,6 +14,7 @@ import { GraphQLScalarType } from 'graphql'
 import { readContributorPost, readDisqualifiedContributorPosts, setContributorEligibility } from '@/lib/admin/contributor-eligibility'
 import { readContributorRuns, readContributorSnapshot } from '@/lib/admin/contributor-snapshots'
 import { readContributorNextRun } from '@/lib/admin/contributor-next-run'
+import { adminAmaAction, readAdminAma, readAdminAmas, saveAdminAma } from '@/lib/admin/amas'
 import { giftCampaignAction, previewGiftCampaign, readGiftCampaign, readGiftCampaigns, readGiftRecipients, readGiftRules, saveGiftCampaign } from '@/lib/admin/gift-campaigns'
 
 export { adminEnvironment }
@@ -46,6 +47,8 @@ export default {
     adminGiftRecipients: (_, args, { models }) => readGiftRecipients(models, args),
     adminGiftRules: () => readGiftRules(),
     adminGiftPreview: (_, { input }, { models }) => previewGiftCampaign(models, input),
+    adminAmas: (_, args, { models }) => readAdminAmas(models),
+    adminAma: (_, { id }, { models }) => readAdminAma(models, id),
     adminOverview: (_, args, { models }) => adminOverview(models),
     adminTreasury: (_, args, { models }) => adminTreasury(models),
     adminSections: async (_, args, { models }) => {
@@ -71,6 +74,8 @@ export default {
     adminSetContributorEligibility: (_, args, { models }) => setContributorEligibility({ ...args, models }),
     adminSaveGiftCampaign: (_, args, { models }) => saveGiftCampaign(models, args),
     adminGiftCampaignAction: (_, args, { models }) => giftCampaignAction(models, args),
+    adminSaveAma: (_, args, { models }) => saveAdminAma(models, args),
+    adminAmaAction: (_, args, { models }) => adminAmaAction(models, args),
     adminApply: (_, args, { models }) => adminApply({ ...args, models }),
     adminCreateInviteCode: (_, args, { models }) => adminCreateInviteCode({ ...args, models }),
     adminRevokeInviteCode: (_, args, { models }) => adminRevokeInviteCode({ ...args, models })

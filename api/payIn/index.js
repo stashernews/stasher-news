@@ -181,7 +181,8 @@ export async function onFail (tx, payInId) {
   }
 }
 
-export async function onPaid (tx, payInId) {
+// payInArgs, when given, are the arguments the pay-in was priced with.
+export async function onPaid (tx, payInId, payInArgs) {
   const payIn = await tx.payIn.findUnique({
     where: { id: payInId },
     include: {
@@ -195,7 +196,7 @@ export async function onPaid (tx, payInId) {
   await obtainRowLevelLocks(tx, payIn)
 
   const payInModule = payInTypeModules[payIn.payInType]
-  await payInModule.onPaid?.(tx, payInId)
+  await payInModule.onPaid?.(tx, payInId, payInArgs)
   for (const beneficiary of payIn.beneficiaries) {
     await onPaid(tx, beneficiary.id)
   }
@@ -273,7 +274,7 @@ export async function retry (payInId, { me, sendProtocolId }) {
 
       // if it's already paid, we run onPaid and do payOuts in the same transaction
       if (payIn.payInState === 'PAID') {
-        await onPaid(tx, payIn.id, { me })
+        await onPaid(tx, payIn.id)
         return {
           payIn,
           result,

@@ -1,6 +1,7 @@
 import { gql } from 'graphql-tag'
 import contributorTypeDefs from './contributor-typeDefs'
 import giftTypeDefs from './gift-typeDefs'
+import amaTypeDefs from './ama-typeDefs'
 
 const baseTypeDefs = gql`
   scalar AdminOverviewData
@@ -36,4 +37,4 @@ const baseTypeDefs = gql`
   }
 `
 
-export default [baseTypeDefs, contributorTypeDefs, giftTypeDefs]
+export default [baseTypeDefs, contributorTypeDefs, giftTypeDefs, amaTypeDefs]

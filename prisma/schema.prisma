@@ -87,6 +87,8 @@ model User {
   Streak                  Streak[]
   StreakReward            StreakReward[]
   TurfGift                TurfGift[]
+  AmaHost                 AmaHost[]
+  AmaReminder             AmaReminder[]
   questCompletions        QuestCompletion[]
   ThreadSubscriptions     ThreadSubscription[]
   SubSubscriptions        SubSubscription[]
@@ -370,6 +372,74 @@ model TurfGift {
 
   @@unique([campaignId, userId])
   @@index([userId, redeemedAt])
+}
+
+// Official AMA events in the ~ama turf. Waiting / questions open / live /
+// ended are derived from the dates and the thread, so only DRAFT, ISSUED and
+// CANCELLED are stored.
+enum AmaStatus {
+  DRAFT
+  ISSUED
+  CANCELLED
+}
+
+model Ama {
+  id                Int           @id @default(autoincrement())
+  createdAt         DateTime      @default(now()) @map("created_at")
+  updatedAt         DateTime      @default(now()) @updatedAt @map("updated_at")
+  title             String
+  status            AmaStatus     @default(DRAFT)
+  startsAt          DateTime
+  endsAt            DateTime
+  // hosts reply free in the thread until this time
+  freeUntil         DateTime
+  proofUrl          String?
+  pinOnPost         Boolean       @default(true)
+  notifyLive        Boolean       @default(true)
+  issuedAt          DateTime?
+  // the thread, set once when a host posts it
+  itemId            Int?          @unique
+  item              Item?         @relation(fields: [itemId], references: [id], onDelete: SetNull)
+  // Legacy markers kept for rollback to the first AMA worker.
+  startingPushedFor DateTime?
+  livePushedFor     DateTime?
+  hosts             AmaHost[]
+  reminders         AmaReminder[]
+  pushRecipients    AmaPushRecipient[]
+
+  @@index([status, startsAt])
+}
+
+model AmaHost {
+  amaId     Int
+  userId    Int
+  createdAt DateTime @default(now()) @map("created_at")
+  ama       Ama      @relation(fields: [amaId], references: [id], onDelete: Cascade)
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([amaId, userId])
+  @@index([userId])
+}
+
+model AmaReminder {
+  amaId     Int
+  userId    Int
+  createdAt DateTime @default(now()) @map("created_at")
+  ama       Ama      @relation(fields: [amaId], references: [id], onDelete: Cascade)
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([amaId, userId])
+  @@index([userId])
+}
+
+model AmaPushRecipient {
+  amaId    Int
+  startsAt DateTime
+  kind     String
+  userId   Int
+  ama      Ama      @relation(fields: [amaId], references: [id], onDelete: Cascade)
+
+  @@id([amaId, startsAt, kind, userId])
 }
 
 model NostrRelay {
@@ -665,6 +735,7 @@ model Item {
   litCenteredAt           Float                 @default(0)
   ranklit                 Float                 @default(0)
   subs                    ItemSub[]
+  ama                     Ama?
   // Note: we leave this because there's an expensive exclusion constraint
   // that depends on this column unnecessarily ... remove during next maintenance window
   subName                 String?               @db.Citext
@@ -672,9 +743,10 @@ model Item {
   // StasherNews posting-fee gate: a low-rep author's post is created
   // PENDING_FEE and invisible until the rewardsWalletObserver observes the posting fee;
   // FEE_PAID (or FEE_NOT_REQUIRED for above-threshold authors) makes it visible.
-  feeStatus  ItemFeeStatus @default(FEE_NOT_REQUIRED)
-  feePayInId Int?          @unique
-  feePayIn   PayIn?        @relation("ItemFeePayIn", fields: [feePayInId], references: [id])
+  feeStatus      ItemFeeStatus @default(FEE_NOT_REQUIRED)
+  feePublishedAt DateTime?
+  feePayInId     Int?          @unique
+  feePayIn       PayIn?        @relation("ItemFeePayIn", fields: [feePayInId], references: [id])
 
   // True when this PENDING_FEE item was within free-quota terms at
   // creation (its only on-chain cost was the upload fee) — flipPendingToLive

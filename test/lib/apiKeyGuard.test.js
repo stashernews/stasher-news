@@ -58,7 +58,7 @@ const REVIEWED_NON_SENSITIVE = new Set([
   // notifications / preferences
   'createMessage', 'setWalkthrough', 'subscribeItem',
   'subscribeUserComments', 'subscribeUserPosts', 'toggleMute',
-  'toggleMuteSub', 'toggleSubSubscription', 'updateCommentsViewAt'
+  'toggleMuteSub', 'toggleSubSubscription', 'updateCommentsViewAt', 'toggleAmaReminder'
 ])
 
 describe('schema consistency (new mutations must be classified)', () => {

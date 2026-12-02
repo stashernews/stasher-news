@@ -26,6 +26,7 @@ import draft from './draft'
 import itemAddendum from './item-addendum'
 import siteSettings from './siteSettings'
 import turfGift from './turfGift'
+import ama from './ama'
 
 const date = new GraphQLScalarType({
   name: 'Date',
@@ -64,4 +65,4 @@ const limit = createIntScalar({
 
 export default [user, item, message, notifications, invite, sub,
   upload, search, growth, rewards, referrals, price, admin, blockHeight,
-  domain, { JSONObject }, { Date: date }, { Limit: limit }, { BigInt: bigint }, payIn, monero, rewardsWallet, bounty, phrase, draft, itemAddendum, siteSettings, turfGift]
+  domain, { JSONObject }, { Date: date }, { Limit: limit }, { BigInt: bigint }, payIn, monero, rewardsWallet, bounty, phrase, draft, itemAddendum, siteSettings, turfGift, ama]

@@ -235,10 +235,10 @@ export const UPSERT_DISCUSSION = gql`
   ${PAY_IN_FIELDS}
   mutation upsertDiscussion($subNames: [String!]!, $id: ID, $title: String!, $text: String,
     $moneroWallPricePiconeros: BigInt, $moneroWallThresholdPiconeros: BigInt, $moneroWallCoversComments: Boolean,
-    ${HASH_HMAC_INPUT_1}, $sendProtocolId: Int) {
+    ${HASH_HMAC_INPUT_1}, $sendProtocolId: Int, $amaId: Int) {
     upsertDiscussion(subNames: $subNames, id: $id, title: $title, text: $text,
       moneroWallPricePiconeros: $moneroWallPricePiconeros, moneroWallThresholdPiconeros: $moneroWallThresholdPiconeros, moneroWallCoversComments: $moneroWallCoversComments,
-      ${HASH_HMAC_INPUT_2}, sendProtocolId: $sendProtocolId) {
+      ${HASH_HMAC_INPUT_2}, sendProtocolId: $sendProtocolId, amaId: $amaId) {
       ...PayInFields
     }
   }`

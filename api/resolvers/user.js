@@ -30,6 +30,7 @@ import { decryptEmail } from '@/lib/emailCrypto'
 import { maskEmail } from '@/lib/crypto'
 import { logWarn } from '@/lib/logger'
 import { hasClaimableGift, hasNewGiftNotice } from '@/lib/turfGift/gifts'
+import { hasNewAmaNotice } from '@/lib/ama/read'
 
 // The local newsletterOptIn flag is the source of truth; this best-effort push
 // keeps Resend in step immediately (the daily newsletterSync reconcile
@@ -647,6 +648,11 @@ export default {
       }
 
       if (await hasNewGiftNotice(models, me.id, lastChecked)) {
+        foundNotes()
+        return true
+      }
+
+      if (await hasNewAmaNotice(models, me.id, lastChecked)) {
         foundNotes()
         return true
       }

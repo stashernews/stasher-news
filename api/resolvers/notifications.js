@@ -11,6 +11,7 @@ import { lexicalHTMLGenerator } from '@/lib/lexical/server/html'
 import { cycleDay, flameUpTierForLevel, utcDay } from '@/lib/quests'
 import { saveSubscription, deleteSubscription } from '@/api/pushSubscriptions'
 import { GIFT_NOTICES_SQL, userGift } from '@/lib/turfGift/gifts'
+import { AMA_NOTICES_SQL, readAma } from '@/lib/ama/read'
 
 const PAY_IN_NOTIFICATION_TYPES_SQL = PAY_IN_NOTIFICATION_TYPES.map(type => `'${type}'`).join(', ')
 
@@ -420,6 +421,7 @@ export default {
       )
 
       queries.push(GIFT_NOTICES_SQL)
+      queries.push(AMA_NOTICES_SQL)
 
       const notifications = await models.$queryRawUnsafe(
         `SELECT id, "sortTime", "earnedPiconeros", type,
@@ -562,6 +564,13 @@ export default {
   TurfGiftNotice: {
     kind: n => n.id.startsWith('remind-') ? 'REMINDER' : 'OPEN',
     gift: async (n, args, { models, me }) => userGift(models, me.id, Number(n.id.split('-')[1]))
+  },
+  AmaNotice: {
+    kind: n => n.id.split('-')[0].toUpperCase(),
+    ama: async (n, args, { models }) => {
+      const ama = await readAma(models, Number(n.id.split('-')[1]))
+      return ama?.status === 'ISSUED' ? ama : null
+    }
   },
   SubStatus: {
     sub: async (n, args, { models, me }) => getSub(n, { name: n.id }, { models, me })
