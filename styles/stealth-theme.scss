@@ -378,7 +378,7 @@
 // The class is applied pre-paint by an inline script in pages/_document.js
 // (mirrors dark-mode-js) so the compact layout is present from first paint.
 // Scoped to the feed card wrapper: only a card's CardMedia block moves, from a
-// full-width block below the meta line to a square thumbnail pinned to the
+// full-width block above the meta line to a square thumbnail pinned to the
 // card's top-right corner. Media rendered outside .item-card (notification
 // rows, related items, pay-in context, the post-form dupe list) keeps its
 // in-flow layout — notification rows have their own always-on compact block

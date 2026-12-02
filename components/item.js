@@ -162,6 +162,8 @@ export default function Item ({
             <span className={`badge ms-2 ${styles.moneroWallChip}`}>monerowalled</span>
           )}
           {!full && item.xPreview && <XPreviewCard xPreview={item.xPreview} url={item.url} showImage={!noMedia && !showsUploadPreview && me?.privates?.showImagesAndVideos !== false} feed />}
+          {!full && embed?.provider === 'youtube' && <Embed src={item.url} {...embed} />}
+          {!full && !noMedia && <CardMedia item={item} onClick={(e) => onItemClick(e, router, item)} />}
           <ItemInfo
             full={full} item={item}
             onQuoteReply={onQuoteReply}
@@ -169,8 +171,6 @@ export default function Item ({
             {...props}
           />
           {full && <CreatorRewardLabel reward={item.creatorReward} />}
-          {!full && embed?.provider === 'youtube' && <Embed src={item.url} {...embed} />}
-          {!full && !noMedia && <CardMedia item={item} onClick={(e) => onItemClick(e, router, item)} />}
           {belowTitle}
           {item.searchText && (
             <div className={styles.searchSnippet}>

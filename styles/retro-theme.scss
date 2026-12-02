@@ -355,6 +355,15 @@
     font-family: var(--rt-mono);
   }
 
+  // The awarded-bounty badge contains a link ("awarded to …"). Keep it in the
+  // badge's own foreground color in every state; the global link colors are
+  // unreadable on the amber fill.
+  [class*='item_newComment'].bountyBadge a,
+  [class*='item_newComment'].bountyBadge a:hover,
+  [class*='item_newComment'].bountyBadge a:focus-visible {
+    color: inherit !important;
+  }
+
   [class*='item_moneroWallChip'] { background: #ff6600 !important; color: #0d0a08 !important; }
 
   // vote arrows: inactive dim, active orange
@@ -654,7 +663,6 @@
   .fp-head { margin: 8px 0 12px; font-family: var(--rt-mono); }
   .fp-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 18px; padding-bottom: 12px; border-bottom: 1px solid var(--rt-line); }
   .fp-title { margin: 0; font-family: var(--rt-display); font-weight: 700; font-size: 2rem; line-height: 1.1; color: var(--rt-accent); }
-  .fp-tag { flex: 1 1 auto; font-size: 0.85rem; color: var(--rt-sec); }
   .fp-view { margin-left: auto; font-size: 0.8rem; }
 }
 
@@ -710,6 +718,8 @@
 // The frame is letterboxed with a blurred, darkened copy of the image
 // (--card-media-bg, set inline by components/card-media.js).
 .stealth-rebrand:not(.compact-feed) .item-card .card-media {
+  margin-bottom: 4px;
+
   > div {
     position: relative;
     overflow: hidden;
