@@ -3,6 +3,7 @@ import { gql } from '@apollo/client'
 export const SITE_SETTINGS = gql`
   query SiteSettings {
     siteSettings {
+      onionHost
       maxItemTurfs itemEditSeconds homepagePostsFilterPiconeros
       defaultPostsFilterPiconeros defaultCommentsFilterPiconeros
       anonPostFeeMultiplier anonCommentFeeMultiplier

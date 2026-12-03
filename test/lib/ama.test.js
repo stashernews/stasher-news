@@ -7,6 +7,7 @@ import amaResolvers from '@/api/resolvers/ama'
 import { issueAma, saveAma } from '@/lib/ama/manage'
 import { AMA_TURF, COMMENTS_LIMIT } from '@/lib/constants'
 import { notifyAma } from '../../lib/webPush'
+import pgBossPlans from 'pg-boss/src/plans'
 
 jest.mock('../../lib/webPush', () => ({ notifyAma: jest.fn() }))
 jest.mock('../../api/resolvers/item', () => ({}))
@@ -80,6 +81,13 @@ function failingReminders () {
       findMany: (...args) => fail ? Promise.reject(new Error('transient')) : prisma.amaReminder.findMany(...args)
     }
   }
+  models.$transaction = operation => prisma.$transaction(tx => operation({
+    item: tx.item,
+    amaHost: tx.amaHost,
+    amaReminder: fail ? models.amaReminder : tx.amaReminder,
+    $queryRaw: (...args) => tx.$queryRaw(...args),
+    $executeRaw: (...args) => tx.$executeRaw(...args)
+  }))
   return { models, recover: () => { fail = false } }
 }
 
@@ -134,6 +142,7 @@ test('unanswered pagination keeps its place when a question on the first page is
   const questions = []
   for (let i = 0; i < COMMENTS_LIMIT + 2; i++) questions.push(await item(asker, thread))
   const reply = await item(host, questions.at(-1))
+  const removedAnswer = await item(host, questions[0])
   await prisma.$executeRaw`
     UPDATE "Item" SET "feeStatus" = 'PENDING_FEE' WHERE id = ${reply.id}::int`
   const ctx = {
@@ -154,9 +163,12 @@ test('unanswered pagination keeps its place when a question on the first page is
     WHERE id = ${reply.id}::int`
   await prisma.$executeRaw`
     UPDATE "Item" SET "deletedAt" = now() WHERE id = ${questions.at(-2).id}::int`
+  await prisma.$executeRaw`
+    UPDATE "Item" SET "deletedAt" = clock_timestamp() + interval '1 second'
+    WHERE id = ${removedAnswer.id}::int`
 
   const second = await resolveItemComments(root, 'new', first.cursor, ctx)
-  expect(second.comments.map(({ id }) => id)).toEqual([questions[1].id, questions[0].id])
+  expect(second.comments.map(({ id }) => id)).toEqual([questions[1].id])
   expect(second.cursor).toBeNull()
 })
 
@@ -243,6 +255,35 @@ test('a late AMA reminder gets its own retryable push after the initial fanout',
   await expect(amaStarting({ data: jobs[1], models: prisma })).rejects.toThrow('transient delivery failure')
   await amaStarting({ data: jobs[1], models: prisma })
   expect(notifyAma.mock.calls.map(([id]) => id)).toEqual([early, late, late])
+})
+
+test('pg-boss can reclaim an interrupted starting push before the AMA starts', async () => {
+  const host = await user()
+  const reader = await user()
+  const thread = await item(host)
+  const startsAt = new Date(Date.now() + 10 * MIN)
+  const row = await ama({
+    itemId: thread.id,
+    startsAt,
+    hosts: { create: [{ userId: host }] },
+    reminders: { create: [{ userId: reader }] }
+  })
+
+  await amaStarting({ data: { amaId: row.id, at: startsAt.toISOString() }, models: prisma })
+  await prisma.$transaction(async tx => {
+    const [{ id }] = await tx.$queryRaw`
+      UPDATE pgboss.job SET state = 'active', startedon = now() - interval '90 seconds'
+      WHERE name = 'amaStarting' AND data->>'amaId' = ${String(row.id)} RETURNING id`
+    // Restrict pg-boss's real expiry query to this test job.
+    const expire = pgBossPlans.expire('pgboss').replace(
+      "WHERE state = 'active'", "WHERE id = $1::uuid AND state = 'active'")
+    expect(expire).toContain('$1::uuid')
+    await tx.$executeRawUnsafe(expire, id)
+    const [job] = await tx.$queryRaw`
+      SELECT state::text, startafter FROM pgboss.job WHERE id = ${id}::uuid`
+    expect(job.state).toBe('retry')
+    expect(job.startafter.getTime()).toBeLessThan(startsAt.getTime())
+  })
 })
 
 test('live notices and pushes reach reminder holders and turf subscribers who subscribed before it went live and haven\'t muted the host', async () => {

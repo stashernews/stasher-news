@@ -45,7 +45,7 @@ function commentsSortKeys (sort, commentsPiconerosFilter) {
     ['("Item"."pinId" IS NOT NULL)', 'boolean', row => row.pinId != null],
     ['("Item"."deletedAt" IS NULL)', 'boolean', row => row.deletedAt == null],
     commentsPiconerosFilter != null &&
-      [`("Item"."netInvestment" >= ${commentsPiconerosFilter.param}::bigint)`, 'boolean',
+      [`("Item"."netInvestment" >= ${commentsPiconerosFilter.param}::BIGINT)`, 'boolean',
         row => BigInt(row.netInvestment) >= BigInt(commentsPiconerosFilter.value)],
     sort === 'new'
       ? ['"Item".created_at', 'timestamp', row => row.createdAt.toISOString()]

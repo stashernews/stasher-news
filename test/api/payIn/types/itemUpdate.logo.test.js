@@ -33,6 +33,7 @@ jest.mock('../../../../api/payIn/lib/item', () => ({
   __esModule: true,
   getMentions: async () => [],
   getItemMentions: async () => [],
+  withQuotedItemId: itemIds => itemIds,
   getSubs: async () => [],
   performBotBehavior: async () => {}
 }))

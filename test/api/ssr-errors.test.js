@@ -40,7 +40,8 @@ jest.mock('../../api/models', () => ({ __esModule: true, default: {} }))
 jest.mock('../../api/search', () => ({ __esModule: true, default: {} }))
 jest.mock('../../api/loaders', () => ({
   createUserLoader: jest.fn(() => ({})),
-  createSubLoader: jest.fn(() => ({}))
+  createSubLoader: jest.fn(() => ({})),
+  createQuotedItemLoader: jest.fn(() => ({}))
 }))
 jest.mock('../../api/monero/lwsClient', () => ({ lwsClient: {} }))
 jest.mock('../../lib/lexical/server/loader', () => ({ lexicalStateLoader: jest.fn(() => () => ({})) }))

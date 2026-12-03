@@ -15,7 +15,7 @@ test('public settings expose only behavioral display values and use live fee con
   expect(Object.keys(result).sort()).toEqual([
     'anonCommentFeeMultiplier', 'anonPostFeeMultiplier', 'commentFeePiconeros',
     'defaultCommentsFilterPiconeros', 'defaultPostsFilterPiconeros', 'homepagePostsFilterPiconeros',
-    'itemEditSeconds', 'itemSpamIntervalMinutes', 'maxItemTurfs', 'postingFeeFloorPiconeros',
+    'itemEditSeconds', 'itemSpamIntervalMinutes', 'maxItemTurfs', 'onionHost', 'postingFeeFloorPiconeros',
     'spamEscalationDenominator', 'spamEscalationNumerator'
   ].sort())
 })

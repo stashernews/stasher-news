@@ -1,7 +1,8 @@
 import { PAID_ACTION_PAYMENT_METHODS, USER_ID } from '@/lib/constants'
 import { getSiteSettings } from '@/lib/siteSettings'
 import { denormalizeComment, runItemLiveSideEffects } from '@/lib/itemLiveEffects'
-import { getItemMentions, getMentions, performBotBehavior, getSubs, getRootPrimarySub, countNonOwnedSubs } from '../lib/item'
+import { quotedItemId } from '@/lib/item'
+import { getItemMentions, withQuotedItemId, getMentions, performBotBehavior, getSubs, getRootPrimarySub, countNonOwnedSubs } from '../lib/item'
 import { extractMentions } from '@/lib/lexical/server/mentions'
 import { canonicalizeItemText } from '@/lib/url'
 import { GqlInputError } from '@/lib/error'
@@ -407,7 +408,8 @@ export async function onBegin (tx, payInId, args) {
 
   const { userNames, itemIds } = extractMentions(data.text)
   const mentions = await getMentions(tx, { names: userNames, userId: payIn.userId })
-  const itemMentions = await getItemMentions(tx, { itemIds, userId: payIn.userId })
+  const quoteTarget = quotedItemId({ url: data.url, parentId, subNames })
+  const itemMentions = await getItemMentions(tx, { itemIds: withQuotedItemId(itemIds, quoteTarget), userId: payIn.userId })
 
   // start with median vote
   if (payIn.userId !== USER_ID.anon) {

@@ -10,6 +10,7 @@ import { createReorgDetector } from '@/lib/reorgDetector'
 import { attributeBountyReceipt, reconcileBountyReceipts } from '@/api/monero/bountyReceipts'
 import { moneroUriAmountPiconeros } from '@/lib/format'
 import { denormalizeComment, runItemLiveSideEffects } from '@/lib/itemLiveEffects'
+import { quotedItemId } from '@/lib/item'
 import { alert } from '@/lib/alert'
 import { logError } from '@/lib/logger'
 import { consumeQuotaForFlippedItem, consumeStreakReward } from '@/api/payIn/lib/freebie'
@@ -335,8 +336,8 @@ function feeTypeFor (major, payInType) {
 // means a second call (or a fee already paid by another path) is a no-op.
 export async function flipPendingToLive (models, payIn, feePiconeros) {
   if (payIn.payInType === 'ITEM_CREATE') {
-    // The item goes live atomically with its feeStatus/feeInvestment write.
-    // Everything else is BEST-EFFORT and runs after the flip commits, each
+    // The item goes live atomically with its fee and quote notification time.
+    // External side effects are BEST-EFFORT and run after the flip commits, each
     // effect isolated so a persistent failure can never roll the flip back nor
     // wedge the cursor (R14: the cursor only advances after a clean poll, so a
     // throw anywhere below would freeze ALL fee attribution — the 2026-08-10
@@ -362,9 +363,8 @@ export async function flipPendingToLive (models, payIn, feePiconeros) {
         RETURNING id`
       if (!rows || rows.length === 0) return null
       // One fetch, with the includes runItemLiveSideEffects needs. Safe to reuse
-      // the in-tx row post-commit: the flip only changes feeStatus /
-      // feeInvestmentPiconeros, none of the notification-relevant fields.
-      return await tx.item.findFirst({
+      // the in-tx row post-commit.
+      const item = await tx.item.findFirst({
         where: { id: rows[0].id },
         include: {
           mentions: true,
@@ -372,6 +372,17 @@ export async function flipPendingToLive (models, payIn, feePiconeros) {
           user: true
         }
       })
+      const targetId = quotedItemId(item)
+      if (targetId && item.itemReferrers.some(({ refereeId }) => refereeId === targetId)) {
+        // The quote was invisible before settlement, so date its notification
+        // from publication. Keep it distinct from the pending edit's timestamp.
+        const publishedAt = new Date(Math.max(Date.now(), item.updatedAt.getTime() + 1))
+        await tx.itemMention.updateMany({
+          where: { referrerId: item.id, refereeId: targetId },
+          data: { createdAt: publishedAt }
+        })
+      }
+      return item
     }, TRANSACTION_OPTIONS)
     if (flipped) {
       // An item that was in-quota at creation but born PENDING_FEE (its

@@ -1,5 +1,4 @@
 import { string } from 'yup'
-import Toc from './table-of-contents'
 import Button from 'react-bootstrap/Button'
 import Image from 'react-bootstrap/Image'
 import { SearchTitle } from './item'
@@ -7,7 +6,7 @@ import styles from './item.module.css'
 import Link from 'next/link'
 import { timeSince } from '@/lib/time'
 import EmailIcon from '@/svgs/mail-open-line.svg'
-import Share, { CopyLinkDropdownItem } from './share'
+import { CopyLinkDropdownItem } from './share'
 import Badges from './badge'
 import { MEDIA_URL } from '@/lib/constants'
 import { Badge } from 'react-bootstrap'
@@ -35,7 +34,7 @@ function CompanyImage ({ item }) {
   )
 }
 
-export default function ItemJob ({ item, toc, rank, children, ...props }) {
+export default function ItemJob ({ item, right, rank, children, ...props }) {
   const { me } = useMe()
   const isEmail = !!item.url && string().email().isValidSync(item.url)
   const hasApplyUrl = !!item.url
@@ -129,11 +128,7 @@ export default function ItemJob ({ item, toc, rank, children, ...props }) {
             </ActionDropdown>
           </div>
         </div>
-        {toc &&
-          <>
-            <Share title={item?.title} path={`/items/${item?.id}`} />
-            <Toc text={item.text} />
-          </>}
+        {right}
       </div>
       {children && (
         <div className={styles.children} style={{ marginLeft: 'calc(42px + .8rem)' }}>

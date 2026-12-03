@@ -15,12 +15,13 @@ import { piconerosToMXmr } from '@/lib/format'
 import ItemInfo from './item-info'
 import { CardMedia, cardPreviews, hasVideoUpload } from './card-media'
 import { XPreviewCard } from './x-preview'
+import QuoteCard from './quote-card'
 import { commentsViewedAt } from '@/lib/new-comments'
 import { useRouter } from 'next/router'
 import { timeLeft } from '@/lib/time'
 import classNames from 'classnames'
 import removeMd from 'remove-markdown'
-import { decodeProxyUrl, IMGPROXY_URL_REGEXP, parseInternalLinks, parseEmbedUrl, removeYoutubeTracking } from '@/lib/url'
+import { decodeProxyUrl, IMGPROXY_URL_REGEXP, parseInternalLinks, parseEmbedUrl, removeYoutubeTracking, sameOriginHref } from '@/lib/url'
 import { canonicalXStatus } from '@/lib/x-preview/status-url'
 import Embed from './embed'
 import { privacyUrls } from '@/lib/privacy'
@@ -28,6 +29,7 @@ import ItemPopover from './item-popover'
 import Boost from './boost-button'
 import MoneroWallRatingBadge from './monero-wall-rating-badge'
 import { useMe } from './me'
+import { useSiteSettingsContext } from './site-settings'
 import { SearchText } from './text'
 import { CreatorRewardIcon, CreatorRewardLabel } from './creator-reward'
 
@@ -69,13 +71,14 @@ function mediaType ({ url, imgproxyUrls }) {
 }
 
 function ItemLink ({ url, rel }) {
+  const onionHost = useSiteSettingsContext()?.onionHost
   try {
     url = removeYoutubeTracking(url)
-    const { linkText } = parseInternalLinks(url)
+    const { linkText } = parseInternalLinks(url, { onionHost })
     if (linkText) {
       return (
         <ItemPopover id={linkText.replace('#', '').split('/')[0]}>
-          <Link href={url} className={styles.link}>{linkText}</Link>
+          <Link href={sameOriginHref(url, { onionHost })} className={styles.link}>{linkText}</Link>
         </ItemPopover>
       )
     }
@@ -161,6 +164,7 @@ export default function Item ({
           {!full && item.moneroWall?.locked && !props.noMoneroWallChip && (
             <span className={`badge ms-2 ${styles.moneroWallChip}`}>monerowalled</span>
           )}
+          {!full && item.quotedItem && <QuoteCard item={item.quotedItem} compact />}
           {!full && item.xPreview && <XPreviewCard xPreview={item.xPreview} url={item.url} showImage={!noMedia && !showsUploadPreview && me?.privates?.showImagesAndVideos !== false} feed />}
           {!full && embed?.provider === 'youtube' && <Embed src={item.url} {...embed} />}
           {!full && !noMedia && <CardMedia item={item} onClick={(e) => onItemClick(e, router, item)} />}

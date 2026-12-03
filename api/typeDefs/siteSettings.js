@@ -3,6 +3,7 @@ import { gql } from 'graphql-tag'
 export default gql`
   extend type Query { siteSettings: PublicSiteSettings! }
   type PublicSiteSettings {
+    onionHost: String
     maxItemTurfs: Int!
     itemEditSeconds: Int!
     homepagePostsFilterPiconeros: BigInt!

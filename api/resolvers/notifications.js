@@ -12,6 +12,7 @@ import { cycleDay, flameUpTierForLevel, utcDay } from '@/lib/quests'
 import { saveSubscription, deleteSubscription } from '@/api/pushSubscriptions'
 import { GIFT_NOTICES_SQL, userGift } from '@/lib/turfGift/gifts'
 import { AMA_NOTICES_SQL, readAma } from '@/lib/ama/read'
+import { quoteUrl } from '@/lib/url'
 
 const PAY_IN_NOTIFICATION_TYPES_SQL = PAY_IN_NOTIFICATION_TYPES.map(type => `'${type}'`).join(', ')
 
@@ -91,10 +92,12 @@ export default {
       const queries = []
 
       const itemDrivenQueries = []
+      const quoteParams = meFull.noteItemMentions ? [quoteUrl('')] : []
+      const filters = sqlValueBinder(2 + quoteParams.length)
 
       // Thread subscriptions
       itemDrivenQueries.push(
-        `SELECT "Item".*, "Item".created_at AS "sortTime", 'Reply' AS type
+        `SELECT "Item".*, "Item".created_at AS "sortTime", 'Reply' AS type, FALSE AS "isQuote"
           FROM "ThreadSubscription"
           JOIN "Reply" r ON "ThreadSubscription"."itemId" = r."ancestorId"
           JOIN "Item" ON r."itemId" = "Item".id
@@ -112,7 +115,7 @@ export default {
       // User subscriptions
       // Only include posts or comments created after the corresponding subscription was enabled, not _all_ from history
       itemDrivenQueries.push(
-        `SELECT "Item".*, "Item".created_at AS "sortTime", 'FollowActivity' AS type
+        `SELECT "Item".*, "Item".created_at AS "sortTime", 'FollowActivity' AS type, FALSE AS "isQuote"
           FROM "Item"
           JOIN "UserSubscription" ON "Item"."userId" = "UserSubscription"."followeeId"
           ${whereClause(
@@ -129,7 +132,7 @@ export default {
 
       // Territory subscriptions
       itemDrivenQueries.push(
-        `SELECT "Item".*, "Item".created_at AS "sortTime", 'TerritoryPost' AS type
+        `SELECT "Item".*, "Item".created_at AS "sortTime", 'TerritoryPost' AS type, FALSE AS "isQuote"
           FROM "Item"
           JOIN "SubSubscription" ON "Item"."subNames" @> ARRAY["SubSubscription"."subName"]::CITEXT[]
           ${whereClause(
@@ -146,7 +149,7 @@ export default {
       // mentions
       if (meFull.noteMentions) {
         itemDrivenQueries.push(
-          `SELECT "Item".*, "Mention".created_at AS "sortTime", 'Mention' AS type
+          `SELECT "Item".*, "Mention".created_at AS "sortTime", 'Mention' AS type, FALSE AS "isQuote"
             FROM "Mention"
             JOIN "Item" ON "Mention"."itemId" = "Item".id
             ${whereClause(
@@ -161,7 +164,10 @@ export default {
       // item mentions
       if (meFull.noteItemMentions) {
         itemDrivenQueries.push(
-          `SELECT "Referrer".*, "ItemMention".created_at AS "sortTime", 'ItemMention' AS type
+          `SELECT "Referrer".*, "ItemMention".created_at AS "sortTime", 'ItemMention' AS type,
+            COALESCE("Referrer".url = ($3::text || "Referee".id::text)
+              AND "Referrer"."parentId" IS NULL
+              AND ('jobs' = ANY("Referrer"."subNames")) IS NOT TRUE, FALSE) AS "isQuote"
             FROM "ItemMention"
             JOIN "Item" "Referee" ON "ItemMention"."refereeId" = "Referee".id
             JOIN "Item" "Referrer" ON "ItemMention"."referrerId" = "Referrer".id
@@ -174,8 +180,7 @@ export default {
             LIMIT ${LIMIT}`
         )
       }
-      const filters = sqlValueBinder(2)
-      // Inner union to de-dupe item-driven notifications
+      // Keep one entry per item, with an explicit quote taking precedence.
       queries.push(
         // Only record per item ID
         `(
@@ -190,13 +195,13 @@ export default {
             await filterClause(null, null, null, { ...ctx, bind: filters.bind }),
             muteClause(me),
             activeOrMine(me))}
-          ORDER BY id ASC, CASE
+          ORDER BY id ASC, "Item"."isQuote" DESC, CASE
             WHEN type = 'Mention' THEN 1
             WHEN type = 'Reply' THEN 2
             WHEN type = 'FollowActivity' THEN 3
             WHEN type = 'TerritoryPost' THEN 4
             WHEN type = 'ItemMention' THEN 5
-          END ASC
+          END ASC, "Item"."sortTime" DESC
         )`
       )
 
@@ -429,7 +434,7 @@ export default {
         FROM
         (${queries.join(' UNION ALL ')}) u
         ORDER BY "sortTime" DESC
-        LIMIT ${LIMIT}`, me.id, decodedCursor.time, ...filters.values)
+        LIMIT ${LIMIT}`, me.id, decodedCursor.time, ...quoteParams, ...filters.values)
 
       if (decodedCursor.offset === 0) {
         models.user.update({ where: { id: me.id }, data: { checkedNotesAt: new Date() } }).catch(console.error)

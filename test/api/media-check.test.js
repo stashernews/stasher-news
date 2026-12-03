@@ -10,6 +10,9 @@ const res = () => ({ status: jest.fn().mockReturnThis(), json: jest.fn().mockRet
 
 beforeEach(() => {
   __resetForTests()
+  // Freeze the clock: the bucket refills continuously, so a slow CI loop can
+  // earn back a token and make the boundary assertion flaky.
+  jest.spyOn(Date, 'now').mockReturnValue(1_700_000_000_000)
   jest.spyOn(global, 'fetch').mockResolvedValue({ ok: true, json: async () => ({ mime: 'image/png' }) })
 })
 afterEach(() => { delete process.env.ONION_HOST; jest.restoreAllMocks() })

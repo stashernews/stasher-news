@@ -221,7 +221,7 @@ export default function Settings ({ ssrData }) {
             groupClassName='mb-0'
           />
           <Checkbox
-            label='someone mentions one of my items'
+            label='someone mentions or quotes one of my items'
             name='noteItemMentions'
             groupClassName='mb-0'
           />

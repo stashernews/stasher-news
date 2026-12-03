@@ -25,7 +25,11 @@ import { alert } from '@/lib/alert'
 import { logError } from '@/lib/logger'
 import { denormalizeComment, runItemLiveSideEffects } from '@/lib/itemLiveEffects'
 import { consumeQuotaForFlippedItem } from '@/api/payIn/lib/freebie'
+import { gatherDigest } from '@/lib/emailDigest'
+import notifications from '@/api/resolvers/notifications'
 import { sweepFakeRewardsWallets } from '../helpers/sweepRewardsWallets'
+
+process.env.NEXT_PUBLIC_URL ??= 'https://stasher.news'
 
 jest.mock('../../lib/alert', () => ({ __esModule: true, alert: jest.fn() }))
 jest.mock('../../lib/logger', () => ({
@@ -44,6 +48,10 @@ jest.mock('../../api/payIn/lib/freebie', () => ({
   __esModule: true,
   consumeQuotaForFlippedItem: jest.fn()
 }))
+jest.mock('../../lib/lexical/server/html', () => ({ __esModule: true, lexicalHTMLGenerator: async () => '' }))
+jest.mock('../../api/resolvers/payIn', () => ({ __esModule: true, getPayIn: jest.fn() }))
+jest.mock('../../api/payIn', () => ({ __esModule: true, default: {} }))
+jest.mock('../../components/editor', () => ({ __esModule: true, SNEditor: 'textarea' }))
 
 const prisma = new PrismaClient()
 
@@ -187,6 +195,56 @@ test('item activation and comment effects have explicit independent transaction 
     expect(options).toEqual({ maxWait: 5000, timeout: 15000 })
   }
   expect(denormalizeComment).toHaveBeenCalledTimes(1)
+})
+
+test('a pending quote enters the digest only after publication', async () => {
+  const { item: target, payIn: targetPayIn } = await seedPendingFeePost(396)
+  await flipPendingToLive(prisma, targetPayIn, 1000000000n)
+  const { item, payIn } = await seedPendingFeePost(397)
+  await prisma.item.update({
+    where: { id: item.id },
+    data: { url: `${process.env.NEXT_PUBLIC_URL}/items/${target.id}` }
+  })
+  const mention = await prisma.itemMention.create({
+    data: { referrerId: item.id, refereeId: target.id, createdAt: new Date(Date.now() - 60000) }
+  })
+  const cursor = new Date(Date.now() - 30000)
+  const user = { id: target.userId, noteItemMentions: true }
+  const before = await gatherDigest({ models: prisma, user, now: new Date() })
+  expect(before.itemMentions).toEqual([])
+
+  await flipPendingToLive(prisma, payIn, 1000000000n)
+  const after = await gatherDigest({
+    models: prisma,
+    user: { ...user, emailDigestSentAt: cursor },
+    now: new Date(Date.now() + 1000)
+  })
+  expect(after.itemMentions).toEqual([expect.objectContaining({ id: item.id, title: item.title })])
+  expect(after.itemMentions[0].sortTime.getTime()).toBeGreaterThan(mention.createdAt.getTime())
+})
+
+test('a later quote notification takes precedence over an old follow notification', async () => {
+  const { item: target, payIn: targetPayIn } = await seedPendingFeePost(398)
+  await flipPendingToLive(prisma, targetPayIn, 1000000000n)
+  const { item, payIn } = await seedPendingFeePost(395)
+  await flipPendingToLive(prisma, payIn, 1000000000n)
+  const editedAt = new Date(item.createdAt.getTime() + 1000)
+  await prisma.userSubscription.create({
+    data: { followerId: target.userId, followeeId: item.userId, postsSubscribedAt: new Date(item.createdAt.getTime() - 1000) }
+  })
+  await prisma.item.update({ where: { id: item.id }, data: { url: `${process.env.NEXT_PUBLIC_URL}/items/${target.id}` } })
+  await prisma.itemMention.create({
+    data: { referrerId: item.id, refereeId: target.id, createdAt: editedAt }
+  })
+  const cursor = Buffer.from(JSON.stringify({ offset: 1, time: new Date(editedAt.getTime() + 1000) })).toString('base64')
+  const result = await notifications.Query.notifications(null, { cursor }, {
+    me: { id: target.userId },
+    models: prisma,
+    userLoader: { load: async () => ({ noteItemMentions: true, postsPiconerosFilter: 1n, commentsPiconerosFilter: null }) }
+  })
+  expect(result.notifications.filter(({ id }) => Number(id) === item.id)).toEqual([
+    expect.objectContaining({ type: 'ItemMention', sortTime: editedAt })
+  ])
 })
 
 function lwsFeeTx (hash, piconeros, major, minor, height = 1234) {

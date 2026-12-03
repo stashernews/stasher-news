@@ -20,6 +20,7 @@ import DontLikeThisDropdownItem from './dont-link-this'
 import BookmarkDropdownItem from './bookmark'
 import SubscribeDropdownItem from './subscribe'
 import { CopyLinkDropdownItem, CrosspostDropdownItem } from './share'
+import { canQuote, QuoteActions } from './quote-button'
 import Badges from './badge'
 import { useSiteSettings } from './site-settings'
 import { RepostDropdownItem } from './repost'
@@ -90,6 +91,7 @@ export default function ItemInfo ({
   const router = useRouter()
   const showModal = useShowModal()
   const [hasNewComments, setHasNewComments] = useState(false)
+  const [actionsOpen, setActionsOpen] = useState(false)
   const root = useRoot()
   // XXX sub controls mute options for territory founders
   // so we only expose it if there's only one sub
@@ -238,11 +240,12 @@ export default function ItemInfo ({
               setCanEdit={setCanEdit} toggleEdit={toggleEdit} editText={editText} editThreshold={editThreshold} editMode={editMode}
             />
             {item.payIn && <PayInInfo item={item} updatePayIn={updatePayIn} disableRetry={disableRetry} setDisableRetry={setDisableRetry} />}
-            <ActionDropdown>
+            <ActionDropdown onToggle={setActionsOpen}>
               <CopyLinkDropdownItem item={item} />
               <InfoDropdownItem item={item} />
               {(item.parentId || item.text) && onQuoteReply &&
                 <Dropdown.Item onClick={onQuoteReply}>quote reply</Dropdown.Item>}
+              {item.parentId && canQuote(item) && <QuoteActions item={item} open={actionsOpen} />}
               {me && item.mine && !item.parentId && !item.bio && !item.isJob && !item.deletedAt && (item.subNames?.length ?? 0) < siteSettings?.maxItemTurfs &&
                 <RepostDropdownItem item={item} />}
               {me && <BookmarkDropdownItem item={item} />}

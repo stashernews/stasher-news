@@ -6,8 +6,10 @@ import { scheduleAmaPushes } from '@/lib/ama/jobs'
 // Each job carries the AMA start it was scheduled for. Changing the start
 // schedules fresh jobs, so a job whose date no longer matches (or whose AMA
 // is gone or no longer issued) does nothing.
-async function amaFor (models, { amaId, at }) {
-  const ama = await models.ama.findUnique({ where: { id: amaId } })
+async function amaFor (models, { amaId, at }, lock) {
+  const ama = lock
+    ? (await models.$queryRaw`SELECT * FROM "Ama" WHERE id = ${amaId}::int FOR NO KEY UPDATE`)[0]
+    : await models.ama.findUnique({ where: { id: amaId } })
   if (!ama || ama.status !== 'ISSUED') return null
   if (ama.startsAt.toISOString() !== at) return null
   return ama
@@ -57,21 +59,33 @@ async function eligibleRecipients (models, ama, item, name, userId) {
   return [...new Set([...reminders, ...subscribers].map(row => row.userId))].filter(id => !hosts.has(id))
 }
 
-async function push ({ data, models }, name) {
-  const ama = await amaFor(models, data)
+async function pushContext (models, data, name, lock) {
+  const ama = await amaFor(models, data, lock)
   const now = new Date()
   const starting = name === 'amaStarting'
   if (!ama?.itemId || (starting ? ama.startsAt <= now : ama.startsAt > now || ama.endsAt <= now)) return
 
   const item = await models.item.findUnique({ where: { id: ama.itemId }, select: { title: true, userId: true } })
   if (!item) return
+  return { ama, item, starting }
+}
 
+async function push ({ data, models }, name) {
   const { userId } = data
-  let recipients = await eligibleRecipients(models, ama, item, name, userId)
   if (userId == null) {
-    await scheduleAmaPushes(models, name, ama, recipients)
-    return
+    // Take the same lock as toggleAmaReminder before reading recipients, so
+    // a reminder accepted just before the start is included even if it commits late.
+    return await models.$transaction(async tx => {
+      const context = await pushContext(tx, data, name, true)
+      if (!context) return
+      const { ama, item } = context
+      await scheduleAmaPushes(tx, name, ama, await eligibleRecipients(tx, ama, item, name))
+    })
   }
+  const context = await pushContext(models, data, name)
+  if (!context) return
+  const { ama, item, starting } = context
+  let recipients = await eligibleRecipients(models, ama, item, name, userId)
 
   // An opt-out before delivery frees the starting slot for a later opt-in.
   // Serialize the final eligibility check with the reminder toggle.

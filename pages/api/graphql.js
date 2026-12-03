@@ -16,7 +16,7 @@ import { apiKeyGuardPlugin } from '@/lib/apiKeyGuard'
 import { lexicalStateLoader } from '@/lib/lexical/server/loader'
 import { createMoneroWallLoader, createRootItemLoader } from '@/lib/monero-wall/loader'
 import { createMoneroWallRatingLoader } from '@/lib/monero-wall/rating-loader'
-import { createUserLoader, createSubLoader } from '@/api/loaders'
+import { createUserLoader, createSubLoader, createQuotedItemLoader } from '@/api/loaders'
 import { createCreatorRewardLoader } from '@/lib/creatorRewards'
 import { lwsClient } from '@/api/monero/lwsClient'
 import { isIngressOnion, limitSubject, subjectRateLimit } from '@/lib/limit-subject'
@@ -111,6 +111,7 @@ const apolloHandler = startServerAndCreateNextHandler(apolloServer, {
       lexicalStateLoader: lexicalStateLoader({ me, userLoader, models }),
       moneroWallLoader,
       rootItemLoader: createRootItemLoader({ models }),
+      quotedItemLoader: createQuotedItemLoader({ models, me }),
       creatorRewardLoader: createCreatorRewardLoader(models),
       moneroWallRatingLoader: createMoneroWallRatingLoader({ models, me, moneroWallLoader })
     }

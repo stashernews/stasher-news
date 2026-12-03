@@ -20,6 +20,7 @@ import { deleteUnusedImages } from './deleteUnusedImages'
 import { territoryBilling } from './territory'
 import { turfGiftAnnounce, turfGiftRemind } from './turfGift'
 import { amaInvite, amaLive, amaStarting } from './ama'
+import { notifyQuoteEdit } from './quoteEdit'
 import { ofac } from './ofac'
 import { saltAndHashEmails } from './saltAndHashEmails'
 import { remindUser } from './reminder'
@@ -50,6 +51,7 @@ import { reverseStaleDetections } from './reverseStaleDetections'
 import { reconcileOwnerFeeLegs } from './reconcileOwnerFeeLegs'
 import { healthProbe } from './healthProbe'
 import { dbBackup } from './dbBackup'
+import { once } from 'node:events'
 import { emailDigest } from './emailDigest'
 import { newsletterEnroll, newsletterSync } from './newsletter'
 import { newsletterCampaign } from './newsletterCampaign'
@@ -193,6 +195,7 @@ async function work () {
   const amaPushOptions = { includeMetadata: true, teamSize: 8, teamConcurrency: 4 }
   await boss.work('amaStarting', amaPushOptions, jobWrapper(amaStarting))
   await boss.work('amaLive', amaPushOptions, jobWrapper(amaLive))
+  await boss.work('notifyQuoteEdit', { includeMetadata: true }, jobWrapper(notifyQuoteEdit))
 
   // territoryBilling chains are per-sub and self-requeue; a chain can end
   // (a permanently failed run, or a waiting job pg-boss archived), and a sub
@@ -374,7 +377,12 @@ async function shutdown (sig, exitCode = 0) {
   shuttingDown = true
   logInfo(`worker received ${sig}, draining`)
   try {
-    if (_runtime.boss) await _runtime.boss.stop({ graceful: true, timeout: 25_000 })
+    if (_runtime.boss && !_runtime.boss.stopped) {
+      await Promise.all([
+        once(_runtime.boss, 'stopped'),
+        _runtime.boss.stop({ graceful: true, timeout: 25_000, destroy: true })
+      ])
+    }
   } catch (e) { logError('boss.stop failed', e) }
   try {
     if (_runtime.models) await _runtime.models.$disconnect()

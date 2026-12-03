@@ -29,7 +29,7 @@ jest.mock(`${process.cwd()}/lib/auth`, () => ({
 jest.mock(`${process.cwd()}/lib/lexical/server/loader`, () => ({ lexicalStateLoader: () => ({}) }))
 jest.mock(`${process.cwd()}/lib/monero-wall/loader`, () => ({ createMoneroWallLoader: () => ({}), createRootItemLoader: () => ({}) }))
 jest.mock(`${process.cwd()}/lib/monero-wall/rating-loader`, () => ({ createMoneroWallRatingLoader: () => ({}) }))
-jest.mock(`${process.cwd()}/api/loaders`, () => ({ createUserLoader: () => ({}), createSubLoader: () => ({}) }))
+jest.mock(`${process.cwd()}/api/loaders`, () => ({ createUserLoader: () => ({}), createSubLoader: () => ({}), createQuotedItemLoader: () => ({}) }))
 jest.mock(`${process.cwd()}/lib/creatorRewards`, () => ({ createCreatorRewardLoader: () => ({}) }))
 jest.mock(`${process.cwd()}/api/monero/lwsClient`, () => ({ lwsClient: {} }))
 

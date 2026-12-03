@@ -4,8 +4,38 @@ import { STREAK_FIELDS } from './streak-fields'
 import { ITEM_ADDENDUM_FIELDS } from './item-addendum'
 import { AMA_FIELDS } from './ama'
 
+// what a quote card shows of the item a link post quotes; quotes nest one
+// level, so the quoted item's own quote is only an id and author
+export const QUOTED_ITEM_FIELDS = gql`
+  fragment QuotedItemFields on Item {
+    id
+    parentId
+    title
+    excerpt
+    createdAt
+    deletedAt
+    subNames
+    user {
+      id
+      name
+      meMute
+    }
+    root {
+      id
+      title
+    }
+    quotedItem {
+      id
+      user {
+        id
+        name
+      }
+    }
+  }`
+
 export const ITEM_FIELDS = gql`
   ${STREAK_FIELDS}
+  ${QUOTED_ITEM_FIELDS}
   fragment ItemFields on Item {
     id
     parentId
@@ -18,6 +48,9 @@ export const ITEM_FIELDS = gql`
     title
     url
     excerpt
+    quotedItem {
+      ...QuotedItemFields
+    }
     editMode
     editExpiresAt
     user {
@@ -294,3 +327,36 @@ export const OPEN_MONERO_WALL_COMMENTS = gql`
     }
   }
 `
+
+export const QUOTES = gql`
+  ${ITEM_FIELDS}
+  query Quotes($id: ID!, $cursor: String) {
+    quotes(id: $id, cursor: $cursor) {
+      cursor
+      items {
+        ...ItemFields
+      }
+    }
+  }`
+
+export const QUOTES_WITH_ITEM = gql`
+  ${ITEM_FIELDS}
+  query QuotesWithItem($id: ID!, $cursor: String) {
+    item(id: $id) {
+      ...QuotedItemFields
+    }
+    quotes(id: $id, cursor: $cursor) {
+      cursor
+      items {
+        ...ItemFields
+      }
+    }
+  }`
+
+export const NQUOTES = gql`
+  query NQuotes($id: ID!) {
+    item(id: $id) {
+      id
+      nquotes
+    }
+  }`

@@ -13,7 +13,8 @@ jest.mock('../../api/models', () => ({
   __esModule: true,
   default: {
     user: {
-      findMany: jest.fn(async () => [{ id: 55, postsPiconerosFilter: null, commentsPiconerosFilter: null }])
+      findMany: jest.fn(async () => [{ id: 55, postsPiconerosFilter: null, commentsPiconerosFilter: null }]),
+      findUnique: jest.fn(async () => ({ postsPiconerosFilter: null, commentsPiconerosFilter: null }))
     },
     pushSubscription: { findMany: jest.fn(async () => [{ endpoint: 'https://fcm.googleapis.com/test/1' }]) },
     $queryRawUnsafe: jest.fn(async () => [{ id: '5' }])
@@ -30,6 +31,7 @@ jest.mock('web-push', () => ({
 process.env.VAPID_MAILTO = 'mailto:test@example.com'
 process.env.NEXT_PUBLIC_VAPID_PUBKEY = 'BTestVapidPubKeyNotReal00000000000000000000000000000000000000000'
 process.env.VAPID_PRIVKEY = 'test-vapid-privkey'
+process.env.NEXT_PUBLIC_URL ??= 'https://stasher.news'
 
 const enabledAt = new Date('2026-09-18T00:00:00Z')
 
@@ -49,9 +51,32 @@ const comment = (over = {}) => ({ id: 5, parentId: 1, rootId: 1, text: 'the answ
 
 let pushBodyFor
 let notifyUserSubscribers
+let notifyItemMention
 
 beforeAll(async () => {
-  ({ pushBodyFor, notifyUserSubscribers } = await import('../../lib/webPush'))
+  ({ pushBodyFor, notifyUserSubscribers, notifyItemMention } = await import('../../lib/webPush'))
+})
+
+test('notifyItemMention sends a quote push when the quoting post has no text', async () => {
+  webPush.sendNotification.mockClear()
+  const referrerItem = {
+    id: 5,
+    userId: 42,
+    url: `${process.env.NEXT_PUBLIC_URL}/items/1`,
+    parentId: null,
+    text: null
+  }
+  await notifyItemMention({
+    models: {
+      mute: { findUnique: async () => null },
+      user: { findUnique: async () => ({ name: 'quoter' }) }
+    },
+    referrerItem,
+    refereeItem: { id: 1, userId: 55, parentId: null }
+  })
+  expect(webPush.sendNotification).toHaveBeenCalledTimes(1)
+  const { notification } = JSON.parse(webPush.sendNotification.mock.calls[0][1])
+  expect(notification.title).toBe('@quoter quoted your post')
 })
 
 test('walled-discussion comment: body is the placeholder, never the text', async () => {

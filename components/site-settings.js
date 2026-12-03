@@ -12,6 +12,13 @@ export function SiteSettingsProvider ({ settings, children }) {
   return <SiteSettingsContext.Provider value={settings}>{children}</SiteSettingsContext.Provider>
 }
 
+// Context-only read for leaf renderers (item links) that may render outside an
+// Apollo provider, e.g. static render tests. The provider always carries the
+// SSR settings in the app.
+export function useSiteSettingsContext () {
+  return useContext(SiteSettingsContext)
+}
+
 // SSR supplies the first render; subsequent reads share Apollo's session cache.
 export function useSiteSettings () {
   const initial = useContext(SiteSettingsContext)

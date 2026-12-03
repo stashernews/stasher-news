@@ -16,6 +16,8 @@ import Related from './related'
 import PastBounties from './past-bounties'
 import Check from '@/svgs/check-double-line.svg'
 import Share from './share'
+import QuoteButton, { canQuote } from './quote-button'
+import QuoteCard from './quote-card'
 import Toc from './table-of-contents'
 import { RootProvider } from './root'
 import { hasAnyPin } from '@/lib/turf-pins'
@@ -108,6 +110,7 @@ function TopLevelItem ({ item, noReply, ...props }) {
         !noReply &&
           <>
             <Toc text={item.text} readerRef={readerRef} />
+            {canQuote(item) && <QuoteButton item={item} />}
             <Share title={item?.title} path={`/items/${item?.id}`} />
           </>
       }
@@ -116,6 +119,7 @@ function TopLevelItem ({ item, noReply, ...props }) {
       <article className={classNames(styles.fullItemContainer, 'topLevel')} ref={textRef}>
         {item.ama?.hosts && <AmaStatusBar ama={item.ama} />}
         {item.text && <ItemText item={item} readerRef={onReaderRef} />}
+        {item.quotedItem && <QuoteCard item={item.quotedItem} />}
         {!item.bio && !isBelowFilter && item.xPreview &&
           <div className='mt-3'>
             <XPreviewCard xPreview={item.xPreview} url={item.url} showImage={me?.privates?.showImagesAndVideos !== false} />

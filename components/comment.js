@@ -18,6 +18,7 @@ import { useSiteSettings } from './site-settings'
 import AwardBounty from './award-bounty'
 
 import Share from './share'
+import QuoteButton, { canQuote } from './quote-button'
 import ItemInfo from './item-info'
 import { XPreviewCard } from './x-preview'
 import Badge from 'react-bootstrap/Badge'
@@ -318,6 +319,7 @@ export default function Comment ({
             )}
             {topLevel && (
               <span className='d-flex ms-auto align-items-center'>
+                {canQuote(item) && <QuoteButton item={item} />}
                 <Share title={item?.title} path={`/items/${item?.id}`} />
               </span>
             )}
