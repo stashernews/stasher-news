@@ -521,7 +521,10 @@ sndev__login() {
   # in the DB (core/lib/email/signin.js) and hashes the URL token the same way
   # before comparing, so derive the DB token from the CURRENT NEXTAUTH_SECRET —
   # a hardcoded hash silently breaks whenever the secret changes
-  magicToken="SNDEV-TOKEN"
+  case "$1" in
+    *[!A-Za-z0-9_-]*) echo "invalid nym" >&2; exit 1 ;;
+  esac
+  magicToken="$(node -p 'require("node:crypto").randomBytes(32).toString("hex")')" || exit 1
   if command -v sha256sum >/dev/null 2>&1; then
     token=$(printf '%s%s' "$magicToken" "$NEXTAUTH_SECRET" | sha256sum | cut -d' ' -f1)
   else
@@ -532,19 +535,34 @@ sndev__login() {
   # upsert user with nym and nym@sndev.team
   email="$1@sndev.team"
 
-  # Detect Codespaces and set the correct base URL
-  if [ -n "$CODESPACE_NAME" ]; then
-    BASE_URL="https://${CODESPACE_NAME}-3000.app.github.dev"
-  else
-    BASE_URL="http://localhost:3000"
-  fi
+  # Use an explicit dev origin when set; default to localhost.
+  BASE_URL="${SNDEV_BASE_URL:-${NEXT_PUBLIC_URL:-http://localhost:3000}}"
+  BASE_URL="${BASE_URL%/}"
+
+  # the login endpoint only answers on loopback hosts; fail before writing the token
+  LOGIN_HOST="$(node -e 'try { console.log(new URL(process.argv[1]).hostname) } catch { process.exit(1) }' "$BASE_URL" 2>/dev/null)" || {
+    echo
+    echo "sndev login needs a valid dev URL, got $BASE_URL." >&2
+    echo
+    exit 1
+  }
+  case "$LOGIN_HOST" in
+    localhost|127.0.0.1|\[::1\]) ;;
+    *)
+      echo
+      echo "sndev login only works on a loopback origin (localhost or 127.0.0.1)." >&2
+      echo "The configured origin is $BASE_URL; set SNDEV_BASE_URL=http://localhost:3000 to use it." >&2
+      echo
+      exit 1
+      ;;
+  esac
 
   if ! docker__exec db psql -U sn -d stackernews -q <<EOF
     INSERT INTO users (name) VALUES ('$1') ON CONFLICT DO NOTHING;
     UPDATE users SET email = '$email', "emailHash" = encode(digest(LOWER('$email')||'$salt', 'sha256'), 'hex') WHERE name = '$1';
-    DELETE FROM verification_requests WHERE token = '$token';
+    DELETE FROM verification_requests WHERE identifier = '$email';
     INSERT INTO verification_requests (identifier, token, expires)
-      VALUES ('$email', '$token', NOW() + INTERVAL '1 day');
+      VALUES ('$email', '$token', NOW() + INTERVAL '5 minutes');
 EOF
   then
     echo
@@ -566,7 +584,7 @@ EOF
 
   echo
   echo "open url in browser"
-  echo "$BASE_URL/api/auth/callback/email?token=$magicToken&email=$1%40sndev.team"
+  echo "$BASE_URL/api/auth/sndev-login?nym=$1&token=$magicToken"
   echo
 }
 

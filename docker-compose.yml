@@ -85,7 +85,7 @@ services:
     expose:
       - "3000"
     ports:
-      - "3000:3000"
+      - "${SNDEV_APP_BIND:-127.0.0.1}:3000:3000"
     volumes:
       - ./:/app
     labels:
