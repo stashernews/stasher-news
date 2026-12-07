@@ -1,9 +1,11 @@
 import Layout from '@/components/layout'
 import Items from '@/components/items'
 import { useRouter } from 'next/router'
+import { useQuery } from '@apollo/client/react'
 import { getGetServerSideProps } from '@/api/ssrApollo'
 import TopHeader from '@/components/top-header'
-import { SUB_ITEMS } from '@/fragments/subs'
+import TerritoryHeader from '@/components/territory-header'
+import { SUB_FULL, SUB_ITEMS } from '@/fragments/subs'
 import { AMA_TURF, COMMENT_TYPE_QUERY } from '@/lib/constants'
 import { AmaEvents } from '@/components/ama'
 
@@ -21,12 +23,18 @@ export default function Index ({ ssrData }) {
   const router = useRouter()
   const variables = variablesFunc(router.query)
 
-  const sub = ssrData?.sub?.name || variables.sub
+  // The live turf record feeds the territory header and, once loaded, wins over
+  // the server copy — so cache updates (subscribe, mute) re-render its buttons
+  // like on Lit and New
+  const { data } = useQuery(SUB_FULL, { variables })
+  const sub = data?.sub || ssrData?.sub
+  const subName = sub?.name || variables.sub
 
   return (
-    <Layout sub={sub}>
+    <Layout sub={subName}>
+      {sub && <TerritoryHeader sub={sub} />}
       <TopHeader sub={variables.sub} cat={variables.type} />
-      {sub?.toLowerCase() === AMA_TURF && !COMMENT_TYPE_QUERY.includes(variables.type) && <AmaEvents />}
+      {subName?.toLowerCase() === AMA_TURF && !COMMENT_TYPE_QUERY.includes(variables.type) && <AmaEvents />}
       <Items
         ssrData={ssrData}
         query={SUB_ITEMS}

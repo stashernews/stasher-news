@@ -9,7 +9,10 @@
 import { createRoot } from 'react-dom/client'
 import { act } from 'react'
 import { parseHTML } from 'linkedom'
+import { SUB_FULL } from '@/fragments/subs'
+import { AMA_TURF } from '@/lib/constants'
 import NewFeed from '@/pages/~/new/[type]'
+import TopFeed from '@/pages/~/top/[type]/[when]'
 
 let mockQuery = {}
 jest.mock('next/router', () => ({ useRouter: () => ({ query: mockQuery }) }))
@@ -29,6 +32,7 @@ jest.mock('../../components/territory-header', () => ({
   default: ({ sub }) => <div>[territory-header {sub.name} {sub.status}]</div>
 }))
 jest.mock('../../components/new-header', () => ({ __esModule: true, default: () => <div>[new-header]</div> }))
+jest.mock('../../components/top-header', () => ({ __esModule: true, default: () => <div>[top-header]</div> }))
 jest.mock('../../components/ama', () => ({ AmaEvents: () => <div>[ama-events]</div> }))
 jest.mock('../../components/me', () => ({ useMe: () => ({ me: null }) }))
 
@@ -102,5 +106,51 @@ describe('site-wide New feed', () => {
   test('renders no territory header', async () => {
     const text = await render(<NewFeed ssrData={{ sub: null }} />, { clientData: { sub: null } })
     expect(text).toBe('[layout sub=undefined][new-header][items]')
+  })
+})
+
+describe('Top feed of a turf', () => {
+  beforeEach(() => { mockQuery = { sub: 'bitcoin', type: 'posts', when: 'day' } })
+
+  test('renders the territory header first, with the turf record', async () => {
+    const text = await render(<TopFeed ssrData={{ sub: SSR_SUB }} />, { clientData: { sub: SSR_SUB } })
+    expect(text).toBe('[layout sub=bitcoin][territory-header bitcoin ACTIVE][top-header][items]')
+  })
+
+  test('subscribes to the turf record with the page variables', async () => {
+    await render(<TopFeed ssrData={{ sub: SSR_SUB }} />, { clientData: { sub: SSR_SUB } })
+    expect(mockUseQuery).toHaveBeenCalledTimes(1)
+    expect(mockUseQuery).toHaveBeenCalledWith(SUB_FULL, { variables: expect.objectContaining({ sub: 'bitcoin', sort: 'top' }) })
+  })
+
+  test('reads the header from the server data until the client query has returned', async () => {
+    const text = await render(<TopFeed ssrData={{ sub: SSR_SUB }} />)
+    expect(text).toBe('[layout sub=bitcoin][territory-header bitcoin ACTIVE][top-header][items]')
+  })
+
+  test('the client record wins once loaded, so cache updates reach the header', async () => {
+    const text = await render(<TopFeed ssrData={{ sub: SSR_SUB }} />, { clientData: { sub: LIVE_SUB } })
+    expect(text).toContain('[territory-header bitcoin GRACE]')
+  })
+
+  test('still lists AMA events on the AMA turf', async () => {
+    mockQuery = { sub: AMA_TURF, type: 'posts', when: 'day' }
+    const ama = { name: AMA_TURF, status: 'ACTIVE' }
+    const text = await render(<TopFeed ssrData={{ sub: ama }} />, { clientData: { sub: ama } })
+    expect(text).toBe(`[layout sub=${AMA_TURF}][territory-header ${AMA_TURF} ACTIVE][top-header][ama-events][items]`)
+  })
+
+  test('without server data it renders the list, then shows the header once the client record arrives', async () => {
+    expect(await render(<TopFeed ssrData={null} />)).toBe('[layout sub=bitcoin][top-header][items]')
+    expect(await render(<TopFeed ssrData={null} />, { clientData: { sub: SSR_SUB } })).toBe('[layout sub=bitcoin][territory-header bitcoin ACTIVE][top-header][items]')
+  })
+})
+
+describe('site-wide Top feed', () => {
+  beforeEach(() => { mockQuery = { type: 'posts', when: 'day' } })
+
+  test('renders no territory header', async () => {
+    const text = await render(<TopFeed ssrData={{ sub: null }} />, { clientData: { sub: null } })
+    expect(text).toBe('[layout sub=undefined][top-header][items]')
   })
 })
