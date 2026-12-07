@@ -10,6 +10,7 @@ import PageLoading from '@/components/page-loading'
 import { useMe } from '@/components/me'
 import { COPY } from '@/lib/rebrand-copy'
 import { AmaEvents } from '@/components/ama'
+import TerritoryHeader from '@/components/territory-header'
 
 const staticVariables = { sort: 'new' }
 
@@ -50,6 +51,7 @@ export default function Index ({ ssrData }) {
 
   return (
     <Layout sub={sub?.name}>
+      {sub && <TerritoryHeader sub={sub} />}
       <NewHeader sub={sub} />
       {sub?.name?.toLowerCase() === AMA_TURF && !COMMENT_TYPE_QUERY.includes(variables.type) && <AmaEvents />}
       <Items
