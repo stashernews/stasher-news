@@ -53,7 +53,7 @@ beforeAll(() => {
   container = parsed.document.createElement('div')
   parsed.document.body.appendChild(container)
   // root created once and reused — re-creating it per render logs redundant
-  // createRoot() warnings, which the review gate treats as test-output noise.
+  // createRoot() warnings.
   root = createRoot(container)
 })
 
