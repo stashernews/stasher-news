@@ -1,4 +1,4 @@
-FROM ghcr.io/vtnerd/monero-lws:v1.0.5@sha256:00ec69a43c6efc1d074e7d618363f08c163463054e1629db3145dca772b23dc3
+FROM ghcr.io/vtnerd/monero-lws:v1.0.6@sha256:fd06b22df032750a95e9bbc783dc6fe1912dc8346c429341a43e4ae18cdcc173
 
 USER root
 
