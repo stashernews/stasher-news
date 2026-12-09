@@ -19,14 +19,12 @@ jest.mock(`${process.cwd()}/components/form`, () => ({
 // Qr pulls in qrcode.react; we don't assert on the QR here, so stub it.
 jest.mock(`${process.cwd()}/components/qr`, () => () => <div data-testid='qr' />)
 
-// The component's Apollo hooks: fundBounty resolves with the escrow URI +
-// fee; the bountyStatus poll returns nothing so the view stays on the payment
-// screen (never flips to the success view).
 const mockMutate = jest.fn()
 const mockRefetch = jest.fn()
+let mockPolledData
 jest.mock('@apollo/client/react', () => ({
   useMutation: () => [mockMutate],
-  useQuery: () => ({ data: null, refetch: mockRefetch })
+  useQuery: () => ({ data: mockPolledData, refetch: mockRefetch })
 }))
 
 jest.mock('next/router', () => ({
@@ -38,6 +36,7 @@ jest.mock('next/router', () => ({
 const B58 = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz123456789'
 const ADDRESS = '5' + B58.repeat(2).slice(0, 94)
 const URI_WITH_TOTAL = `monero:${ADDRESS}?tx_amount=0.012`
+const PAYMENT_ID = '1234567890abcdef'
 
 // 0.01 XMR bounty + 0.002 XMR escrow fee (feePiconeros 2e9), as a real
 // fundBounty response would deliver for a floor-amount bounty.
@@ -71,13 +70,28 @@ afterAll(() => {
 
 afterEach(async () => {
   await act(async () => { root.render(null) })
+  jest.useRealTimers()
   jest.clearAllMocks()
+  mockPolledData = undefined
 })
 
-async function renderView () {
+async function renderView (funding = {}) {
   mockMutate.mockResolvedValue({
-    data: { fundBounty: { uri: URI_WITH_TOTAL, feePiconeros: FEE_PICONEROS } }
+    data: {
+      fundBounty: {
+        paymentId: PAYMENT_ID,
+        uri: URI_WITH_TOTAL,
+        feePiconeros: FEE_PICONEROS,
+        receivedPiconeros: 0n,
+        expectedPiconeros: 12_000_000_000n,
+        ...funding
+      }
+    }
   })
+  await renderModal()
+}
+
+async function renderModal () {
   await act(async () => {
     root.render(
       <BountyFundingView postId='5227' amountPiconeros={BOUNTY_PICONEROS} onClose={jest.fn()} />
@@ -106,5 +120,71 @@ describe('BountyFundingView payable amount', () => {
     expect(copies.length).toBe(2)
     expect(copies[0].getAttribute('data-value')).toBe('0.012')
     expect(copies[1].getAttribute('data-value')).toBe(ADDRESS)
+  })
+
+  test('shows the remaining amount in both the instructions and copyable field', async () => {
+    await renderView({
+      uri: `monero:${ADDRESS}?tx_amount=0.007`,
+      receivedPiconeros: 5_000_000_000n
+    })
+
+    expect(container.textContent).toContain('Scan to send 7 mXMR (0.007 XMR)')
+    expect(amountInput().getAttribute('value')).toBe('0.007')
+    expect(copyButtons()[0].getAttribute('data-value')).toBe('0.007')
+  })
+
+  test('a detected payment covering the quote keeps polling without showing payment controls', async () => {
+    jest.useFakeTimers()
+    mockRefetch.mockResolvedValue({})
+    await renderView({ uri: null, receivedPiconeros: 12_000_000_000n })
+
+    expect(container.textContent).toContain('Awaiting confirmation')
+    expect(container.querySelector('[data-testid="qr"]')).toBeNull()
+    expect(container.querySelector('a[href^="monero:"]')).toBeNull()
+    expect(copyButtons()).toHaveLength(0)
+
+    await act(async () => { jest.advanceTimersByTime(5000) })
+    expect(mockRefetch).toHaveBeenCalledTimes(1)
+  })
+
+  test('a downward receipt correction restores payment controls for the same attempt', async () => {
+    await renderView({ uri: null, receivedPiconeros: 12_000_000_000n })
+    expect(container.textContent).toContain('Awaiting confirmation')
+
+    mockPolledData = {
+      item: {
+        bountyStatus: 'PENDING_FUNDING',
+        bountyFundingQuote: {
+          uri: `monero:${ADDRESS}?tx_amount=0.002`,
+          feePiconeros: FEE_PICONEROS,
+          receivedPiconeros: 10_000_000_000n,
+          expectedPiconeros: 12_000_000_000n
+        }
+      }
+    }
+    await renderModal()
+
+    expect(container.textContent).toContain('Scan to send 2 mXMR (0.002 XMR)')
+    expect(amountInput().getAttribute('value')).toBe('0.002')
+    expect(copyButtons()[1].getAttribute('data-value')).toBe(ADDRESS)
+    expect(mockMutate).toHaveBeenCalledTimes(1)
+  })
+
+  test('a missing quote stops polling while the item is still PENDING_FUNDING', async () => {
+    jest.useFakeTimers()
+    mockRefetch.mockResolvedValue({})
+    await renderView({ uri: null, receivedPiconeros: 12_000_000_000n })
+    await act(async () => { jest.advanceTimersByTime(5000) })
+
+    mockPolledData = { item: { bountyStatus: 'PENDING_FUNDING', bountyFundingQuote: null } }
+    await renderModal()
+    expect(container.textContent).toContain('Funding attempt expired')
+
+    // A skipped query may stop returning data; the modal must stay terminal.
+    mockPolledData = undefined
+    await renderModal()
+    await act(async () => { jest.advanceTimersByTime(10000) })
+    expect(container.textContent).toContain('Funding attempt expired')
+    expect(mockRefetch).toHaveBeenCalledTimes(1)
   })
 })

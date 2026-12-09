@@ -79,8 +79,9 @@ export function usePostFormShared ({ item, subs, mutation, schemaFn, storageKeyP
   const storageKeyPrefix = (item || draftId) ? undefined : prefix
 
   // publish cleanup: once the post is DURABLE, delete the draft (fire-and-
-  // forget) and strip ?draft — that flips PostForm's remount key, so staying
-  // on /post lands on a clean empty form.
+  // forget). Stripping ?draft happens at submit instead (onSuccessWrapped),
+  // while still on /post: a fee-paid callback can fire after the author has
+  // moved to the post page, where a query-only replace has no route to apply to.
   //
   // H2 (2026-09-26 review): a fee-gated submit only creates a PENDING_FEE
   // item behind a QR — onSuccessfulSubmit fires THEN, but the draft is the
@@ -118,7 +119,6 @@ export function usePostFormShared ({ item, subs, mutation, schemaFn, storageKeyP
         cache.gc()
       }
     }).catch(() => {})
-    router.replace({ query: { ...router.query, draft: undefined } }, undefined, { shallow: true })
   }
 
   const onSuccessWrapped = async (data, ...rest) => {
@@ -143,8 +143,11 @@ export function usePostFormShared ({ item, subs, mutation, schemaFn, storageKeyP
         // free publish: the post is durable the moment the mutation resolves,
         // and no fee modal ever shows to fire onPostingFeePaid — delete now
         // (regression, 2026-09-26: item 380119 / draft 139 orphaned the draft
-        // and its upload pins because only the fee path deleted)
+        // and its upload pins because only the fee path deleted). Stripping
+        // ?draft flips PostForm's remount key, so staying on /post lands on a
+        // clean empty form.
         deletePublishedDraft()
+        router.replace({ query: { ...router.query, draft: undefined } }, undefined, { shallow: true })
       }
     }
     return onSuccessfulSubmit?.(data, ...rest)

@@ -14,7 +14,8 @@ export default gql`
   }
 
   type BountyFunding {
-    uri: String!
+    "Null when no additional payment is due."
+    uri: String
     integratedAddress: String!
     paymentId: String!
     feePiconeros: BigInt!
@@ -24,6 +25,8 @@ export default gql`
 
   extend type Item {
     bountyStatus: BountyStatus!
+    "Author-only quote for an existing funding attempt; never creates an invoice."
+    bountyFundingQuote(paymentId: String!): BountyFunding
     bountyPiconeros: BigInt!
     bountyAwardedAt: Date
     bountyWinnerCommentId: Int

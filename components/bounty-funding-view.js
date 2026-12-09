@@ -5,11 +5,11 @@ import Button from 'react-bootstrap/Button'
 import MoneroPaymentView from './monero-payment-view'
 import PaymentSuccessView from './payment-success-view'
 import { useRouter } from 'next/router'
-import { piconerosToMXmr, underpayHint } from '@/lib/format'
+import { moneroUriAmountPiconeros, piconerosToMXmr, underpayHint } from '@/lib/format'
 import { bountyFundingDescription } from '@/lib/bounty'
 import { FUND_BOUNTY_MUTATION } from '@/fragments/payIn'
 
-// Poll the item's bountyStatus while the funding view is open. Apollo's own
+// Poll the status and quote for the same attempt while the view is open. Apollo's own
 // pollInterval cannot be relied on to survive React 19 StrictMode's
 // double-mount (the remount reuses the cached ObservableQuery and never
 // restarts the timer), so this uses a plain setInterval + refetch, exactly like
@@ -17,32 +17,35 @@ import { FUND_BOUNTY_MUTATION } from '@/fragments/payIn'
 const FUND_POLL_MS = 5000
 
 const ITEM_BOUNTY_STATUS = gql`
-  query ItemBountyStatus($id: ID!) {
+  query ItemBountyStatus($id: ID!, $paymentId: String!) {
     item(id: $id) {
       id
       bountyStatus
+      bountyFundingQuote(paymentId: $paymentId) {
+        uri
+        feePiconeros
+        receivedPiconeros
+        expectedPiconeros
+      }
     }
   }`
 
 // Post-create funding payment: calls fundBounty(postId)
-// for the escrow integrated address + monero: URI, shows the payment view with
-// the platform fee line, and polls bountyStatus until the funding confirms
-// (FUNDED), then shows a success view and navigates to the post.
+// for the escrow integrated address + monero: URI and shows the payment view
+// with the platform fee line. Polls the attempt until it is FUNDED (success
+// view, then navigates to the post) or ended (poll stops, payment view hidden).
 export default function BountyFundingView ({ postId, amountPiconeros, onClose }) {
   const router = useRouter()
   const [fund] = useMutation(FUND_BOUNTY_MUTATION)
-  const [uri, setUri] = useState(null)
-  const [feePiconeros, setFeePiconeros] = useState(null)
-  const [receivedPiconeros, setReceivedPiconeros] = useState(null)
-  const [expectedPiconeros, setExpectedPiconeros] = useState(null)
+  const [initialQuote, setInitialQuote] = useState(null)
   const [error, setError] = useState(null)
   const [submitting, setSubmitting] = useState(false)
-  const [funded, setFunded] = useState(false)
+  const [terminalStatus, setTerminalStatus] = useState(null)
+  const watching = !!initialQuote && !terminalStatus
   // StrictMode double-mount guard: fundBounty flips the item to
   // PENDING_FUNDING, so a second call would error even though the first
   // succeeded — mint the funding exactly once per view.
   const startedRef = useRef(false)
-  const fundedRef = useRef(false)
 
   const run = useCallback(async () => {
     setError(null)
@@ -50,13 +53,15 @@ export default function BountyFundingView ({ postId, amountPiconeros, onClose })
     try {
       const res = await fund({ variables: { postId: String(postId) } })
       const funding = res?.data?.fundBounty
-      if (!funding?.uri) {
-        throw new Error('funding did not return a payment URI')
+      const receivedPiconeros = BigInt(funding?.receivedPiconeros ?? 0)
+      const expectedPiconeros = BigInt(funding?.expectedPiconeros ?? 0)
+      const awaitingConfirmation = expectedPiconeros > 0n && receivedPiconeros >= expectedPiconeros
+      const uri = awaitingConfirmation ? null : funding?.uri
+      const duePiconeros = moneroUriAmountPiconeros(uri)
+      if (!funding?.paymentId || (!awaitingConfirmation && (duePiconeros == null || duePiconeros <= 0n))) {
+        throw new Error('funding did not return a payable amount')
       }
-      setUri(funding.uri)
-      setFeePiconeros(funding.feePiconeros)
-      setReceivedPiconeros(BigInt(funding.receivedPiconeros ?? 0))
-      setExpectedPiconeros(BigInt(funding.expectedPiconeros ?? 0))
+      setInitialQuote({ ...funding, uri })
     } catch (error) {
       setError(error.message || 'failed to fund bounty')
     } finally {
@@ -71,33 +76,46 @@ export default function BountyFundingView ({ postId, amountPiconeros, onClose })
   }, [run])
 
   const { data, refetch } = useQuery(ITEM_BOUNTY_STATUS, {
-    variables: { id: String(postId) },
-    skip: !uri || funded
+    variables: { id: String(postId), paymentId: initialQuote?.paymentId },
+    fetchPolicy: 'network-only',
+    skip: !watching
   })
   const status = data?.item?.bountyStatus
+  const polledQuote = data?.item?.bountyFundingQuote
+  // The server quotes nothing once the item leaves PENDING_FUNDING, so a null
+  // quote covers expiry; a null item means the post is gone.
+  const attemptEnded = polledQuote === null || data?.item === null
+  const outcome = terminalStatus ?? (status === 'FUNDED' ? 'FUNDED' : attemptEnded ? 'EXPIRED' : null)
 
   useEffect(() => {
-    if (funded || status !== 'FUNDED') return
-    if (fundedRef.current) return
-    fundedRef.current = true
-    setFunded(true)
-  }, [status, funded])
+    if (watching && outcome) setTerminalStatus(outcome)
+  }, [watching, outcome])
 
   useEffect(() => {
-    if (!uri || funded) return
+    if (!watching) return
     const timer = setInterval(() => {
       refetch().catch(() => {})
     }, FUND_POLL_MS)
     return () => clearInterval(timer)
-  }, [uri, funded, refetch])
+  }, [watching, refetch])
 
-  if (funded) {
+  if (outcome === 'FUNDED') {
     return (
       <PaymentSuccessView
         title='Payment detected — your bounty is funded!'
         autoCloseMs={1500}
         onAutoClose={() => router.push(`/items/${postId}`)}
       />
+    )
+  }
+
+  if (outcome === 'EXPIRED') {
+    return (
+      <div className='d-flex flex-column align-items-center'>
+        <h6>Funding attempt expired</h6>
+        <p className='text-muted text-center'>This payment quote is no longer active. Return to the bounty to check its status.</p>
+        <Button variant='secondary' onClick={onClose}>close</Button>
+      </div>
     )
   }
 
@@ -114,7 +132,7 @@ export default function BountyFundingView ({ postId, amountPiconeros, onClose })
     )
   }
 
-  if (!uri || !feePiconeros) {
+  if (!initialQuote) {
     return (
       <div className='d-flex flex-column align-items-center'>
         <h6>fund bounty</h6>
@@ -124,16 +142,30 @@ export default function BountyFundingView ({ postId, amountPiconeros, onClose })
     )
   }
 
+  const { uri, feePiconeros, receivedPiconeros, expectedPiconeros } = polledQuote ?? initialQuote
+  if (!uri) {
+    return (
+      <div className='d-flex flex-column align-items-center'>
+        <h6>Awaiting confirmation</h6>
+        <p className='text-muted text-center'>Your funding payment was detected. No further payment is needed right now.</p>
+        <Button variant='secondary' onClick={onClose}>close</Button>
+      </div>
+    )
+  }
+
+  const duePiconeros = moneroUriAmountPiconeros(uri)
+  const hint = underpayHint(BigInt(receivedPiconeros ?? 0), BigInt(expectedPiconeros ?? 0))
   return (
     <div className='p-3'>
       <MoneroPaymentView
         moneroUri={uri}
+        amountPiconeros={duePiconeros}
         heading='Fund this bounty'
-        description={bountyFundingDescription(amountPiconeros, feePiconeros)}
+        description={bountyFundingDescription(amountPiconeros, feePiconeros, duePiconeros)}
       >
-        {receivedPiconeros != null && expectedPiconeros != null && underpayHint(receivedPiconeros, expectedPiconeros) &&
+        {hint &&
           <p className='text-warning text-center mt-3'>
-            <small>{underpayHint(receivedPiconeros, expectedPiconeros)}</small>
+            <small>{hint}</small>
           </p>}
         <p className='text-muted text-center mt-3'>
           <small>

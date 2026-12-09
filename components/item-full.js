@@ -37,6 +37,7 @@ import useCommentsView from './use-comments-view'
 import useCallbackRef from './use-callback-ref'
 import MoneroWallPanel from './monero-wall'
 import MoneroWallRating from './monero-wall-rating'
+import PendingFeeBanner from './pending-fee-banner'
 import { LockedReply, LockedComments } from './locked-comments'
 import { AmaAnswers, AmaStatusBar, AmaViewTabs, useAmaView } from './ama'
 
@@ -236,6 +237,7 @@ export default function ItemFull ({ item, fetchMoreComments, bio, rank, ...props
         : <div />}
       <RootProvider root={item.root || item}>
         <CarouselProvider key={item.id}>
+          <PendingFeeBanner item={item} />
           {item.parentId
             ? <Comment topLevel item={item} replyOpen includeParent noComments {...props} />
             : (

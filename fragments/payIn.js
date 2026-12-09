@@ -7,6 +7,19 @@ import { INVITE_FIELDS } from './invites'
 const HASH_HMAC_INPUT_1 = '$hash: String, $hmac: String'
 const HASH_HMAC_INPUT_2 = 'hash: $hash, hmac: $hmac'
 
+// Polled by the posting-fee modal and the pending-fee banner while a fee is
+// pending. For the same item, a result from either poll lands in the same
+// cache entry, so both show the same answer, but each still sends its own
+// request: two polls merge only when their requests overlap in flight.
+export const ITEM_FEE_STATUS = gql`
+  query ItemFeeStatus($id: ID!) {
+    item(id: $id) { id feeStatus feeReceivedPiconeros feeTopUpUri deletedAt }
+  }
+`
+
+// One interval for both pollers of ITEM_FEE_STATUS, so any change applies to both.
+export const ITEM_FEE_POLL_MS = 10_000
+
 export const PAY_IN_LINK_FIELDS = gql`
   fragment PayInLinkFields on PayIn {
     id

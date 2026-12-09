@@ -1,5 +1,4 @@
 import Link from 'next/link'
-import { gql } from '@apollo/client'
 import { useQuery } from '@apollo/client/react'
 import { useEffect, useRef } from 'react'
 import { useMe } from './me'
@@ -8,25 +7,18 @@ import { moneroUriAmountPiconeros, piconerosToMXmrDual, underpayHint } from '@/l
 import { postingFeeModalPhase } from '@/lib/pay-in'
 import MoneroPaymentView from './monero-payment-view'
 import { REQUIRED_CONFIRMATIONS } from '@/lib/constants'
+import { ITEM_FEE_POLL_MS, ITEM_FEE_STATUS } from '@/fragments/payIn'
 
-const POSTING_FEE_POLL_MS = 10_000
-
-const ITEM_FEE_STATUS = `
-  query ItemFeeStatus($id: ID!) {
-    item(id: $id) { id feeStatus feeReceivedPiconeros feeTopUpUri }
-  }
-`
-
-export default function PostingFeeModal ({ moneroUri, itemId, onPaid }) {
+export default function PostingFeeModal ({ moneroUri, itemId, onPaid, onClose }) {
   const { me } = useMe()
   const animate = useAnimation()
   const expectedPiconeros = moneroUriAmountPiconeros(moneroUri) ??
     (me?.privates?.postingFeePiconeros ? BigInt(me.privates.postingFeePiconeros) : 0n)
 
-  const { data } = useQuery(gql(ITEM_FEE_STATUS), {
+  const { data } = useQuery(ITEM_FEE_STATUS, {
     variables: { id: String(itemId) },
     skip: !itemId,
-    pollInterval: itemId ? POSTING_FEE_POLL_MS : 0
+    pollInterval: itemId ? ITEM_FEE_POLL_MS : 0
   })
 
   const received = BigInt(data?.item?.feeReceivedPiconeros ?? 0)
@@ -60,8 +52,9 @@ export default function PostingFeeModal ({ moneroUri, itemId, onPaid }) {
   if (phase === 'paid') {
     return (
       <div className='d-flex flex-column align-items-center text-center'>
-        <h6>Payment detected — your post is live!</h6>
-        <Link href={`/items/${itemId}`} className='fw-bold text-decoration-underline'>
+        <h6>Posting fee received</h6>
+        {/* the modal persists across navigation, so following the link must close it */}
+        <Link href={`/items/${itemId}`} onClick={() => onClose?.()} className='fw-bold text-decoration-underline'>
           view post
         </Link>
         <p className='text-muted mt-2'>
@@ -81,8 +74,8 @@ export default function PostingFeeModal ({ moneroUri, itemId, onPaid }) {
         <h6>Payment detected — waiting for confirmation</h6>
         <p className='text-muted mt-2'>
           <small>
-            {piconerosToMXmrDual(expectedPiconeros)} received. Your post goes live
-            once the payment is confirmed on-chain (about {REQUIRED_CONFIRMATIONS} blocks).
+            {piconerosToMXmrDual(expectedPiconeros)} received. The posting fee clears once mined
+            payments cover the full amount. The next block usually takes about 2 minutes.
           </small>
         </p>
       </div>
@@ -94,7 +87,7 @@ export default function PostingFeeModal ({ moneroUri, itemId, onPaid }) {
       moneroUri={displayUri}
       amountPiconeros={displayPiconeros}
       heading='Pay the posting fee'
-      description={`Scan to send ${piconerosToMXmrDual(displayPiconeros)} to the platform rewards wallet. Your post goes live once the fee is detected on-chain.`}
+      description={`Scan to send ${piconerosToMXmrDual(displayPiconeros)} to the platform rewards wallet.`}
     >
       {hint &&
         <p className='text-warning text-center mt-3'>
@@ -106,9 +99,7 @@ export default function PostingFeeModal ({ moneroUri, itemId, onPaid }) {
         </small>
       </p>
       <p className='text-muted text-center mt-3'>
-        <small>
-          Posts stay hidden until the fee lands — detection takes about one block.
-        </small>
+        <small>The posting fee clears once mined payments cover the full amount.</small>
       </p>
     </MoneroPaymentView>
   )

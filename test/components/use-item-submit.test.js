@@ -109,12 +109,12 @@ function Harness ({ item, navigateOnSubmit }) {
   return null
 }
 
-async function submit ({ item, navigateOnSubmit }) {
+async function submit ({ item, navigateOnSubmit, values = { text: 'edited with a big video' } }) {
   await act(async () => {
     root.render(<Harness item={item} navigateOnSubmit={navigateOnSubmit} />)
   })
   await act(async () => {
-    await submitRef({ text: 'edited with a big video' }, { resetForm: jest.fn() })
+    await submitRef(values, { resetForm: jest.fn() })
   })
 }
 
@@ -153,6 +153,34 @@ describe('useItemSubmit fee modal selection', () => {
     const element = openedModal()
     expect(element.type).toBe(PostingFeeModal)
     expect(element.props.itemId).toBe(99)
+  })
+
+  test('a new post with a posting fee moves to its page under the modal; an untitled create stays put', async () => {
+    mockMutate.mockResolvedValue({ data: { upsertComment: payInResponse(17654) } })
+    // feed-redirecting forms (default) and in-place ones (bounty create) alike
+    for (const navigateOnSubmit of [undefined, false]) {
+      mockShowModal.mockClear()
+      mockRouterPush.mockClear()
+      await submit({ item: undefined, navigateOnSubmit, values: { title: 'a post', text: 'body' } })
+      expect(openedModal().type).toBe(PostingFeeModal)
+      expect(mockRouterPush).toHaveBeenCalledWith('/items/99')
+    }
+
+    mockShowModal.mockClear()
+    mockRouterPush.mockClear()
+    await submit({ item: undefined, navigateOnSubmit: false, values: { text: 'a reply' } })
+    expect(openedModal().type).toBe(PostingFeeModal)
+    expect(mockRouterPush).not.toHaveBeenCalled()
+  })
+
+  test('a logged-out create with a posting fee stays put', async () => {
+    mockMe = null
+    mockMutate.mockResolvedValue({ data: { upsertComment: payInResponse(17655) } })
+    await submit({ item: undefined, values: { title: 'a post', text: 'body' } })
+
+    expect(openedModal().type).toBe(PostingFeeModal)
+    // logged-out authors can't read their own pending item, so they never navigate to it
+    expect(mockRouterPush).not.toHaveBeenCalled()
   })
 
   test('a submit with no fee navigates and opens no modal', async () => {

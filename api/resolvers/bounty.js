@@ -6,6 +6,7 @@ import { bountyFeePiconeros } from '../monero/bounties'
 import { GqlAuthenticationError, GqlInputError } from '@/lib/error'
 import { alert } from '@/lib/alert'
 import { REQUIRED_CONFIRMATIONS, BOUNTY_MIN_PICONEROS } from '@/lib/constants'
+import { isPendingFeeItem } from '@/lib/pay-in'
 
 // Bounty funding: `fundBounty(postId)` mints a per-bounty
 // integrated address on the BOUNTY ESCROW wallet carrying a "bn:" payment id,
@@ -24,13 +25,29 @@ async function getBountyEscrowAccount (models) {
   return models.moneroAccount.findFirst({ where: { label: 'bounty_escrow', network: net }, orderBy: { id: 'asc' } })
 }
 
+// Quote only the remainder. A detected payment covering the quote needs
+// confirmation, not another transfer.
+function buildFundingInfo ({ item, config, address }, paymentId, receivedPiconeros = 0n) {
+  const { integratedAddress } = makeIntegratedAddress(address, paymentId)
+  const feePiconeros = bountyFeePiconeros(item.bountyPiconeros, config)
+  const expectedPiconeros = item.bountyPiconeros + feePiconeros
+  const remaining = expectedPiconeros - receivedPiconeros
+  const uri = remaining > 0n
+    ? buildMoneroUri(
+      [{ address: integratedAddress, amount: remaining }],
+      { description: `bounty on "${item.title ?? ''}" via StasherNews` }
+    )
+    : null
+  return { integratedAddress, paymentId, uri, feePiconeros, receivedPiconeros, expectedPiconeros }
+}
+
 // Core funding logic (testable without GraphQL context). The payer MUST have a
 // registered wallet: reclaim attribution repays the funding to the
 // wallet owner, so an unattributed funding could not be reclaimed.
 export async function initiateBountyFundingCore ({ postId, models, monero, me }) {
   const id = Number(postId)
   const item = await models.item.findUnique({ where: { id } })
-  if (!item) throw new GqlInputError('post not found')
+  if (!item || item.deletedAt) throw new GqlInputError('post not found')
   // Only the bounty author may fund it: the payment lands in escrow and every
   // disposition pays the AUTHOR, so a stranger's funding could never be
   // recovered — and a second funder's CONFIRMED would overwrite
@@ -40,6 +57,7 @@ export async function initiateBountyFundingCore ({ postId, models, monero, me })
     throw new GqlInputError('bounty is already funded or being funded')
   }
   if (!me) throw new GqlAuthenticationError()
+  if (isPendingFeeItem(item)) throw new GqlInputError('pay the posting fee first')
 
   const config = await models.platformFeeConfig.findUnique({ where: { id: 1 } })
   if (!config) throw new GqlInputError('fee config not initialized')
@@ -52,10 +70,11 @@ export async function initiateBountyFundingCore ({ postId, models, monero, me })
 
   const payer = await models.moneroAccount.findFirst({ where: { ownerUserId: me.id } })
   if (!payer) throw new GqlInputError('you must attach a wallet to fund a bounty')
+  const quoteTerms = { item, config, address: escrow.address }
 
   // Re-entry: the user closed the funding view before paying and is coming back
-  // via the post page. Two payment-resume cases, both returning the SAME
-  // integrated address / payment id / URI the first mint produced (a fresh pid
+  // via the post page. Both resume cases reuse the original integrated
+  // address and payment id (a fresh pid
   // would strand the first webhook on a payment id nobody will ever fund). No
   // new pid map, ObservedBounty, or webhook is created in either case.
   //   1. A LIVE (unconsumed, unexpired) BountyPidMap for this post + payer —
@@ -73,33 +92,17 @@ export async function initiateBountyFundingCore ({ postId, models, monero, me })
   // Only when neither a live pid map nor a DETECTED observation exists (truly
   // stale: 24h pid expiry with no payment) does the branch fall through to the
   // fresh-initiation path below; the item stays PENDING_FUNDING either way.
-  // Quotes the funding URI. When a partial payment is already in flight
-  // (receivedPiconeros > 0), quote only the REMAINDER so a top-up completes
-  // the funding instead of overfunding the escrow. Also reports
-  // received/expected so the client can render the underpayment hint.
-  const buildFundingInfo = (paymentId, receivedPiconeros = 0n) => {
-    const { integratedAddress } = makeIntegratedAddress(escrow.address, paymentId)
-    const feePiconeros = bountyFeePiconeros(item.bountyPiconeros, config)
-    const expectedPiconeros = item.bountyPiconeros + feePiconeros
-    const remaining = expectedPiconeros - receivedPiconeros
-    const amount = remaining > 0n ? remaining : expectedPiconeros
-    const uri = buildMoneroUri(
-      [{ address: integratedAddress, amount }],
-      { description: `bounty on "${item.title ?? ''}" via StasherNews` }
-    )
-    return { integratedAddress, paymentId, uri, feePiconeros, receivedPiconeros, expectedPiconeros }
-  }
   if (item.bountyStatus === 'PENDING_FUNDING') {
     const live = await models.bountyPidMap.findFirst({
       where: { postId: id, userId: me.id, consumedAt: null, expiresAt: { gt: new Date() } }
     })
-    if (live) return buildFundingInfo(live.paymentId)
+    if (live) return buildFundingInfo(quoteTerms, live.paymentId)
 
     const inflight = await models.observedBounty.findFirst({
       where: { postId: id, payerId: me.id, state: 'DETECTED' },
       orderBy: { id: 'desc' }
     })
-    if (inflight) return buildFundingInfo(inflight.paymentId, inflight.piconeros)
+    if (inflight) return buildFundingInfo(quoteTerms, inflight.paymentId, inflight.piconeros)
   }
 
   // (BountyPidMap.nonce is a signed Postgres int8: the right shift keeps the
@@ -140,7 +143,7 @@ export async function initiateBountyFundingCore ({ postId, models, monero, me })
     })
   })
 
-  return buildFundingInfo(paymentId)
+  return buildFundingInfo(quoteTerms, paymentId)
 }
 
 async function assertBountyStatus (models, itemId, expected, label) {
@@ -279,6 +282,29 @@ export default {
     }
   },
   Item: {
+    bountyFundingQuote: async (item, { paymentId }, { models, me }) => {
+      if (!me || me.id !== item.userId || item.deletedAt || isPendingFeeItem(item) || item.bountyStatus !== 'PENDING_FUNDING') return null
+
+      const map = await models.bountyPidMap.findUnique({ where: { paymentId } })
+      if (map?.postId !== item.id || map.userId !== me.id) return null
+
+      const attempt = await models.observedBounty.findFirst({
+        where: { postId: item.id, payerId: me.id, paymentId },
+        include: { recipientAccount: { select: { address: true } } }
+      })
+      if (!attempt) return null
+      const unpaid = attempt.state === 'PENDING' && !map.consumedAt && map.expiresAt > new Date()
+      // The parent item read may have raced settlement. Keep the QR hidden
+      // until the next status read observes FUNDED.
+      const confirmed = attempt.state === 'CONFIRMED'
+      if (!unpaid && attempt.state !== 'DETECTED' && !confirmed) return null
+
+      const config = await models.platformFeeConfig.findUnique({ where: { id: 1 } })
+      if (!config) throw new GqlInputError('fee config not initialized')
+      const quote = buildFundingInfo({ item, config, address: attempt.recipientAccount.address }, paymentId, unpaid ? 0n : attempt.piconeros)
+      return confirmed ? { ...quote, uri: null } : quote
+    },
+
     // Award indication: one join per bounty post (post pages only —
     // the fragment places this field on the post, never on feed items).
     bountyWinnerName: async (item, args, { models }) => {

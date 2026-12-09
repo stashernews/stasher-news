@@ -360,7 +360,7 @@ A bounty is a post that puts a reward of XMR on solving a problem or completing 
 
 ### How do I fund a bounty?
 
-When you create a bounty, you set an amount of at least 10 mXMR. To fund it, you pay the monero: URI shown after posting, an integrated address on the platform's dedicated bounty escrow wallet, including the platform fee (the greater of 10 mXMR or 1% of the bounty, capped at 20% of the bounty) in the same payment. The bounty is only visible to you until the funding payment confirms on-chain.
+When you create a bounty, you set an amount of at least 10 mXMR. If the post carries a posting fee, that fee has to clear before the bounty can be funded. To fund it, you pay the monero: URI shown after posting, an integrated address on the platform's dedicated bounty escrow wallet, including the platform fee (the greater of 10 mXMR or 1% of the bounty, capped at 20% of the bounty) in the same payment. The bounty is only visible to you until the funding payment confirms on-chain.
 
 ---
 
