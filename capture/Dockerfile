@@ -28,11 +28,24 @@ ADD https://deb.debian.org/debian/pool/main/f/fonts-noto-color-emoji/fonts-noto-
 RUN dpkg -i fonts-noto-color-emoji.deb
 # images >= v22 dropped the google-chrome-stable apt package; Chrome-for-Testing
 # lives in the pptruser cache. capture/index.js launches 'google-chrome-stable',
-# so bridge it with a symlink (glob re-resolves at every image bump rebuild).
-# Fail closed on a missing browser or an unfixed version (CVE-2026-134401).
-RUN ln -s /home/pptruser/.cache/puppeteer/chrome/linux-*/chrome-linux64/chrome /usr/local/bin/google-chrome-stable \
-    && version="$(google-chrome-stable --version | grep -oE '[0-9]+(\.[0-9]+){3}')" \
-    && test -n "$version" \
-    && test "$(printf '%s\n%s\n' 158.0.8127.88 "$version" | sort -V | head -n1)" = 158.0.8127.88
+# so bridge it with a symlink.
+# Chrome stable 159.0.8154.59 (CfT stable channel, 2026-12-08) is newer than
+# the build the base image ships (158.0.8127.88), so install the current
+# stable CfT build explicitly. Drop this block and bump FROM once a released
+# puppeteer image pins >= 159.0.8154.59. The build fails unless the archive
+# hashes to CHROME_SHA256 and the installed browser reports exactly
+# CHROME_VERSION. Only the defaults are known to include the CVE-2026-134401
+# fix: a matching pair of --build-arg overrides builds whatever they name.
+ARG CHROME_VERSION=159.0.8154.59
+ARG CHROME_SHA256=90a50ae501264dcba9ebacf3986475a8ca4fc42c455d06e431da85bea4cca423
+RUN curl -fsSL -o /tmp/cft.zip "https://storage.googleapis.com/chrome-for-testing-public/${CHROME_VERSION}/linux64/chrome-linux64.zip" \
+    && echo "${CHROME_SHA256}  /tmp/cft.zip" | sha256sum -c - \
+    && rm -rf /home/pptruser/.cache/puppeteer/chrome \
+    && mkdir -p "/home/pptruser/.cache/puppeteer/chrome/linux-${CHROME_VERSION}" \
+    && unzip -q /tmp/cft.zip -d "/home/pptruser/.cache/puppeteer/chrome/linux-${CHROME_VERSION}" \
+    && rm /tmp/cft.zip \
+    && chown -R pptruser:pptruser /home/pptruser/.cache/puppeteer \
+    && ln -sf "/home/pptruser/.cache/puppeteer/chrome/linux-${CHROME_VERSION}/chrome-linux64/chrome" /usr/local/bin/google-chrome-stable \
+    && test "${CHROME_VERSION}" = "$(google-chrome-stable --version | grep -oE '[0-9]+(\.[0-9]+){3}')"
 CMD [ "node", "index.js" ]
 USER pptruser
