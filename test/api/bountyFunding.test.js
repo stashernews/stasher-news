@@ -16,7 +16,7 @@
 // test/api/resolvers/monero.test.js.
 
 import { PrismaClient } from '@prisma/client'
-import { initiateBountyFundingCore, bookedBountyFeePiconeros } from '@/api/resolvers/bounty'
+import bountyResolvers, { initiateBountyFundingCore, bookedBountyFeePiconeros } from '@/api/resolvers/bounty'
 import { driveBountyFunding, recordBountyReceipt, bountyExpectedPiconeros, handleWebhook } from '@/pages/api/monero/webhook'
 import { updateItem } from '@/api/resolvers/item'
 import { REQUIRED_CONFIRMATIONS } from '@/lib/constants'
@@ -95,9 +95,9 @@ async function createUser () {
   return id
 }
 
-async function createPost (userId, { bountyPiconeros = 1_000_000_000_000n, bountyStatus = 'UNFUNDED' } = {}) {
+async function createPost (userId, { bountyPiconeros = 1_000_000_000_000n, bountyStatus = 'UNFUNDED', feeStatus, deletedAt } = {}) {
   const item = await prisma.item.create({
-    data: { userId, title: 'test bounty post', status: 'ACTIVE', bountyPiconeros, bountyStatus }
+    data: { userId, title: 'test bounty post', status: 'ACTIVE', bountyPiconeros, bountyStatus, feeStatus, deletedAt }
   })
   created.items.push(item.id)
   return item
@@ -153,10 +153,10 @@ function makeMockLws () {
   return { addWebhook: jest.fn().mockResolvedValue({ event_id: 'e1' }) }
 }
 
-test('initiateBountyFundingCore mints the integrated address, registers the webhook, and leaves a PENDING ObservedBounty', async () => {
+test.each(['FEE_NOT_REQUIRED', 'FEE_PAID'])('initiates bounty funding when the posting fee is %s', async feeStatus => {
   await ensureFeeConfig()
   const userId = await createUser()
-  const item = await createPost(userId)
+  const item = await createPost(userId, { feeStatus })
   const escrow = await seedEscrow()
   await seedPayer(userId)
   const monero = makeMockLws()
@@ -202,6 +202,23 @@ test('initiateBountyFundingCore mints the integrated address, registers the webh
 
   const after = await prisma.item.findUnique({ where: { id: item.id } })
   expect(after.bountyStatus).toBe('PENDING_FUNDING')
+})
+
+test.each([
+  ['an unpaid posting fee', { feeStatus: 'PENDING_FEE' }, /pay the posting fee first/i],
+  ['a deleted post', { deletedAt: new Date() }, /post not found/i]
+])('rejects bounty funding for %s before opening escrow', async (_label, fields, error) => {
+  await ensureFeeConfig()
+  const userId = await createUser()
+  const item = await createPost(userId, fields)
+  await seedEscrow()
+  await seedPayer(userId)
+  const monero = makeMockLws()
+
+  await expect(initiateBountyFundingCore({ postId: item.id, models: prisma, monero, me: { id: userId } }))
+    .rejects.toThrow(error)
+  expect(monero.addWebhook).not.toHaveBeenCalled()
+  expect(await prisma.bountyPidMap.count({ where: { postId: item.id } })).toBe(0)
 })
 
 test('driveBountyFunding confirms the funding with the ACTUAL on-chain amount and freezes the fee terms on the Item without booking hot-wallet cash', async () => {
@@ -825,6 +842,69 @@ test('re-entry after a PARTIAL payment quotes the REMAINDER and reports received
   expect(second.uri).toContain('tx_amount=0.41')
   expect(second.receivedPiconeros).toBe(600_000_000_000n)
   expect(second.expectedPiconeros).toBe(1_010_000_000_000n)
+})
+
+test.each(['1010000000000', '1200000000000'])('re-entry after detecting %s piconeros does not quote another payment', async amount => {
+  await ensureFeeConfig()
+  const userId = await createUser()
+  const item = await createPost(userId)
+  await seedEscrow()
+  await seedPayer(userId)
+  const monero = makeMockLws()
+  const fund = () => initiateBountyFundingCore({ postId: item.id, models: prisma, monero, me: { id: userId } })
+
+  const first = await fund()
+  await fire({ payment_id: first.paymentId, confirmations: 0, tx_info: { tx_hash: 'ef'.repeat(32), block: 100, amount } })
+
+  const reopened = await fund()
+  expect(reopened).toMatchObject({
+    paymentId: first.paymentId,
+    uri: null,
+    receivedPiconeros: BigInt(amount),
+    expectedPiconeros: 1_010_000_000_000n
+  })
+  expect(monero.addWebhook).toHaveBeenCalledTimes(1)
+  expect((await prisma.item.findUnique({ where: { id: item.id } })).bountyStatus).toBe('PENDING_FUNDING')
+})
+
+test('reading an existing bounty quote shows the corrected remainder and stops quoting after expiry', async () => {
+  await ensureFeeConfig()
+  const userId = await createUser()
+  const item = await createPost(userId)
+  await seedEscrow()
+  await seedPayer(userId)
+  const monero = makeMockLws()
+  const me = { id: userId }
+  const funding = await initiateBountyFundingCore({ postId: item.id, models: prisma, monero, me })
+  const { paymentId } = funding
+  const quote = async (viewer = me) => bountyResolvers.Item.bountyFundingQuote(
+    await prisma.item.findUnique({ where: { id: item.id } }),
+    { paymentId },
+    { models: prisma, me: viewer }
+  )
+
+  expect(await quote()).toMatchObject({ paymentId, uri: funding.uri })
+  expect(await quote(null)).toBeNull()
+  expect(await quote({ id: await createUser() })).toBeNull()
+
+  const bounty = await prisma.observedBounty.findFirst({ where: { paymentId } })
+  const txHash = 'f7'.repeat(32)
+  await prisma.$transaction(async tx => {
+    await tx.observedBounty.update({ where: { id: bounty.id }, data: { state: 'DETECTED', txHash } })
+    await tx.bountyPidMap.update({ where: { paymentId }, data: { consumedAt: new Date() } })
+    await recordBountyReceipt(tx, bounty, { txHash, piconeros: 1_010_000_000_000n, height: null })
+  })
+  expect(await quote()).toMatchObject({ paymentId, uri: null })
+
+  await prisma.$transaction(tx => recordBountyReceipt(tx, bounty, { txHash, piconeros: 1_000_000_000_000n, height: 100 }))
+  const corrected = await quote()
+  expect(corrected).toMatchObject({ paymentId, integratedAddress: funding.integratedAddress, receivedPiconeros: 1_000_000_000_000n })
+  expect(corrected.uri).toContain('tx_amount=0.01')
+
+  await prisma.observedBounty.update({ where: { id: bounty.id }, data: { state: 'EXPIRED' } })
+  expect(await quote()).toBeNull()
+  expect(await prisma.bountyPidMap.count({ where: { postId: item.id } })).toBe(1)
+  expect(monero.addWebhook).toHaveBeenCalledTimes(1)
 })
 
 // --- disposition fee terms: frozen read, fail-closed on NULL ---

@@ -5,7 +5,7 @@ import Badge from 'react-bootstrap/Badge'
 import Button from 'react-bootstrap/Button'
 import Dropdown from 'react-bootstrap/Dropdown'
 import Countdown from './countdown'
-import { shouldShowItemPaidAt } from '@/lib/pay-in'
+import { isPendingFeeItem, shouldShowItemPaidAt } from '@/lib/pay-in'
 import PendingFeeBadge from './pending-fee-badge'
 import PayPostingFeeButton from './pay-posting-fee-button'
 import BountyFundingView from './bounty-funding-view'
@@ -108,6 +108,8 @@ export default function ItemInfo ({
   // every owned turf this post belongs to gets its own explicit pin action;
   // OPs pin root replies in their post through the legacy mutation
   const isPost = !item.parentId
+  const canFundBounty = full && item.mine && !item.deletedAt && !isPendingFeeItem(item) &&
+    Number(item.bountyPiconeros) > 0 && ['UNFUNDED', 'PENDING_FUNDING'].includes(item.bountyStatus)
   const pinTurfs = isPost ? ownedPinTurfs(item, me) : []
   const myPost = (me && root && Number(me.id) === Number(root.user.id))
   const rootReply = item.path.split('.').length === 2
@@ -223,7 +225,7 @@ export default function ItemInfo ({
         </span>}
       {extraBadges}
       <PayPostingFeeButton item={item} />
-      {full && item.mine && Number(item.bountyPiconeros) > 0 && ['UNFUNDED', 'PENDING_FUNDING'].includes(item.bountyStatus) &&
+      {canFundBounty &&
         <>{' '}
           <Button
             size='sm' variant='outline-success'

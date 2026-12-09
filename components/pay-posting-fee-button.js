@@ -12,7 +12,7 @@ export default function PayPostingFeeButton ({ item }) {
     <>{' '}
       <Button
         size='sm' variant='outline-danger'
-        onClick={() => showModal((onClose) => <PostingFeeModal moneroUri={item.payIn.moneroUri} itemId={item.id} />)}
+        onClick={() => showModal((onClose) => <PostingFeeModal moneroUri={item.payIn.moneroUri} itemId={item.id} onClose={onClose} />)}
       >
         pay the {item.parentId ? 'comment' : 'posting'} fee
       </Button>

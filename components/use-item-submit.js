@@ -99,9 +99,10 @@ export default function useItemSubmit (mutation,
       // and clicking post again mints a duplicate item with a second posting fee.
       //
       // Show the modal regardless of navigateOnSubmit (in-place submits must
-      // still surface the fee); only the redirect is gated on it. persistOnNavigate
-      // was set up for route-based QR persistence; the modal now owns the QR
-      // display, so the early return makes that option inert for fee posts.
+      // still surface the fee). A new post (any titled submission; comments and
+      // bios have no title) then moves to its own page underneath the modal, so
+      // closing the modal lands the author on the pending post instead of the
+      // spent form. Edits keep UploadFeeModal's own redirect.
       //
       // Which modal: a create is gated by Item.feeStatus (flips to FEE_PAID when
       // the posting fee is observed), so PostingFeeModal tracks it. An EDIT's
@@ -113,7 +114,7 @@ export default function useItemSubmit (mutation,
         showModal(onClose => item
           ? <UploadFeeModal moneroUri={response.moneroUri} payInId={response.id} itemId={navigateOnSubmit ? item.id : undefined} onClose={onClose} />
           : <PostingFeeModal
-              moneroUri={response.moneroUri} itemId={postId}
+              moneroUri={response.moneroUri} itemId={postId} onClose={onClose}
               // H2: fee-paid (not submit) is the moment the publish is durable,
               // so that's when the caller's draft cleanup may run
               onPaid={() => onPostingFeePaid?.(data)}
@@ -124,6 +125,11 @@ export default function useItemSubmit (mutation,
         // routeChangeStart closes non-persistent modals, stranding the
         // PENDING_FEE post with no way to pay (2026-09-23 draft-post bug)
         { persistOnNavigate: true })
+        // logged-out authors can't view a pending post, so they stay put
+        if (me && !item && postId && title) {
+          await router.push(`/items/${postId}`)
+          return
+        }
         if (navigateOnSubmit) {
           return
         }
