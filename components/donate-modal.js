@@ -9,7 +9,7 @@ import { useToast } from './toast'
 import { moneroUriAmountPiconeros, piconerosToMXmrDual, xmrToPiconeros } from '@/lib/format'
 import { MXmrFieldHint } from './mxmr-hint'
 import MoneroPaymentView from './monero-payment-view'
-import { REQUIRED_CONFIRMATIONS } from '@/lib/constants'
+import { REQUIRED_CONFIRMATIONS, DEFAULT_DONATION_REWARDS_PCT } from '@/lib/constants'
 import { xmrAmountSchema } from '@/lib/validate'
 import usePayInMutation from '@/components/payIn/hooks/use-pay-in-mutation'
 import { throwUnlessUserCancel } from '@/wallets/client/errors'
@@ -35,7 +35,7 @@ export default function DonateModal ({ onClose }) {
   const toaster = useToast()
   const [donateToRewards] = usePayInMutation(DONATE)
   const [payIn, setPayIn] = useState(null)
-  const [rewardsPct, setRewardsPct] = useState(100)
+  const [rewardsPct, setRewardsPct] = useState(DEFAULT_DONATION_REWARDS_PCT)
 
   const amountPiconeros = payIn
     ? (moneroUriAmountPiconeros(payIn.moneroUri) ?? 0n)

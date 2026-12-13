@@ -121,6 +121,16 @@ function makeModels ({ inflow = {}, config = CONFIG, lastDistribution = null, le
 }
 
 describe('Query.rewards', () => {
+  test('returns current income even when the wallet ledger cannot be read', async () => {
+    const models = makeModels()
+    models.feeObservation.findMany.mockRejectedValue(new Error('wallet ledger unavailable'))
+
+    const [reward] = await resolvers.Query.rewards(null, {}, { models })
+
+    expect(reward.sources).toContainEqual({ name: 'posting fee', value: '700000000' })
+    expect(reward.time).toEqual(new Date('2026-08-07T00:00:00.000Z'))
+  })
+
   test('returns the rewards earmark (post-split) by source, with no total', async () => {
     const models = makeModels()
     const [reward] = await resolvers.Query.rewards(null, {}, { models })
@@ -158,7 +168,7 @@ describe('Query.rewards', () => {
     expect(sql.join('?')).toContain('"walletReceipt" = true')
     // the window start binds the last distribution's periodEnd, not now-WEEK_MS
     expect(models.$queryRaw.mock.calls[0][1]).toEqual(periodEnd)
-    // one consistent Serializable read transaction wraps inflow + ledger
+    // The configuration, distribution boundary, and inflow share a snapshot.
     expect(models.$transaction).toHaveBeenCalledTimes(1)
   })
 

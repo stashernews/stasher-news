@@ -2,9 +2,9 @@
 // No @testing-library/jsdom in this repo; renders with react-dom/client backed
 // by linkedom (see test/components/vote-column.test.js for the harness).
 //
-// Footer is rendered with its real composition except for environment-level
-// leaves: the GraphQL-polling rewards line, the view-preference controls and
-// the tooltip wrapper. All footer .svg imports resolve to one shared next/jest
+// Footer is rendered with its real theme and feed controls, with the
+// GraphQL-polling rewards line and tooltip wrapper stubbed. All .svg imports
+// resolve to one shared next/jest
 // fileMock, so a single mock factory turns them into renderable components
 // (see vote-column.test.js). The onion mirror link is pinned for presence
 // (http scheme, matching the Caddy Onion-Location convention) and for its
@@ -13,6 +13,7 @@ import { createRoot } from 'react-dom/client'
 import { act } from 'react'
 import { parseHTML } from 'linkedom'
 import Footer from '@/components/footer'
+import FrontpageHeader from '@/components/frontpage-header'
 
 const ONION_HREF = 'http://stasheruxpuutnaijysjflsfqlymsgvmaid4qbsor3besh7fovfz46ad.onion'
 
@@ -48,11 +49,9 @@ jest.mock('next/link', () => {
     return React.createElement('a', { href: typeof href === 'string' ? href : '/', className, ...rest }, children)
   }
 })
-jest.mock(`${process.cwd()}/components/dark-mode`, () => ({ __esModule: true, default: () => [false, () => {}] }))
 jest.mock(`${process.cwd()}/components/animation`, () => ({ __esModule: true, useAnimationEnabled: () => [false, () => {}] }))
 jest.mock(`${process.cwd()}/components/use-live-comments`, () => ({ __esModule: true, useLiveCommentsToggle: () => [false, () => {}] }))
 jest.mock(`${process.cwd()}/components/action-tooltip`, () => ({ __esModule: true, default: ({ children }) => children }))
-jest.mock(`${process.cwd()}/components/feed-view-control`, () => ({ __esModule: true, default: () => null }))
 jest.mock(`${process.cwd()}/components/footer-rewards`, () => ({ __esModule: true, default: () => null }))
 
 let container
@@ -65,6 +64,13 @@ beforeAll(() => {
   global.HTMLElement = parsed.window.HTMLElement
   global.Node = parsed.window.Node
   global.IS_REACT_ACT_ENVIRONMENT = true
+  window.localStorage = global.__TEST_WINDOW__.localStorage
+  window.matchMedia = query => ({
+    media: query,
+    matches: false,
+    addEventListener () {},
+    removeEventListener () {}
+  })
 
   container = parsed.document.createElement('div')
   parsed.document.body.appendChild(container)
@@ -82,6 +88,8 @@ afterAll(() => {
 
 beforeEach(() => {
   container.innerHTML = ''
+  window.localStorage.clear()
+  document.documentElement.setAttribute('data-bs-theme', 'light')
 })
 
 async function renderFooter (props = {}) {
@@ -107,4 +115,28 @@ test('the footer links the onion mirror directly above the source link', async (
   expect(html.indexOf(ONION_HREF)).toBeLessThan(sourceIdx)
 
   await act(async () => { root.unmount() })
+})
+
+test('the frontpage theme switch sits beside the feed controls and stays in sync with the footer', async () => {
+  const root = createRoot(container)
+  await act(async () => { root.render(<><FrontpageHeader /><Footer /></>) })
+
+  try {
+    const feedView = container.querySelector('.fp-head [aria-label="feed view"]')
+    const headerSwitch = feedView.parentElement.querySelector('[role="switch"]')
+    const footerSwitch = container.querySelector('footer [aria-label="enable dark mode"]')
+    expect(headerSwitch).not.toBeNull()
+    expect(headerSwitch.getAttribute('aria-checked')).toBe('false')
+
+    await act(async () => { headerSwitch.click() })
+    expect(document.documentElement.getAttribute('data-bs-theme')).toBe('dark')
+    expect(window.localStorage.getItem('darkMode')).toBe('true')
+    expect(footerSwitch.getAttribute('aria-checked')).toBe('true')
+
+    await act(async () => { footerSwitch.click() })
+    expect(document.documentElement.getAttribute('data-bs-theme')).toBe('light')
+    expect(headerSwitch.getAttribute('aria-checked')).toBe('false')
+  } finally {
+    await act(async () => { root.unmount() })
+  }
 })

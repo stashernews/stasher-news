@@ -68,7 +68,7 @@ To earn XMR via [tips](#tips) from fellow stashers peer-to-peer, you need to [at
 
 **2. Weekly rewards**
 
-Stashers can also earn XMR via weekly rewards. Stasher News distributes a share of the revenue it collects from posting and comment fees, turf fees, paid boosts and tips to wallet-less authors (plus all downvotes and donations) back to the stashers who curated the best content of the week: the tippers of the top-ranked posts and comments. Distribution happens every Monday at 00:00 UTC, and payouts are sent on-chain to your attached wallet.
+Stashers can also earn XMR via weekly rewards. Stasher News distributes a share of the revenue it collects from posting and comment fees, turf fees, paid boosts and tips to wallet-less authors (plus all downvotes and the rewards share of donations) back to the stashers who curated the best content of the week: the tippers of the top-ranked posts and comments. Distribution happens every Monday at 00:00 UTC, and payouts are sent on-chain to your attached wallet.
 
 **3. Creator rewards**
 
@@ -332,9 +332,9 @@ You can earn XMR from the weekly rewards pool by tipping content that ends up pe
 
 ### Can I donate XMR to Stasher News?
 
-Yes. Every week, Stasher News distributes a share of the revenue it collects from posting and comment fees, turf fees, paid boosts and tips to wallet-less authors (plus all downvotes and donations) back to the stashers who made the best contributions. Curator payouts are set by the dynamic weekly budget: about 1.5× recent eligible curator tips while the pool can afford it. When the reserve runs low, spending is limited to the pool's income plus 1/13 of its reserve each week, so payouts slide gradually toward income instead of stopping. A fixed 0.2 XMR cap applies if the calculation cannot run. Eligible tips leave out self-tips, exclude founder accounts or count them at half weight, and apply per-tipper limits. Referral payouts come on top, from what is left in the pool. All unused funds roll over to future weeks. Payouts depend on eligibility and minimum amounts, so the budget is not a guaranteed payout. Network fees are paid separately by platform operations, whose weekly sweep to cold storage is not capped by this limit.
+Yes. Every week, Stasher News distributes a share of the revenue it collects from posting and comment fees, turf fees, paid boosts and tips to wallet-less authors (plus all downvotes and the rewards share of donations) back to the stashers who made the best contributions. Curator payouts are set by the dynamic weekly budget: about 1.5× recent eligible curator tips while the pool can afford it. When the reserve runs low, spending is limited to the pool's income plus 1/13 of its reserve each week, so payouts slide gradually toward income instead of stopping. A fixed 0.2 XMR cap applies if the calculation cannot run. Eligible tips leave out self-tips, exclude founder accounts or count them at half weight, and apply per-tipper limits. Referral payouts come on top, from what is left in the pool. All unused funds roll over to future weeks. Payouts depend on eligibility and minimum amounts, so the budget is not a guaranteed payout. Network fees are paid separately by platform operations, whose weekly sweep to cold storage is not capped by this limit.
 
-To donate XMR directly to the Stasher News rewards pool, or to see this week's projected curator budget and this week's spending limit, click [here](/rewards). Funds left after curator and referral payouts remain in the pool for future distributions. When you donate, you choose the split: 100% to the curator rewards pool, 100% to platform operations, or anywhere between (default 100% rewards).
+To donate XMR directly to the Stasher News rewards pool, or to see this week's projected curator budget and this week's spending limit, click [here](/rewards). Funds left after curator and referral payouts remain in the pool for future distributions. When you donate, you choose the split: 100% to the curator rewards pool, 100% to platform operations, or anywhere between (default 50% rewards / 50% platform).
 
 ---
 

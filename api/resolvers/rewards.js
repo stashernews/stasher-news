@@ -4,7 +4,7 @@ import { decodeCursor, LIMIT, nextCursorEncoded } from '@/lib/cursor'
 import { attachCreatorRewardItems, listCreatorRewards } from '@/lib/creatorRewards'
 import { GqlInputError } from '@/lib/error'
 import pay from '../payIn'
-import { getNextRewardsPool, readNextRewardsPool, rewardsFromInflow } from '@/lib/rewardsPool'
+import { readCurrentRewardsInflow, readNextRewardsPool, rewardsFromInflow } from '@/lib/rewardsPool'
 import { POOL_HEALTH_WEEKS, poolHealth } from '@/lib/rewardsPoolHealth'
 import { readRewardsInflow } from '../monero/rewardsInflow'
 import { resolveCuratorBudgetConfig, DRAWDOWN_WEEKS_MIN, DRAWDOWN_WEEKS_MAX } from '@/lib/curatorBudget'
@@ -291,8 +291,10 @@ async function getCachedCuratorBudget (models) {
 // therefore never a source either; the footer and /rewards show the curator
 // budget and pool health instead.
 async function getActiveRewards (models) {
-  const { time, sources } = await getNextRewardsPool(models)
-  return [{ total: null, time, sources }]
+  return await models.$transaction(async tx => {
+    const { inflow } = await readCurrentRewardsInflow(tx)
+    return [{ total: null, time: inflow.raw.time, sources: inflow.sources }]
+  }, { isolationLevel: 'Serializable', timeout: 10000 })
 }
 
 async function getRewards (when, models) {

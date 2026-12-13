@@ -4,16 +4,14 @@ import Popover from 'react-bootstrap/Popover'
 import styles from './footer.module.css'
 import Github from '@/svgs/github-fill.svg'
 import Link from 'next/link'
-import Sun from '@/svgs/sun-fill.svg'
-import Moon from '@/svgs/moon-fill.svg'
 import No from '@/svgs/no.svg'
 import Prism from '@/svgs/prism.svg'
 import MoneroMark from '@/svgs/monero.svg'
 import Live from '@/svgs/chat-unread-fill.svg'
 import NoLive from '@/svgs/chat-off-fill.svg'
 import Rewards from './footer-rewards'
-import useDarkMode from './dark-mode'
-import ActionTooltip from './action-tooltip'
+import DarkModeToggle from './dark-mode-toggle'
+import ToggleAction from './toggle-action'
 import { useAnimationEnabled } from '@/components/animation'
 import { useLiveCommentsToggle } from './use-live-comments'
 import FeedViewControl from './feed-view-control'
@@ -81,33 +79,11 @@ const LegalPopover = (
   </Popover>
 )
 
-// Shared footer preference toggle: a real button carrying switch semantics so
-// the four preference toggles (dark mode, glitch, live comments, compact view)
-// are keyboard-operable and exposed to assistive tech. The button stays mounted
-// while the icon inside swaps, so keyboard focus survives each toggle.
-function ToggleAction ({ on, label, Icon, onClick, className = '' }) {
-  const text = `${on ? 'disable' : 'enable'} ${label}`
-  return (
-    <ActionTooltip notForm overlayText={text}>
-      <button
-        type='button' role='switch' aria-checked={on} aria-label={text}
-        onClick={onClick}
-        className={`d-inline-flex align-items-center align-middle bg-transparent border-0 p-0 ${className}`}
-      >
-        <Icon width={20} height={20} className='fill-grey theme' suppressHydrationWarning />
-      </button>
-    </ActionTooltip>
-  )
-}
-
 export default function Footer ({ links = true }) {
-  const [darkMode, darkModeToggle] = useDarkMode()
-
   const [animationEnabled, toggleAnimation] = useAnimationEnabled()
 
   const [disableLiveComments, toggleLiveComments] = useLiveCommentsToggle()
 
-  const DarkModeIcon = darkMode ? Sun : Moon
   const GlitchIcon = animationEnabled ? No : Prism
   const LiveIcon = disableLiveComments ? Live : NoLive
 
@@ -119,7 +95,7 @@ export default function Footer ({ links = true }) {
         {links &&
           <>
             <div className='mb-1'>
-              <ToggleAction on={darkMode} label='dark mode' Icon={DarkModeIcon} onClick={darkModeToggle} />
+              <DarkModeToggle />
               <ToggleAction on={animationEnabled} label='glitch animations' Icon={GlitchIcon} onClick={toggleAnimation} className='ms-2' />
               <ToggleAction on={!disableLiveComments} label='live comments' Icon={LiveIcon} onClick={toggleLiveComments} className='ms-2' />
               <FeedViewControl className='ms-2' />

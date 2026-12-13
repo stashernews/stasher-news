@@ -1,4 +1,4 @@
-import { PAID_ACTION_PAYMENT_METHODS } from '@/lib/constants'
+import { PAID_ACTION_PAYMENT_METHODS, DEFAULT_DONATION_REWARDS_PCT } from '@/lib/constants'
 import { reserveFeeSubaddress } from '@/api/monero/feePool'
 import { buildMoneroUri } from '@/api/monero/uri'
 import { piconerosToXmr, xmrToPiconeros } from '@/lib/format'
@@ -31,7 +31,9 @@ export async function getInitial (models, { piconeros, rewardsPct }, { me }) {
     moneroUri,
     moneroSubaddressMajor: sub.major,
     moneroSubaddressMinor: sub.minor,
-    donationRewardsPct: rewardsPct ?? null
+    // the donor's chosen split; omitted (direct API callers) gets the platform
+    // default. Legacy NULL rows keep their 100% accounting via COALESCE on read.
+    donationRewardsPct: rewardsPct ?? DEFAULT_DONATION_REWARDS_PCT
   }
 }
 

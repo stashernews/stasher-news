@@ -665,6 +665,7 @@
   .fp-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 18px; padding-bottom: 12px; border-bottom: 1px solid var(--rt-line); }
   .fp-title { margin: 0; font-family: var(--rt-display); font-weight: 700; font-size: 2rem; line-height: 1.1; color: var(--rt-accent); }
   .fp-view { margin-left: auto; font-size: 0.8rem; }
+  .fp-view svg.theme { fill: var(--rt-dim); }
 }
 
 // ---- post numbering: mono, dim, zero-padded (see components/item.js) ----
