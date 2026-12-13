@@ -1,5 +1,5 @@
 import { Prisma } from '@prisma/client'
-import { ensureProtocol, removeTracking, stripTrailingSlash, parseQuoteUrl, quoteUrl } from '@/lib/url'
+import { ensureProtocol, removeTracking, stripTrailingSlash, parseQuoteUrl, quoteUrl, canonicalizeItemText } from '@/lib/url'
 import { snFetch } from '@/lib/fetch'
 import { decodeCursor, nextCursorEncoded } from '@/lib/cursor'
 import { getMetadata, metadataRuleSets } from 'page-metadata-parser'
@@ -265,6 +265,18 @@ async function moneroWallRenderText (item, ctx) {
   const view = await moneroWallStateFor(item, ctx)
   if (!view || !view.locked) return stripMoneroWallMarker(item.text)
   return splitMoneroWallText(item.text).teaserText
+}
+
+// Does `url` appear in the teaser as a whole token? The same exact-key lookup
+// the client's MediaNode transform does by decoded src, so a teaser URL that
+// merely CONTAINS `url` as a substring (/uploads/202 inside /uploads/2023)
+// does not count. A regex rather than mdast extraction: lib/md is ESM-only and
+// a static import here breaks every suite that imports this file unmocked; it
+// is a superset of mdast extraction, so it never drops a teaser key.
+function teaserContainsUrl (teaserText, url) {
+  if (!teaserText || !url) return false
+  const escaped = url.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  return new RegExp(`(^|[^\\w])${escaped}(?!\\w)`).test(teaserText)
 }
 
 // Wall-config columns needed to evaluate a thread root's comment wall.
@@ -1360,17 +1372,14 @@ export default {
     // Locked viewers get only entries the teaser references as a whole-token
     // URL — the same exact-key lookup the client's MediaNode transform does by
     // decoded src — so a teaser URL that merely CONTAINS a below-wall URL as a
-    // substring (/uploads/202 inside /uploads/2023) cannot leak that key. (A
-    // whole-token regex, not extractUrls: lib/md is ESM-only and a static
-    // import here breaks every suite that imports this file unmocked; the
-    // regex is a superset of mdast extraction, so it never drops a teaser
-    // key, and only retains a below-wall key whose URL the author published
-    // verbatim in the public teaser.) The public link's own derivatives are
-    // body-independent (the wall gates the body, not the post's link) and
-    // stay. Entitled viewers, authors, publicly unlocked posts, and
-    // never-walled items get the raw map. The html/lexicalState resolvers
-    // read item.imgproxyUrls off the row directly, so server-side rendering
-    // of the teaser is unaffected by this filter.
+    // substring (/uploads/202 inside /uploads/2023) cannot leak that key
+    // (teaserContainsUrl; it only retains a below-wall key whose URL the
+    // author published verbatim in the public teaser.) The public link's own
+    // derivatives are body-independent (the wall gates the body, not the
+    // post's link) and stay. Entitled viewers, authors, publicly unlocked
+    // posts, and never-walled items get the raw map. The html/lexicalState
+    // resolvers read item.imgproxyUrls off the row directly, so server-side
+    // rendering of the teaser is unaffected by this filter.
     imgproxyUrls: async (item, args, ctx) => {
       if (item.deletedAt != null) return null
       if (item.imgproxyUrls == null) return item.imgproxyUrls
@@ -1390,8 +1399,7 @@ export default {
       const { teaserText } = splitMoneroWallText(item.text)
       const filtered = {}
       for (const [url, entry] of Object.entries(item.imgproxyUrls)) {
-        const escaped = url.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-        if (new RegExp(`(^|[^\\w])${escaped}(?!\\w)`).test(teaserText)) filtered[url] = entry
+        if (teaserContainsUrl(teaserText, url)) filtered[url] = entry
       }
       if (item.url && item.imgproxyUrls[item.url]) filtered[item.url] = item.imgproxyUrls[item.url]
       return filtered
@@ -1416,8 +1424,12 @@ export default {
       const view = await moneroWallStateFor(item, ctx)
       if (view && !view.locked) return preview
       const fromPublicMain = canonicalXStatus(item.url)?.statusUrl === preview.statusUrl
+      // publicSource is stamped by the worker against the teaser as split when
+      // that job ran; the gate also checks the link against the teaser as split
+      // now, so it never depends on the stored flag alone.
       const fromPublicTeaser = preview.publicSource === true &&
-        canonicalXStatus(preview.sourceUrl)?.statusUrl === preview.statusUrl
+        canonicalXStatus(preview.sourceUrl)?.statusUrl === preview.statusUrl &&
+        teaserContainsUrl(splitMoneroWallText(item.text).teaserText, preview.sourceUrl)
       return fromPublicMain || fromPublicTeaser ? preview : null
     },
     moneroWallRating: async (item, args, ctx) => await ctx.moneroWallRatingLoader.load(Number(item.id)),
@@ -2030,7 +2042,10 @@ export const repostItem = async (parent, { id, subName }, { me, models }) => {
 export async function assertMoneroWallWrite ({ models, me, item, old }) {
   const hasNew = item.moneroWallPricePiconeros !== undefined || item.moneroWallThresholdPiconeros !== undefined ||
     item.moneroWallCoversComments !== undefined
-  const text = item.text ?? old?.text
+  // Judge the text that will be stored: itemCreate/itemUpdate decode signed
+  // imgproxy URLs before persisting, and the marker-less teaser counts
+  // characters of the stored form.
+  const text = canonicalizeItemText(item.text) ?? old?.text
 
   if (!hasNew) {
     // No wall args: on a post without an active wall the [monerowall] marker

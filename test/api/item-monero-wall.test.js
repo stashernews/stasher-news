@@ -97,6 +97,33 @@ test('excerpt: full once publicly unlocked', async () => {
   expect(excerpt).toContain('secret body')
 })
 
+// --- Marker-less walls: the locked preview is the first 400 characters,
+// trimmed back to a word boundary — no longer the first paragraph (a one-line
+// intro used to be the whole teaser). Everything past the cut stays locked.
+// 'public intro\n\n' is 14 chars and each 'public body words ' 18, so the
+// 400-char cut lands inside the last unit's "body" and trims back to the
+// space before it.
+const markerlessItem = {
+  ...lockedItem,
+  text: `public intro\n\n${'public body words '.repeat(25)}\n\nsecret body`
+}
+const markerlessTeaser = `public intro\n\n${'public body words '.repeat(21)}public`
+
+test('text: locked viewer gets the 400-char teaser of a marker-less post, not just its first paragraph', async () => {
+  const text = await resolvers.Item.text(markerlessItem, {}, { me: { id: 99 }, moneroWallLoader: fakeLoader(lockedState) })
+  expect(text).toBe(markerlessTeaser)
+  expect(text).toHaveLength(398)
+  expect(text).not.toContain('secret body')
+})
+
+test('html: locked viewer — lexical loader receives the marker-less teaser without the locked tail', async () => {
+  const loader = capturingLexicalLoader()
+  await resolvers.Item.html(markerlessItem, {}, { me: { id: 99 }, moneroWallLoader: fakeLoader(lockedState), lexicalStateLoader: loader })
+  expect(loader.calls).toHaveLength(1)
+  expect(loader.calls[0].text).toBe(markerlessTeaser)
+  expect(loader.calls[0].text).not.toContain('secret body')
+})
+
 test('moneroWall: returns the view for walled items and null otherwise', async () => {
   const view = await resolvers.Item.moneroWall(lockedItem, {}, { me: { id: 99 }, moneroWallLoader: fakeLoader(lockedState) })
   expect(view.locked).toBe(true)
@@ -309,6 +336,57 @@ test('xPreview: publicSource is honored only when sourceUrl and statusUrl agree 
 test('xPreview: non-walled items pass through untouched', async () => {
   const item = { id: 2, userId: 7, text: 'no wall here', url: 'https://example.com/article', xPreview: makePreview() }
   expect(await resolvers.Item.xPreview(item, {}, { me: null })).toBe(item.xPreview)
+})
+
+// --- Marker-less walls at the preview gate ---
+// publicSource is stamped by the worker against the teaser as it was split
+// when the imgproxy job ran. The gate must not trust the flag alone: a link
+// that is behind the wall under the current teaser must not reach a locked
+// viewer.
+test('xPreview: a stale publicSource flag does not publish a link that is now behind the wall', async () => {
+  // 380 chars of prose, then the link: public under the old first-paragraph
+  // teaser, past the 400-char cut now
+  const item = walledWithPreview({
+    text: `${'public intro words '.repeat(20)}[old link](https://x.com/alice/status/123)\n\nsecret`,
+    xPreview: makePreview({ publicSource: true })
+  })
+  expect(await resolvers.Item.xPreview(item, {}, { me: { id: 99 }, moneroWallLoader: fakeLoader(lockedState) })).toBeNull()
+})
+
+test('xPreview: a link in the teaser is not enough on its own — the worker provenance flag is still required', async () => {
+  // the read-time teaser check is a second proof, not a replacement: a row
+  // written without provenance still fails closed
+  const item = walledWithPreview({
+    text: 'teaser [shown](https://x.com/alice/status/123)\n[monerowall]\nsecret',
+    xPreview: { statusUrl: 'https://x.com/alice/status/123', sourceUrl: 'https://x.com/alice/status/123', text: 'legacy tweet', handle: 'alice' }
+  })
+  expect(await resolvers.Item.xPreview(item, {}, { me: { id: 99 }, moneroWallLoader: fakeLoader(lockedState) })).toBeNull()
+})
+
+test('xPreview: a link inside a marker-less teaser is served to locked viewers', async () => {
+  const item = walledWithPreview({
+    text: `teaser [shown](https://x.com/alice/status/123)\n\n${'x'.repeat(400)}`,
+    xPreview: makePreview({ publicSource: true })
+  })
+  const preview = await resolvers.Item.xPreview(item, {}, { me: { id: 99 }, moneroWallLoader: fakeLoader(lockedState) })
+  expect(preview.statusUrl).toBe('https://x.com/alice/status/123')
+})
+
+test('imgproxyUrls: a marker-less post keeps only the derivatives its teaser references', async () => {
+  // the first image sits at the top of the teaser; the second starts at char 508
+  const item = {
+    ...markerlessItem,
+    text: `![teaser image](https://media.stasher.news/uploads/101)\n\n${'public body words '.repeat(25)}\n\n![secret image](https://media.stasher.news/uploads/202)`,
+    imgproxyUrls: walledMediaItem.imgproxyUrls
+  }
+  const urls = await resolvers.Item.imgproxyUrls(item, {}, { me: { id: 99 }, moneroWallLoader: fakeLoader(lockedState) })
+  expect(Object.keys(urls)).toEqual(['https://media.stasher.news/uploads/101'])
+})
+
+test('excerpt: a marker-less post is excerpted from its teaser, not just its first paragraph', async () => {
+  const excerpt = await resolvers.Item.excerpt(markerlessItem, {}, { me: { id: 99 }, moneroWallLoader: fakeLoader(lockedState) })
+  expect(excerpt).toContain('public body words')
+  expect(excerpt).not.toContain('secret body')
 })
 
 // --- xPreview invalidation: a content edit clears the cached preview in the
@@ -557,13 +635,16 @@ describe('removeMoneroWall subtree reindex', () => {
   })
 })
 
-describe('assertMoneroWallWrite: coversComments (create-time only, needs a wall)', () => {
+describe('assertMoneroWallWrite: create-time checks (coversComments, locked content)', () => {
   const wallModels = {
     platformFeeConfig: { findUnique: jest.fn(async () => ({ minTipPiconeros: 100_000_000n })) },
     observedTip: { findFirst: jest.fn(async () => null) },
     moneroAccount: { findFirst: jest.fn(async () => ({ id: 1 })) }
   }
   const me = { id: 7 }
+  // Without a [monerowall] marker only the text past the 400-char teaser is
+  // locked, so a walled body has to be longer than that.
+  const walledBody = 'x'.repeat(401)
 
   test('create: the flag without a wall leg is rejected', async () => {
     await expect(assertMoneroWallWrite({ models: wallModels, me, item: { moneroWallCoversComments: true, text: 'a\n\nb' }, old: null }))
@@ -571,13 +652,43 @@ describe('assertMoneroWallWrite: coversComments (create-time only, needs a wall)
   })
 
   test('create: the flag alongside a price passes', async () => {
-    await expect(assertMoneroWallWrite({ models: wallModels, me, item: { moneroWallPricePiconeros: 1_000_000_000n, moneroWallCoversComments: true, text: 'a\n\nb' }, old: null }))
+    await expect(assertMoneroWallWrite({ models: wallModels, me, item: { moneroWallPricePiconeros: 1_000_000_000n, moneroWallCoversComments: true, text: walledBody }, old: null }))
       .resolves.toBeUndefined()
   })
 
   test('create: the flag without any wall args still hits the wall-leg check', async () => {
     await expect(assertMoneroWallWrite({ models: wallModels, me, item: { moneroWallCoversComments: true, text: 'a\n\nb' }, old: null }))
       .rejects.toThrow(/requires a monerowall/)
+  })
+
+  test('create: a marker-less post with nothing past the teaser is rejected', async () => {
+    await expect(assertMoneroWallWrite({ models: wallModels, me, item: { moneroWallPricePiconeros: 1_000_000_000n, text: 'a\n\nb' }, old: null }))
+      .rejects.toThrow(/preview/)
+  })
+
+  // The wall is judged on the text that gets stored: the editor embeds signed
+  // imgproxy URLs, itemCreate/itemUpdate store the decoded source URLs
+  // (canonicalizeItemText), and the teaser cap counts characters of that
+  // stored form.
+  const mediaBase = 'https://media.test'
+  const signed = source => `${mediaBase}/sig/${'a'.repeat(64)}/rs:fit:640:640/${Buffer.from(source).toString('base64url')}`
+  const photo = n => `![photo](${signed(`${mediaBase}/uploads/${n}`)})`
+
+  afterEach(() => { delete process.env.NEXT_PUBLIC_IMGPROXY_URL })
+
+  test('create: signed image URLs count toward the teaser cap at their stored length', async () => {
+    process.env.NEXT_PUBLIC_IMGPROXY_URL = mediaBase
+    // stored, these are three "![photo](https://media.test/uploads/N)" rows: 124 chars
+    const text = `${photo(101)}\n\n${photo(202)}\n\n${photo(303)}`
+    expect(text.length).toBeGreaterThan(400)
+    await expect(assertMoneroWallWrite({ models: wallModels, me, item: { moneroWallPricePiconeros: 1_000_000_000n, text }, old: null }))
+      .rejects.toThrow(/preview/)
+  })
+
+  test('create: a post with 400+ chars of stored text passes, signed image URLs or not', async () => {
+    process.env.NEXT_PUBLIC_IMGPROXY_URL = mediaBase
+    await expect(assertMoneroWallWrite({ models: wallModels, me, item: { moneroWallPricePiconeros: 1_000_000_000n, text: `${'x'.repeat(401)}\n\n${photo(101)}` }, old: null }))
+      .resolves.toBeUndefined()
   })
 })
 
