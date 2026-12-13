@@ -2,6 +2,7 @@ import { getSiteSettings } from '@/lib/siteSettings'
 import { getCachedPlatformFeeConfig } from '@/api/monero/postingFee'
 import { isOnionOriginUrl } from '@/lib/safe-url'
 import { DEFAULT_MIN_TIP_PICONEROS } from '@/lib/constants'
+import { DOWNVOTE_DEFAULT_PICONEROS } from '@/lib/downvote'
 
 export default {
   Query: {
@@ -19,7 +20,9 @@ export default {
         onionHost: isOnionOriginUrl(`http://${onionHost}`, onionHost) ? onionHost : null,
         postingFeeFloorPiconeros: fees?.postingFeeFloorPiconeros ?? 1000000000n,
         commentFeePiconeros: fees?.commentFeePiconeros ?? 600000000n,
-        minTipPiconeros: fees?.minTipPiconeros ?? BigInt(DEFAULT_MIN_TIP_PICONEROS)
+        minTipPiconeros: fees?.minTipPiconeros ?? BigInt(DEFAULT_MIN_TIP_PICONEROS),
+        downvoteMinPiconeros: fees?.downvoteMinPiconeros ?? 100000000n,
+        defaultDownvotePiconeros: fees?.defaultDownvotePiconeros ?? BigInt(DOWNVOTE_DEFAULT_PICONEROS)
       }
     }
   }

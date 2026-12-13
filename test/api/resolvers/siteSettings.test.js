@@ -12,7 +12,9 @@ test('public settings expose only behavioral display values and use live fee con
       findUnique: async () => ({
         postingFeeFloorPiconeros: 2000000000n,
         commentFeePiconeros: 300000000n,
-        minTipPiconeros: 600000000n
+        minTipPiconeros: 600000000n,
+        downvoteMinPiconeros: 750000000n,
+        defaultDownvotePiconeros: 1250000000n
       })
     }
   }
@@ -21,11 +23,14 @@ test('public settings expose only behavioral display values and use live fee con
     maxItemTurfs: 8,
     postingFeeFloorPiconeros: 2000000000n,
     commentFeePiconeros: 300000000n,
-    minTipPiconeros: 600000000n
+    minTipPiconeros: 600000000n,
+    downvoteMinPiconeros: 750000000n,
+    defaultDownvotePiconeros: 1250000000n
   })
   expect(Object.keys(result).sort()).toEqual([
     'anonCommentFeeMultiplier', 'anonPostFeeMultiplier', 'commentFeePiconeros',
-    'defaultCommentsFilterPiconeros', 'defaultPostsFilterPiconeros', 'homepagePostsFilterPiconeros', 'minTipPiconeros',
+    'defaultCommentsFilterPiconeros', 'defaultDownvotePiconeros', 'defaultPostsFilterPiconeros',
+    'downvoteMinPiconeros', 'homepagePostsFilterPiconeros', 'minTipPiconeros',
     'itemEditSeconds', 'itemSpamIntervalMinutes', 'maxItemTurfs', 'onionHost', 'postingFeeFloorPiconeros',
     'spamEscalationDenominator', 'spamEscalationNumerator'
   ].sort())
@@ -38,6 +43,8 @@ test('missing rows return server defaults, without requiring a session', async (
     itemEditSeconds: 600,
     postingFeeFloorPiconeros: 1000000000n,
     commentFeePiconeros: 600000000n,
-    minTipPiconeros: 100000000n
+    minTipPiconeros: 100000000n,
+    downvoteMinPiconeros: 100000000n,
+    defaultDownvotePiconeros: 500000000n
   })
 })

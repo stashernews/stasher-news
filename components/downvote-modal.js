@@ -3,6 +3,7 @@ import BootstrapForm from 'react-bootstrap/Form'
 import React, { useCallback, useState } from 'react'
 import AccordianItem from './accordian-item'
 import MoneroPaymentView from './monero-payment-view'
+import PaymentAmountSettings from './payment-amount-settings'
 import PaymentSuccessView from './payment-success-view'
 import useWatchDownvote from './downvote/use-watch-downvote'
 import { useAct } from './item-act'
@@ -12,8 +13,6 @@ import { piconerosToMXmr, piconerosToMXmrDual } from '@/lib/format'
 import { shouldTriggerPaymentSuccess } from '@/lib/pay-in'
 import Flag from '@/svgs/flag-fill.svg'
 import {
-  DOWNVOTE_MIN_PICONEROS,
-  DOWNVOTE_DEFAULT_PICONEROS,
   DOWNVOTE_MAX_PICONEROS,
   DOWNVOTE_STEP_PICONEROS,
   downvoteAmountError,
@@ -36,11 +35,26 @@ const PRESETS = [
 // URI straight away (no invoice to watch). We render that URI as a QR + deep
 // link; the on-chain payment is observed separately by the rewardsWalletObserver, which
 // applies the ranking penalty when it lands (~one stagenet block).
-export default function DownvoteModal ({ item, onClose }) {
+export default function DownvoteModal (props) {
+  return (
+    <PaymentAmountSettings>
+      {settings => <DownvoteForm {...props} settings={settings} />}
+    </PaymentAmountSettings>
+  )
+}
+
+function DownvoteForm ({ item, onClose, settings }) {
   const actor = useAct()
   const toaster = useToast()
   const animate = useAnimation()
-  const [amount, setAmount] = useState(DOWNVOTE_DEFAULT_PICONEROS)
+  const configuredDefault = Number(settings.defaultDownvotePiconeros)
+  const minimum = Number(settings.downvoteMinPiconeros)
+  const initialAmount = Math.max(configuredDefault, minimum)
+  const maximum = Math.max(DOWNVOTE_MAX_PICONEROS, initialAmount)
+  // Operator amounts need not lie on the stock slider grid.
+  const isOnGrid = minimum % DOWNVOTE_STEP_PICONEROS === 0 && initialAmount % DOWNVOTE_STEP_PICONEROS === 0
+  const step = isOnGrid ? DOWNVOTE_STEP_PICONEROS : 'any'
+  const [amount, setAmount] = useState(initialAmount)
   const [moneroUri, setMoneroUri] = useState(null)
   const [paymentId, setPaymentId] = useState(null)
   const [downvotePaid, setDownvotePaid] = useState(false)
@@ -49,7 +63,7 @@ export default function DownvoteModal ({ item, onClose }) {
   const onSubmit = useCallback(async (e) => {
     e?.preventDefault?.()
     // enforce the piconeros floor client-side (backend re-checks via downZap.getInitial)
-    const err = downvoteAmountError(amount)
+    const err = downvoteAmountError(amount, { min: minimum, max: maximum })
     if (err) {
       toaster.danger(err)
       return
@@ -67,7 +81,7 @@ export default function DownvoteModal ({ item, onClose }) {
     } finally {
       setSubmitting(false)
     }
-  }, [actor, amount, item.id, toaster])
+  }, [actor, amount, minimum, maximum, item.id, toaster])
 
   if (downvotePaid) {
     return (
@@ -100,11 +114,11 @@ export default function DownvoteModal ({ item, onClose }) {
           <span className='text-monospace'>{piconerosToMXmr(BigInt(amount))}</span>
         </div>
         <BootstrapForm.Range
-          min={DOWNVOTE_MIN_PICONEROS}
-          max={DOWNVOTE_MAX_PICONEROS}
-          step={DOWNVOTE_STEP_PICONEROS}
+          min={minimum}
+          max={maximum}
+          step={step}
           value={amount}
-          onChange={e => setAmount(Number(e.target.value))}
+          onChange={e => setAmount(Math.round(Number(e.target.value)))}
         />
         <div className='d-flex justify-content-end'>
           <small className='text-muted text-monospace'>{amount.toLocaleString()} piconeros</small>
@@ -121,6 +135,7 @@ export default function DownvoteModal ({ item, onClose }) {
             key={p}
             size='sm'
             variant={amount === p ? 'danger' : 'outline-danger'}
+            disabled={p < minimum}
             onClick={() => setAmount(p)}
           >
             <Flag

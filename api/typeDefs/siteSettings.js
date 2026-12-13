@@ -14,6 +14,8 @@ export default gql`
     postingFeeFloorPiconeros: BigInt!
     commentFeePiconeros: BigInt!
     minTipPiconeros: BigInt!
+    downvoteMinPiconeros: BigInt!
+    defaultDownvotePiconeros: BigInt!
     itemSpamIntervalMinutes: Int!
     spamEscalationNumerator: Int!
     spamEscalationDenominator: Int!

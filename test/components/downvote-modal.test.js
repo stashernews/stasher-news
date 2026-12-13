@@ -1,4 +1,7 @@
 /* eslint-env jest */
+import { renderToStaticMarkup } from 'react-dom/server'
+import { parseHTML } from 'linkedom'
+import DownvoteModal from '@/components/downvote-modal'
 import {
   DOWNVOTE_MIN_PICONEROS,
   DOWNVOTE_DEFAULT_PICONEROS,
@@ -13,10 +16,37 @@ jest.mock('../../components/editor', () => ({
   SNEditor: 'textarea'
 }))
 
-// There is no React component test harness in this repo (no test/components dir,
-// no @testing-library setup), so per the task brief we test the extracted
-// amount-validation helpers — the real behavior the slider enforces — rather
-// than forcing a snapshot harness. These mirror lib/validate.js lnAddrAmountError.
+const mockUseQuery = jest.fn()
+jest.mock('@apollo/client/react', () => ({
+  ...jest.requireActual('@apollo/client/react'),
+  useQuery: (...args) => mockUseQuery(...args)
+}))
+jest.mock('../../components/item-act', () => ({ useAct: () => jest.fn() }))
+jest.mock('../../components/animation', () => ({ useAnimation: () => jest.fn() }))
+jest.mock('../../components/toast', () => ({ useToast: () => ({}) }))
+jest.mock('@/svgs/flag-fill.svg', () => 'svg')
+
+test('prefills the configured downvote and disables presets below the configured minimum', () => {
+  mockUseQuery.mockReturnValue({
+    data: { siteSettings: { downvoteMinPiconeros: '750000000', defaultDownvotePiconeros: '1100000000' } }
+  })
+  const { document } = parseHTML(renderToStaticMarkup(<DownvoteModal item={{ id: 1 }} />))
+  const slider = document.querySelector('input[type="range"]')
+  expect(slider.getAttribute('value')).toBe('1100000000')
+  expect(slider.getAttribute('min')).toBe('750000000')
+  expect(slider.getAttribute('step')).toBe('any')
+  expect(document.querySelectorAll('button:disabled')).toHaveLength(2)
+})
+
+test('allows the configured minimum even below the lowest preset', () => {
+  mockUseQuery.mockReturnValue({
+    data: { siteSettings: { downvoteMinPiconeros: '200000000', defaultDownvotePiconeros: '500000000' } }
+  })
+  const { document } = parseHTML(renderToStaticMarkup(<DownvoteModal item={{ id: 1 }} />))
+  const slider = document.querySelector('input[type="range"]')
+  expect(slider.getAttribute('value')).toBe('500000000')
+  expect(slider.getAttribute('min')).toBe('200000000')
+})
 
 describe('downvote amount floor enforcement', () => {
   test('the floor is 2.5e8 piconeros (0.00025 XMR)', () => {
@@ -33,9 +63,13 @@ describe('downvote amount floor enforcement', () => {
     expect(downvoteAmountError(DOWNVOTE_MIN_PICONEROS)).toBeNull()
   })
 
-  test('accepts the default (1e9) and typical amounts', () => {
+  test('accepts the default (5e8) and typical amounts', () => {
     expect(downvoteAmountError(DOWNVOTE_DEFAULT_PICONEROS)).toBeNull()
     expect(downvoteAmountError(500_000_000)).toBeNull()
+  })
+
+  test('the prefill default is 0.5 mXMR, matching the tip default', () => {
+    expect(DOWNVOTE_DEFAULT_PICONEROS).toBe(500_000_000)
   })
 })
 

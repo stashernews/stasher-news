@@ -8,7 +8,7 @@ export const SITE_SETTINGS = gql`
       defaultPostsFilterPiconeros defaultCommentsFilterPiconeros
       anonPostFeeMultiplier anonCommentFeeMultiplier
       postingFeeFloorPiconeros commentFeePiconeros
-      minTipPiconeros
+      minTipPiconeros downvoteMinPiconeros defaultDownvotePiconeros
       itemSpamIntervalMinutes spamEscalationNumerator spamEscalationDenominator
     }
   }
