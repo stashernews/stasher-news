@@ -13,6 +13,7 @@ export default gql`
     anonCommentFeeMultiplier: Int!
     postingFeeFloorPiconeros: BigInt!
     commentFeePiconeros: BigInt!
+    minTipPiconeros: BigInt!
     itemSpamIntervalMinutes: Int!
     spamEscalationNumerator: Int!
     spamEscalationDenominator: Int!

@@ -4,6 +4,7 @@ import React, { useState, useRef, useEffect, useCallback } from 'react'
 import { useApolloClient } from '@apollo/client/react'
 import { Form, Input, SubmitButton } from './form'
 import { useMe } from './me'
+import { useSiteSettingsContext } from './site-settings'
 import UpArrow from '@/svgs/up-arrow.svg'
 import { xmrAmountSchema } from '@/lib/validate'
 import { defaultTipIncludingRandom } from './upvote'
@@ -59,6 +60,7 @@ const setItemMeAnonSats = ({ id, amount }) => {
 export default function ItemAct ({ onClose, item, act = 'TIP', step, children }) {
   const inputRef = useRef(null)
   const { me } = useMe()
+  const minTipPiconeros = useSiteSettingsContext()?.minTipPiconeros
   const toaster = useToast()
   const client = useApolloClient()
   const [oValue, setOValue] = useState()
@@ -108,7 +110,7 @@ export default function ItemAct ({ onClose, item, act = 'TIP', step, children })
   return (
     <Form
       initial={{
-        amount: piconerosToXmrDecimal(BigInt(defaultTipIncludingRandom(me?.privates) || 1000000000))
+        amount: piconerosToXmrDecimal(BigInt(defaultTipIncludingRandom(me?.privates, minTipPiconeros)))
       }}
       schema={xmrAmountSchema}
       onSubmit={onSubmit}

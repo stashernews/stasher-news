@@ -6,6 +6,7 @@ import { useMutation, useApolloClient } from '@apollo/client/react'
 import AccordianItem from './accordian-item'
 import { defaultTipIncludingRandom } from './upvote'
 import MoneroPaymentView from './monero-payment-view'
+import PaymentAmountSettings from './payment-amount-settings'
 import { useAnimation } from './animation'
 import { useMe } from './me'
 import { useToast } from './toast'
@@ -26,14 +27,10 @@ import UpArrow from '@/svgs/up-arrow.svg'
 //   - XMR-decimal amount entry (not a piconeros slider)
 //   - polls tipStatus and bumps the item counter at DETECTED, then closes
 
-// The amount the modal opens prefilled with: the user's saved default, or a
-// fresh random within range when random tips are on (lazy useState init runs on
-// each modal open, so every open rolls the dice). Fallback 1e9 = 0.001 XMR.
-export const initialTipAmount = (privates) =>
-  piconerosToXmrDecimal(BigInt(defaultTipIncludingRandom(privates) || 1000000000))
+export const initialTipAmount = (privates, minTipPiconeros) =>
+  piconerosToXmrDecimal(BigInt(defaultTipIncludingRandom(privates, minTipPiconeros)))
 
 const PRESETS = ['0.00025', '0.0005', '0.001', '0.002']
-const MIN_XMR = '0.0001' // = 1e8 piconeros, the server's minTipPiconeros floor
 // quick-slider bounds (XMR): 0.00025–0.025 in 0.00025 steps, in piconeros
 const TIP_SLIDER_MIN = 250000000n
 const TIP_SLIDER_MAX = 25000000000n
@@ -46,7 +43,16 @@ const TIP_SLIDER_STEP = 250000000n
 // continues in the background. `onDetected` is an optional unlock-mode
 // callback for the caller behind the modal (the wall panel refetches to
 // unlock); normal tips never pass it.
-export default function TipModal ({ item, onClose, fixedAmount, unlockMode, onDetected }) {
+export default function TipModal (props) {
+  if (props.fixedAmount != null) return <TipForm {...props} minTipPiconeros={0n} />
+  return (
+    <PaymentAmountSettings>
+      {({ minTipPiconeros }) => <TipForm {...props} minTipPiconeros={BigInt(minTipPiconeros)} />}
+    </PaymentAmountSettings>
+  )
+}
+
+function TipForm ({ item, onClose, fixedAmount, unlockMode, onDetected, minTipPiconeros }) {
   const client = useApolloClient()
   const { me } = useMe()
   const animate = useAnimation()
@@ -55,10 +61,14 @@ export default function TipModal ({ item, onClose, fixedAmount, unlockMode, onDe
   const fixedPiconeros = fixedAmount != null ? BigInt(fixedAmount) : null
   const [amount, setAmount] = useState(() => fixedPiconeros != null
     ? piconerosToXmrDecimal(fixedPiconeros)
-    : initialTipAmount(me?.privates))
+    : initialTipAmount(me?.privates, minTipPiconeros))
   const [tip, setTip] = useState(null) // { uri, paymentId, piconeros, recipient }
   const authorIsAnon = Number(item?.user?.id) === USER_ID.anon
   const [tipPaid, setTipPaid] = useState(false)
+  const minXmr = piconerosToXmrDecimal(minTipPiconeros)
+  // Keep the quick slider on its usual grid; the amount input accepts the exact minimum.
+  const roundedMinimum = (minTipPiconeros + TIP_SLIDER_STEP - 1n) / TIP_SLIDER_STEP * TIP_SLIDER_STEP
+  const sliderMin = roundedMinimum > TIP_SLIDER_MIN ? roundedMinimum : TIP_SLIDER_MIN
 
   const onSubmit = useCallback(async (e) => {
     e?.preventDefault?.()
@@ -66,7 +76,11 @@ export default function TipModal ({ item, onClose, fixedAmount, unlockMode, onDe
     try {
       piconeros = xmrToPiconeros(amount)
     } catch (err) {
-      toaster.danger('enter a valid XMR amount (min 0.0001)')
+      toaster.danger('enter a valid XMR amount')
+      return
+    }
+    if (piconeros < minTipPiconeros) {
+      toaster.danger(`minimum tip is ${minXmr} XMR`)
       return
     }
     try {
@@ -77,7 +91,7 @@ export default function TipModal ({ item, onClose, fixedAmount, unlockMode, onDe
       // e.g. "post author has no monero account", "min tip is 0.0001 XMR ..."
       toaster.danger(error?.message ?? 'failed to create tip')
     }
-  }, [initiateTip, amount, item.id, toaster])
+  }, [initiateTip, amount, item.id, minTipPiconeros, minXmr, toaster])
 
   const handleDetected = useCallback(() => {
     // Transition to the success state FIRST so a cosmetic side-effect below
@@ -134,7 +148,7 @@ export default function TipModal ({ item, onClose, fixedAmount, unlockMode, onDe
         <InputGroup>
           <BootstrapForm.Control
             type='number'
-            min={MIN_XMR}
+            min={minXmr}
             step='0.0001'
             placeholder='0.001'
             value={amount}
@@ -145,13 +159,13 @@ export default function TipModal ({ item, onClose, fixedAmount, unlockMode, onDe
           <InputGroup.Text className='text-monospace'>XMR</InputGroup.Text>
         </InputGroup>
         <MXmrHint value={amount} />
-        {fixedPiconeros == null &&
+        {fixedPiconeros == null && sliderMin < TIP_SLIDER_MAX &&
           <BootstrapForm.Range
             className='mt-2'
-            min={Number(TIP_SLIDER_MIN)}
+            min={Number(sliderMin)}
             max={Number(TIP_SLIDER_MAX)}
             step={Number(TIP_SLIDER_STEP)}
-            value={Math.min(Number(TIP_SLIDER_MAX), Math.max(Number(TIP_SLIDER_MIN), Number(xmrToPiconerosSafe(amount))))}
+            value={Math.min(Number(TIP_SLIDER_MAX), Math.max(Number(sliderMin), Number(xmrToPiconerosSafe(amount))))}
             onChange={e => setAmount(piconerosToXmrDecimal(BigInt(e.target.value)))}
           />}
       </BootstrapForm.Group>
@@ -163,6 +177,7 @@ export default function TipModal ({ item, onClose, fixedAmount, unlockMode, onDe
               key={p}
               size='sm'
               variant={amount === p ? 'primary' : 'outline-primary'}
+              disabled={xmrToPiconeros(p) < minTipPiconeros}
               onClick={() => setAmount(p)}
             >
               <UpArrow className='me-1' width={14} height={14} />{piconerosToMXmr(xmrToPiconeros(p))}

@@ -23,6 +23,7 @@ import { MXmrFieldHint } from '@/components/mxmr-hint'
 import { useField } from 'formik'
 import styles from '@/styles/nav.module.css'
 import { AuthBanner } from '@/components/banners'
+import { DEFAULT_TIP_PICONEROS } from '@/lib/constants'
 
 export const getServerSideProps = getGetServerSideProps({ query: SETTINGS, authRequired: true })
 
@@ -98,7 +99,7 @@ export default function Settings ({ ssrData }) {
         <Form
           enableReinitialize
           initial={{
-            tipDefault: piconerosToXmrDecimal(BigInt(settings?.tipDefault ?? 1000000000)),
+            tipDefault: piconerosToXmrDecimal(BigInt(settings?.tipDefault ?? DEFAULT_TIP_PICONEROS)),
             tipRandom: settings?.tipRandom,
             tipRandomMin: piconerosToXmrDecimal(BigInt(settings?.tipRandomMin ?? 1000000000)),
             tipRandomMax: piconerosToXmrDecimal(BigInt(settings?.tipRandomMax ?? 10000000000)),

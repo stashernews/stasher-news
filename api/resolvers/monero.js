@@ -12,6 +12,7 @@ import { maybeGrantVerifiedBadge } from '@/api/verifiedBadge'
 import { GqlAuthenticationError, GqlInputError } from '@/lib/error'
 import { limitSubject, subjectRateLimit } from '@/lib/limit-subject'
 import { authorOrLiveWhere } from '@/lib/item-visibility'
+import { piconerosToXmrDecimal } from '@/lib/format'
 
 // StasherNews Monero wallet-setup + tip-initiation resolvers.
 //
@@ -91,7 +92,7 @@ export async function initiateTipCore ({ postId, amount, models, monero, me, hea
   const config = await models.platformFeeConfig.findUnique({ where: { id: 1 } })
   if (!config) throw new GqlInputError('fee config not initialized')
   if (piconeros < config.minTipPiconeros) {
-    throw new GqlInputError(`min tip is 0.0001 XMR (${config.minTipPiconeros} piconeros)`)
+    throw new GqlInputError(`min tip is ${piconerosToXmrDecimal(config.minTipPiconeros)} XMR (${config.minTipPiconeros} piconeros)`)
   }
 
   // Resolve the recipient: the post author's wallet when registered, otherwise

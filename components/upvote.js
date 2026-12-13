@@ -3,8 +3,10 @@ import styles from './upvote.module.css'
 import ActionTooltip from './action-tooltip'
 import TipModal from './tip-modal'
 import { useMe } from './me'
+import { useSiteSettingsContext } from './site-settings'
 import { useMemo } from 'react'
 import { piconerosToMXmr } from '@/lib/format'
+import { DEFAULT_TIP_PICONEROS } from '@/lib/constants'
 import { useShowModal } from './modal'
 import { Dropdown } from 'react-bootstrap'
 import classNames from 'classnames'
@@ -21,15 +23,20 @@ export function DropdownItemUpVote ({ item }) {
   )
 }
 
-export const defaultTipIncludingRandom = ({ tipDefault, tipRandom, tipRandomMin, tipRandomMax } = {}) => {
-  return tipRandom
-    ? Math.floor((Math.random() * (Number(tipRandomMax) - Number(tipRandomMin) + 1)) + Number(tipRandomMin))
-    : (Number(tipDefault) || 1000000000)
+export const defaultTipIncludingRandom = ({ tipDefault, tipRandom, tipRandomMin, tipRandomMax } = {}, minTipPiconeros = 0) => {
+  const minimum = Number(minTipPiconeros)
+  const preferred = Math.max(minimum, Number(tipDefault) || DEFAULT_TIP_PICONEROS)
+  if (!tipRandom || !tipRandomMin || !tipRandomMax) return preferred
+
+  const min = Math.max(minimum, Number(tipRandomMin))
+  const max = Math.max(min, Number(tipRandomMax))
+  return min + Math.floor(Math.random() * (max - min + 1))
 }
 
 export default function UpVote ({ item, className, collapsed }) {
   const showModal = useShowModal()
   const { me } = useMe()
+  const minTipPiconeros = useSiteSettingsContext()?.minTipPiconeros
 
   const disabled = useMemo(() => collapsed || item?.mine || item?.deletedAt,
     [collapsed, item?.mine, item?.deletedAt])
@@ -38,7 +45,7 @@ export default function UpVote ({ item, className, collapsed }) {
     const meSats = Number(me ? item?.mePiconeros : item?.meAnonPiconeros) || 0
 
     // what should our next tip be?
-    const sats = defaultTipIncludingRandom({ ...me?.privates })
+    const sats = defaultTipIncludingRandom(me?.privates, minTipPiconeros)
     let overlayTextContent
     if (me) {
       overlayTextContent = me.privates?.tipRandom ? 'random' : piconerosToMXmr(BigInt(sats))
@@ -50,7 +57,7 @@ export default function UpVote ({ item, className, collapsed }) {
       meSats, overlayTextContent,
       meSats ? 'var(--rt-amber, var(--bs-success))' : '#a5a5a5']
   }, [
-    me, item?.mePiconeros, item?.meAnonPiconeros, me?.privates?.tipDefault,
+    me, item?.mePiconeros, item?.meAnonPiconeros, minTipPiconeros, me?.privates?.tipDefault,
     me?.privates?.tipRandom, me?.privates?.tipRandomMin, me?.privates?.tipRandomMax])
 
   const handlePress = () => {

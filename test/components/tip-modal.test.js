@@ -1,17 +1,39 @@
 /* eslint-env jest */
-import { initialTipAmount, tipStatusCopy } from '@/components/tip-modal'
-
-// No React component test harness in this repo (see downvote-modal.test.js), so
-// we test the extracted prefill derivation — the real behavior the modal's
-// amount input enforces — directly. components/tip-modal imports ./item-act and
-// ./monero-payment-view, which pull ./form -> the lexical editor whose
-// node_modules deps are ESM-only and untransformable by next/jest, so stub the
-// editor away (same trick as fee-button.test.js). 1e9 piconeros = 0.001 XMR.
+import { renderToStaticMarkup } from 'react-dom/server'
+import { parseHTML } from 'linkedom'
+import TipModal, { initialTipAmount, tipStatusCopy } from '@/components/tip-modal'
 
 jest.mock('../../components/editor', () => ({
   __esModule: true,
   SNEditor: 'textarea'
 }))
+jest.mock('@apollo/client/react', () => ({
+  ...jest.requireActual('@apollo/client/react'),
+  useApolloClient: () => ({}),
+  useMutation: () => [jest.fn()],
+  useQuery: () => ({ data: { siteSettings: { minTipPiconeros: '650000000' } } })
+}))
+jest.mock('../../components/me', () => ({ useMe: () => ({ me: { privates: { tipDefault: '500000000' } } }) }))
+jest.mock('../../components/animation', () => ({ useAnimation: () => jest.fn() }))
+jest.mock('../../components/toast', () => ({ useToast: () => ({}) }))
+jest.mock('@/svgs/up-arrow.svg', () => 'svg')
+
+test('the tip input starts at the configured minimum and the quick slider rounds up', () => {
+  const { document } = parseHTML(renderToStaticMarkup(<TipModal item={{ id: 1 }} />))
+  const input = document.querySelector('input[type="number"]')
+  expect(input.getAttribute('value')).toBe('0.00065')
+  expect(input.getAttribute('min')).toBe('0.00065')
+  expect(document.querySelector('input[type="range"]').getAttribute('min')).toBe('750000000')
+  expect(document.querySelectorAll('button:disabled')).toHaveLength(2)
+})
+
+test('a fixed unlock keeps its exact amount below the current tip minimum', () => {
+  const { document } = parseHTML(renderToStaticMarkup(<TipModal item={{ id: 1 }} fixedAmount='500000000' unlockMode />))
+  const input = document.querySelector('input[type="number"]')
+  expect(input.getAttribute('value')).toBe('0.0005')
+  expect(input.hasAttribute('disabled')).toBe(true)
+  expect(document.querySelector('input[type="range"]')).toBeNull()
+})
 
 describe('initialTipAmount', () => {
   test('prefills with the saved default when random tips are off', () => {
@@ -27,9 +49,21 @@ describe('initialTipAmount', () => {
     expect(Number(initialTipAmount(privates))).toBeLessThanOrEqual(0.002)
   })
 
-  test('falls back to 0.001 XMR when no settings exist', () => {
-    expect(initialTipAmount({})).toBe('0.001')
-    expect(initialTipAmount(undefined)).toBe('0.001')
+  test('falls back to 0.0005 XMR when no settings exist', () => {
+    expect(initialTipAmount({})).toBe('0.0005')
+    expect(initialTipAmount(undefined)).toBe('0.0005')
+    expect(initialTipAmount({ tipDefault: 0 })).toBe('0.0005')
+  })
+
+  test('raises an unset or saved tip to the configured minimum when needed', () => {
+    expect(initialTipAmount(undefined, '750000000')).toBe('0.00075')
+    expect(initialTipAmount({ tipDefault: '500000000' }, '750000000')).toBe('0.00075')
+    expect(initialTipAmount({ tipDefault: '2000000000' }, '750000000')).toBe('0.002')
+  })
+
+  test('uses the configured minimum when the saved random range is entirely below it', () => {
+    const privates = { tipRandom: true, tipRandomMin: '250000000', tipRandomMax: '500000000' }
+    expect(initialTipAmount(privates, '750000000')).toBe('0.00075')
   })
 
   test('handles BigInt-scalar string values from the GraphQL privates', () => {
