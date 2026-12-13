@@ -140,7 +140,7 @@
     "yup": "^1.4.0"
   },
   "engines": {
-    "node": "22.23.5"
+    "node": "22.24.0"
   },
   "standard": {
     "plugins": [
@@ -176,6 +176,7 @@
     "sharp": "^0.35.5",
     "svgo": "^4.1.0",
     "@auth/core": "^0.41.3",
-    "fast-xml-parser": "^5.12.1"
+    "fast-xml-parser": "^5.12.1",
+    "css-what": "^8.1.0"
   }
 }

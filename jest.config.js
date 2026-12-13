@@ -56,7 +56,8 @@ module.exports = createJestConfig({
     // of @noble/hashes 1.x (@noble/curves, @scure/bip39) resolve to their own
     // dual builds via nested deps and are unaffected.
     '^@noble/hashes/sha2\\.js$': '<rootDir>/test/helpers/noble-hashes-shim.js',
-    '^@noble/hashes/utils\\.js$': '<rootDir>/test/helpers/noble-hashes-shim.js'
+    '^@noble/hashes/utils\\.js$': '<rootDir>/test/helpers/noble-hashes-shim.js',
+    '^css-what$': '<rootDir>/test/helpers/css-what.js'
   },
   // The real-DB integration suites (rewardsDistributor, curatorShares, paySub,
   // bountyFunding/Lifecycle, confirmFinalizer, ...) assume they are the SOLE
