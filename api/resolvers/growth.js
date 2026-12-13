@@ -88,9 +88,39 @@ function downvoteScope (sub, me) {
 function feeScope (sub, me) {
   if (sub === ALL_SUB || (!sub && !me)) return Prisma.empty
   if (sub) {
-    return Prisma.sql`AND (f."postId" IS NOT NULL AND f."postId" IN (SELECT "Item".id FROM "Item" WHERE "Item"."subName" = ${sub.name}) OR f."subName" = ${sub.name})`
+    // A paid boost (feeType BOOST, postId, no subName) belongs to every
+    // territory that carries the boosted item's root thread. If the root has
+    // no ItemSub rows, fall back to its legacy subName.
+    return Prisma.sql`AND CASE WHEN f."feeType" = 'BOOST' THEN EXISTS (
+        SELECT 1
+        FROM "Item" boosted
+        JOIN "Item" root ON root.id = COALESCE(boosted."rootId", boosted.id)
+        LEFT JOIN "ItemSub" membership ON membership."itemId" = root.id AND membership."subName" = ${sub.name}
+        WHERE boosted.id = f."postId" AND (
+          membership."itemId" IS NOT NULL OR (
+            root."subName" = ${sub.name} AND NOT EXISTS (
+              SELECT 1 FROM "ItemSub" WHERE "itemId" = root.id
+            )
+          )
+        )
+      ) ELSE f."subName" = ${sub.name}
+        OR f."postId" IN (SELECT "Item".id FROM "Item" WHERE "Item"."subName" = ${sub.name})
+      END`
   }
   return Prisma.sql`AND p."userId" = ${me.id}`
+}
+
+// Spend-category label for a PayIn-linked fee observation. DONATE and BOOST
+// carry their own labels; the four territory fee types group as TERRITORY; any
+// other fee type lands in OTHER so it can never inflate territory spend.
+function feeSpendCategory () {
+  return Prisma.sql`CASE
+    WHEN f."feeType" = 'POSTING' THEN 'POSTING'
+    WHEN f."feeType" = 'DONATE' THEN 'DONATE'
+    WHEN f."feeType" = 'BOOST' THEN 'BOOST'
+    WHEN f."feeType" IN ('TERRITORY_CREATE', 'TERRITORY_BILLING', 'TERRITORY_UNARCHIVE', 'TERRITORY_UPDATE') THEN 'TERRITORY'
+    ELSE 'OTHER'
+  END`
 }
 
 // Returns the slice's scope-able user (the viewer) for every resolver, or
@@ -186,51 +216,32 @@ export default {
       return await models.$queryRaw`
         WITH series AS (
           ${series}
-        ), spenders AS (
+        ), events AS (
           SELECT ${bucket(granularity, Prisma.sql`b."confirmedAt"`)} AS "timeBucket",
-            'DOWNVOTE' AS name, count(DISTINCT b."downvoterId") AS value
+            'DOWNVOTE' AS category, b."downvoterId" AS "userId"
           FROM "ObservedDownvote" b
           WHERE b.state = 'CONFIRMED' AND b."downvoterId" IS NOT NULL
             AND ${inRange(Prisma.sql`b."confirmedAt"`, fromDate, toDate)}
             ${downvoteScope(sub, user)}
-          GROUP BY 1
           UNION ALL
           SELECT ${bucket(granularity, Prisma.sql`f."confirmedAt"`)} AS "timeBucket",
-            'POSTING' AS name, count(DISTINCT p."userId") AS value
+            ${feeSpendCategory()} AS category, p."userId" AS "userId"
           FROM "FeeObservation" f
           JOIN "PayIn" p ON p.id = f."payInId"
-          WHERE f.state = 'CONFIRMED' AND f."feeType" = 'POSTING'
+          WHERE f.state = 'CONFIRMED'
             AND ${inRange(Prisma.sql`f."confirmedAt"`, fromDate, toDate)}
             ${feeScope(sub, user)}
-          GROUP BY 1
-          UNION ALL
-          SELECT ${bucket(granularity, Prisma.sql`f."confirmedAt"`)} AS "timeBucket",
-            'TERRITORY' AS name, count(DISTINCT p."userId") AS value
-          FROM "FeeObservation" f
-          JOIN "PayIn" p ON p.id = f."payInId"
-          WHERE f.state = 'CONFIRMED' AND f."feeType" IN ('TERRITORY_CREATE', 'TERRITORY_BILLING', 'TERRITORY_UNARCHIVE', 'TERRITORY_UPDATE')
-            AND ${inRange(Prisma.sql`f."confirmedAt"`, fromDate, toDate)}
-            ${feeScope(sub, user)}
-          GROUP BY 1
+        ), spenders AS (
+          SELECT "timeBucket", category, count(DISTINCT "userId") AS value
+          FROM events
+          GROUP BY 1, 2
         ), totals AS (
-          SELECT "timeBucket", count(DISTINCT "userId") AS value FROM (
-            SELECT ${bucket(granularity, Prisma.sql`b."confirmedAt"`)} AS "timeBucket", b."downvoterId" AS "userId"
-            FROM "ObservedDownvote" b
-            WHERE b.state = 'CONFIRMED' AND b."downvoterId" IS NOT NULL
-              AND ${inRange(Prisma.sql`b."confirmedAt"`, fromDate, toDate)}
-              ${downvoteScope(sub, user)}
-            UNION ALL
-            SELECT ${bucket(granularity, Prisma.sql`f."confirmedAt"`)} AS "timeBucket", p."userId"
-            FROM "FeeObservation" f
-            JOIN "PayIn" p ON p.id = f."payInId"
-            WHERE f.state = 'CONFIRMED'
-              AND ${inRange(Prisma.sql`f."confirmedAt"`, fromDate, toDate)}
-              ${feeScope(sub, user)}
-          ) x
+          SELECT "timeBucket", count(DISTINCT "userId") AS value
+          FROM events
           GROUP BY 1
         )
         SELECT series."timeBucket" AS time,
-          (COALESCE(jsonb_agg(jsonb_build_object('name', spenders.name, 'value', spenders.value)) FILTER (WHERE spenders.name IS NOT NULL), '[]'::jsonb)
+          (COALESCE(jsonb_agg(jsonb_build_object('name', spenders.category, 'value', spenders.value)) FILTER (WHERE spenders.category IS NOT NULL), '[]'::jsonb)
             || COALESCE((SELECT jsonb_build_array(jsonb_build_object('name', 'total', 'value', t.value)) FROM totals t WHERE t."timeBucket" = series."timeBucket"), '[]'::jsonb)) AS data
         FROM series
         LEFT JOIN spenders ON spenders."timeBucket" = series."timeBucket"
@@ -256,7 +267,7 @@ export default {
           GROUP BY 1
           UNION ALL
           SELECT ${bucket(granularity, Prisma.sql`f."confirmedAt"`)} AS "timeBucket",
-            CASE WHEN f."feeType" = 'POSTING' THEN 'POSTING' ELSE 'TERRITORY' END AS name,
+            ${feeSpendCategory()} AS name,
             sum(f.piconeros) AS value
           FROM "FeeObservation" f
           JOIN "PayIn" p ON p.id = f."payInId"
@@ -294,7 +305,7 @@ export default {
           GROUP BY 1
           UNION ALL
           SELECT ${bucket(granularity, Prisma.sql`f."confirmedAt"`)} AS "timeBucket",
-            CASE WHEN f."feeType" = 'POSTING' THEN 'POSTING' ELSE 'TERRITORY' END AS name,
+            ${feeSpendCategory()} AS name,
             COUNT(*) AS value
           FROM "FeeObservation" f
           JOIN "PayIn" p ON p.id = f."payInId"

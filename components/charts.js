@@ -55,15 +55,20 @@ function xAxisName (when, from, to) {
   }
 }
 
+// Chart-facing labels for series names: DONATE reads as 'donation'; every
+// other name keeps its payTypeShortName form ('boost', 'territory', ...).
+const CHART_LABELS = { DONATE: 'donation' }
+const chartLabel = name => CHART_LABELS[name] ?? payTypeShortName(name)
+
 export const transformData = data => {
   const names = [...new Set(data.flatMap(entry => entry.data.map(entry1 => entry1.name)))]
   return data.map(entry => {
     const obj = { time: entry.time }
     names.forEach(name => {
-      obj[payTypeShortName(name)] = 0
+      obj[chartLabel(name)] = 0
     })
     entry.data.forEach(entry1 => {
-      obj[payTypeShortName(entry1.name)] = entry1.value
+      obj[chartLabel(entry1.name)] = entry1.value
     })
     return obj
   })
