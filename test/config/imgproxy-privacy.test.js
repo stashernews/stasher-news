@@ -8,7 +8,7 @@ describe('production imgproxy privacy configuration', () => {
   const caddy = read('docker/caddy/Caddyfile.prod')
   const media = caddy.match(/^media\.stasher\.news \{\r?\n([\s\S]*?)^\}/m)?.[1]
   const imgproxy = read('docker-compose.yml').match(
-    /^  imgproxy:\r?\n([\s\S]*?)(?=^  [a-z][\w-]*:|(?![\s\S]))/m
+    /^ {2}imgproxy:\r?\n([\s\S]*?)(?=^ {2}[a-z][\w-]*:|(?![\s\S]))/m
   )?.[1]
 
   test.each(['X-Forwarded-For', 'CF-Connecting-IP', 'X-Real-IP'])(
@@ -26,10 +26,10 @@ describe('production imgproxy privacy configuration', () => {
 
   test('imgproxy Docker logs have explicit service-local rotation', () => {
     expect(imgproxy).toBeDefined()
-    expect(imgproxy).toMatch(/^    logging:\s*$/m)
-    expect(imgproxy).toMatch(/^      driver: json-file\s*$/m)
-    expect(imgproxy).toMatch(/^        max-size: "10m"\s*$/m)
-    expect(imgproxy).toMatch(/^        max-file: "3"\s*$/m)
+    expect(imgproxy).toMatch(/^ {4}logging:\s*$/m)
+    expect(imgproxy).toMatch(/^ {6}driver: json-file\s*$/m)
+    expect(imgproxy).toMatch(/^ {8}max-size: "10m"\s*$/m)
+    expect(imgproxy).toMatch(/^ {8}max-file: "3"\s*$/m)
   })
 
   test('imgproxy port remains loopback-only', () => {

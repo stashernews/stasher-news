@@ -19,7 +19,7 @@ import { applyRewardsReconciliation } from '@/api/monero/applyRewardsReconciliat
 //    positive row without funding evidence (refused atomically).
 //
 // The scratch databases live on the same disposable PG server and are dropped
-// after each test; nothing here writes to stasher_rewards_repair_test or any
+// after the suite; nothing here writes to stasher_rewards_repair_test or any
 // other existing database.
 //
 // Runs only in the dedicated isolated runner (DATABASE_URL pointing at
@@ -137,18 +137,18 @@ const seedFeeObservation = async (scratch, { txHash, postId, piconeros, feeType 
     admin = new PrismaClient({ datasourceUrl: adminUrl() })
   })
 
-  afterEach(async () => {
-    if (!admin) return
-    while (scratchDbs.length) {
-      await admin.$executeRawUnsafe(`DROP DATABASE IF EXISTS "${scratchDbs.pop()}" WITH (FORCE)`)
-    }
-    while (tempDirs.length) rmSync(tempDirs.pop(), { recursive: true, force: true })
-  })
-
   afterAll(async () => {
-    if (admin) await admin.$disconnect()
-    if (db) await db.$disconnect()
-  })
+    // Drop each test's database only after no other test can create one.
+    // Forced drops can take longer than the default Jest hook timeout.
+    try {
+      for (const name of scratchDbs) {
+        await admin.$executeRawUnsafe(`DROP DATABASE IF EXISTS "${name}" WITH (FORCE)`)
+      }
+    } finally {
+      for (const dir of tempDirs) rmSync(dir, { recursive: true, force: true })
+      await Promise.all([admin?.$disconnect(), db?.$disconnect()])
+    }
+  }, migrationTimeoutMs)
 
   const createScratchDb = async (name) => {
     await admin.$executeRawUnsafe(`DROP DATABASE IF EXISTS "${name}" WITH (FORCE)`)
