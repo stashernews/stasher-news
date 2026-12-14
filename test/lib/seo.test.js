@@ -1,0 +1,180 @@
+/* eslint-env jest */
+import {
+  SITE_NAME,
+  SITE_URL,
+  SITE_TAGLINE,
+  SITE_TAGLINE_TITLE,
+  SITE_DESCRIPTION,
+  SITE_HOME_TITLE,
+  REWARDS_TITLE,
+  REWARDS_DESCRIPTION,
+  TRANSPARENCY_TITLE,
+  TRANSPARENCY_DESCRIPTION,
+  CREATOR_REWARDS_TITLE,
+  CREATOR_REWARDS_DESCRIPTION,
+  ITEM_ALIAS_PATHS,
+  formatPageTitle,
+  getCanonicalPath,
+  canonicalItemPath,
+  buildCanonicalUrl,
+  resolveSeo
+} from '@/lib/seo'
+
+const EM_DASH = '\u2014'
+
+test('authored SEO copy contains no em dash', () => {
+  for (const value of [
+    SITE_TAGLINE,
+    SITE_DESCRIPTION,
+    SITE_HOME_TITLE,
+    REWARDS_TITLE,
+    REWARDS_DESCRIPTION,
+    TRANSPARENCY_TITLE,
+    TRANSPARENCY_DESCRIPTION,
+    CREATOR_REWARDS_TITLE,
+    CREATOR_REWARDS_DESCRIPTION
+  ]) {
+    expect(value).not.toContain(EM_DASH)
+  }
+})
+
+test('inner page titles use the backslash template', () => {
+  expect(formatPageTitle(TRANSPARENCY_TITLE)).toBe('Rewards Wallet Transparency \\ Stasher News')
+  expect(formatPageTitle('Rewards')).toBe('Rewards \\ Stasher News')
+  expect(formatPageTitle(null)).toBe(SITE_NAME)
+})
+
+test('homepage title is brand first', () => {
+  expect(SITE_HOME_TITLE).toBe('Stasher News \\ Put your Monero where your mouth is')
+  expect(SITE_HOME_TITLE).toContain(SITE_TAGLINE_TITLE)
+})
+
+test('canonical paths strip query, hash and trailing slash', () => {
+  expect(getCanonicalPath('/items/123?view=answers#comment')).toBe('/items/123')
+  expect(getCanonicalPath('/transparency/')).toBe('/transparency')
+  expect(getCanonicalPath('/')).toBe('/')
+})
+
+test('canonical paths map rewritten documentation aliases', () => {
+  expect(getCanonicalPath('/items/349?x=1')).toBe('/faq')
+  expect(canonicalItemPath(349)).toBe('/faq')
+  expect(canonicalItemPath('123')).toBe('/items/123')
+  expect(ITEM_ALIAS_PATHS[81862]).toBe('/guide')
+})
+
+test('buildCanonicalUrl joins the origin and canonical path', () => {
+  expect(buildCanonicalUrl('/items/123?x=1', 'https://stasher.news/')).toBe('https://stasher.news/items/123')
+  expect(buildCanonicalUrl('/items/349?x=1', 'https://stasher.news')).toBe('https://stasher.news/faq')
+})
+
+test('homepage defaults carry the motto and wedge description', () => {
+  const seo = resolveSeo({ asPath: '/' })
+  expect(seo.title).toBe(SITE_HOME_TITLE)
+  expect(seo.description).toBe(SITE_DESCRIPTION)
+  expect(seo.canonical).toBe(`${SITE_URL}/`)
+})
+
+test('explicit page overrides win and use the canonical path', () => {
+  const seo = resolveSeo({
+    asPath: '/transparency?view=full',
+    title: TRANSPARENCY_TITLE,
+    description: TRANSPARENCY_DESCRIPTION
+  })
+  expect(seo.title).toBe('Rewards Wallet Transparency \\ Stasher News')
+  expect(seo.description).toBe(TRANSPARENCY_DESCRIPTION)
+  expect(seo.canonical).toBe(`${SITE_URL}/transparency`)
+})
+
+test('item pages keep item title and description with the sub suffix', () => {
+  const seo = resolveSeo({
+    asPath: '/items/123?view=answers',
+    sub: 'monero',
+    item: {
+      id: 123,
+      title: 'Hello',
+      text: '**Body** text',
+      user: { name: 'alice' },
+      piconeros: '0',
+      url: null,
+      ncomments: 2,
+      boost: 0
+    }
+  })
+  expect(seo.title).toBe('Hello \\ Stasher News ~monero')
+  expect(seo.description).toBe('Body text [2 comments]')
+  expect(seo.canonical).toBe(`${SITE_URL}/items/123`)
+})
+
+test('alias item pages canonicalize the title page to the alias path', () => {
+  const seo = resolveSeo({
+    asPath: '/items/349',
+    item: {
+      id: 349,
+      title: 'FAQ',
+      text: 'Answers',
+      user: { name: 'stasher' },
+      piconeros: '0',
+      ncomments: 0,
+      boost: 0
+    }
+  })
+  expect(seo.title).toBe('FAQ \\ Stasher News')
+  expect(seo.canonical).toBe(`${SITE_URL}/faq`)
+})
+
+test('profile pages use @name titles and keep the summary description', () => {
+  const seo = resolveSeo({
+    asPath: '/alice',
+    user: { name: 'alice', optional: { stacked: null }, nitems: 3 }
+  })
+  expect(seo.title).toBe('@alice \\ Stasher News')
+  expect(seo.description).toBe('@alice has [3 items]')
+})
+
+test('custom domains use branding title, tagline and origin', () => {
+  const branding = {
+    title: 'Monero Turf',
+    tagline: 'Private Monero talk',
+    origin: 'https://turf.example/',
+    subName: 'monero'
+  }
+  const home = resolveSeo({ asPath: '/?utm=1', branding })
+  expect(home.title).toBe('Monero Turf')
+  expect(home.description).toBe('Private Monero talk')
+  expect(home.canonical).toBe('https://turf.example/')
+
+  const post = resolveSeo({
+    asPath: '/items/5?view=1',
+    branding,
+    item: {
+      id: 5,
+      title: 'Post',
+      text: '',
+      url: null,
+      user: { name: 'bob' },
+      piconeros: '1000',
+      ncomments: 0,
+      boost: 0
+    }
+  })
+  expect(post.title).toBe('Post \\ Monero Turf')
+  expect(post.canonical).toBe('https://turf.example/items/5')
+})
+
+test('user-generated em dashes pass through unchanged', () => {
+  const seo = resolveSeo({
+    asPath: '/items/1',
+    item: {
+      id: 1,
+      title: `A ${EM_DASH} B`,
+      text: `Body ${EM_DASH} text`,
+      user: { name: 'alice' },
+      piconeros: '0',
+      url: null,
+      ncomments: 0,
+      boost: 0
+    }
+  })
+  expect(seo.title).toBe(`A ${EM_DASH} B \\ Stasher News`)
+  expect(seo.description).toBe(`Body ${EM_DASH} text`)
+})
