@@ -21,6 +21,7 @@ import { createMoneroWallRatingLoader } from '@/lib/monero-wall/rating-loader'
 import { createUserLoader, createSubLoader, createQuotedItemLoader } from '@/api/loaders'
 import { createCreatorRewardLoader } from '@/lib/creatorRewards'
 import { getDomainBranding, SN_MAIN_DOMAIN } from '@/lib/domains'
+import { getRequestOrigin } from '@/lib/safe-url'
 import { lwsClient } from './monero/lwsClient'
 import { logWarn, logError } from '@/lib/logger'
 
@@ -259,6 +260,9 @@ export function getGetServerSideProps (
     }
 
     const branding = await brandingPromise
+    // custom-domain canonical URLs need the origin the request arrived on;
+    // main-site requests have no branding, so origin is never attached there
+    const origin = getRequestOrigin(req)
     const { data: { price } } = await pricePromise
     const { data: { blockHeight } } = await blockHeightPromise
     // An unavailable display-settings prefetch must not take down the page;
@@ -271,7 +275,7 @@ export function getGetServerSideProps (
     return {
       props: {
         ...props,
-        branding,
+        branding: branding && origin ? { ...branding, origin } : branding,
         me,
         price,
         blockHeight,

@@ -23,6 +23,7 @@ import { ME } from '../../fragments/users'
 import { PRICE } from '../../fragments/price'
 import { BLOCK_HEIGHT } from '../../fragments/blockHeight'
 import { logWarn, logError } from '../../lib/logger'
+import { getDomainBranding } from '../../lib/domains'
 
 jest.mock('@apollo/client', () => {
   const { gql } = require('graphql-tag')
@@ -162,4 +163,21 @@ test('characterization: happy path returns the full SSR props shape', async () =
       apollo: { query: print(PAGE_QUERY), variables: { id: 1 } }
     })
   })
+})
+
+test('custom-domain branding carries the request origin for canonical URLs', async () => {
+  getDomainBranding.mockResolvedValueOnce({ subName: 'monero', title: 'Monero Turf' })
+  const req = {
+    url: '/items/1',
+    headers: { host: 'monero.example', 'x-forwarded-proto': 'https' },
+    cookies: {}
+  }
+  const res = { writeHead: jest.fn(() => ({ end: jest.fn() })), end: jest.fn() }
+  const gssp = getGetServerSideProps({ query: PAGE_QUERY, variables: { id: 1 } })
+  const result = await gssp({ req, res, query: { id: '1' } })
+  expect(result.props.branding).toEqual(expect.objectContaining({
+    subName: 'monero',
+    title: 'Monero Turf',
+    origin: 'https://monero.example'
+  }))
 })
