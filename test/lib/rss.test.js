@@ -1,8 +1,17 @@
 /* eslint-env jest */
-import { generateRssFeed } from '@/lib/rss'
+import rss, { generateRssFeed } from '@/lib/rss'
+import { SITE_TAGLINE } from '@/lib/seo'
 
-jest.mock('../../api/ssrApollo', () => ({ __esModule: true, default: () => ({}) }))
-jest.mock('../../lib/domains', () => ({ getDomainBranding: async () => null }))
+let mockBranding
+// `@/` aliases resolve in import statements (rewritten at transform time) but
+// not in jest.mock() strings, so mock specifiers here are relative paths.
+// The stub client answers the items query with an empty feed: these tests pin
+// the channel copy, not the query results.
+jest.mock('../../api/ssrApollo', () => ({
+  __esModule: true,
+  default: async () => ({ query: async () => ({ data: { items: { items: [] } } }) })
+}))
+jest.mock('../../lib/domains', () => ({ getDomainBranding: async () => mockBranding }))
 
 // saxes is a strict, conforming XML processor, already installed as jsdom's
 // dependency: a feed it rejects is a feed subscribers cannot read. saxes 6
@@ -49,4 +58,35 @@ test('the author name is escaped too', async () => {
   const xml = feed([item({ user: { name: 'a <b> & "c"' } })])
   await expect(parse(xml)).resolves.toBeUndefined()
   expect(xml).toContain('<atom:name>a &lt;b&gt; &amp; &quot;c&quot;</atom:name>')
+})
+
+// channel copy: the default subtitle is SITE_TAGLINE and custom-domain
+// branding still overrides it. With an empty items list the channel's
+// <description> is the only one in the document, so it can be matched out
+// and compared exactly.
+const branding = { title: 'Monero Turf', tagline: 'Private Monero talk', subName: 'monero' }
+
+const channelDescription = (xml) => xml.match(/<description>([\s\S]*?)<\/description>/)[1]
+
+const callRss = async (req) => {
+  let xml = ''
+  const res = { setHeader () {}, write (c) { xml += c }, end () {} }
+  await rss('query { items { items { id } } }')({ req, res, query: {} })
+  return xml
+}
+
+beforeEach(() => { mockBranding = null })
+
+test('the main-site channel description is SITE_TAGLINE', async () => {
+  const xml = await callRss({ headers: { host: 'stasher.news' } })
+
+  expect(channelDescription(xml)).toBe(SITE_TAGLINE)
+})
+
+test('custom-domain branding tagline still overrides the channel description', async () => {
+  mockBranding = branding
+  const xml = await callRss({ headers: { host: 'turf.example', 'x-forwarded-proto': 'https' } })
+
+  expect(channelDescription(xml)).toBe(branding.tagline)
+  expect(channelDescription(xml)).not.toBe(SITE_TAGLINE)
 })

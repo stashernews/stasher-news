@@ -16,6 +16,7 @@ import { GrowthPieChartSkeleton } from '@/components/charts-skeletons'
 import { useMemo } from 'react'
 import { CompactLongCountdown } from '@/components/countdown'
 import { payTypeShortName } from '@/lib/pay-in'
+import { REWARDS_DESCRIPTION, REWARDS_TITLE } from '@/lib/seo'
 import DonateModal from '@/components/donate-modal'
 import ContributorRewards from '@/components/contributor-rewards'
 import { curatorBudgetHeadline } from '@/components/pool-health'
@@ -144,12 +145,13 @@ export default function Rewards ({ ssrData }) {
   if (!dat) return <PageLoading />
 
   return (
-    <Layout footerLinks>
+    <Layout footerLinks title={REWARDS_TITLE} description={REWARDS_DESCRIPTION}>
       <Row className='pb-3'>
         <Col>
           <div
             className='d-flex flex-column sticky-lg-top py-5'
           >
+            <h1 className='text-center text-muted fs-4 mb-2'>Rewards</h1>
             <CuratorBudgetCopy budget={dat.curatorBudget} time={time} />
             <div className='text-center mt-2'>
               <Link href='/faq#how-do-i-earn-xmr-on-stasher-news' className='text-info fw-normal'>

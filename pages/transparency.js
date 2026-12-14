@@ -11,6 +11,7 @@ import { formatShare, piconerosToXmr } from '@/lib/format'
 import { copyDrawdownWeeks, formatMultiple } from '@/lib/curatorBudgetCopy'
 import { CURATOR_FALLBACK_CAP_PICONEROS } from '@/lib/rewardsAccounting'
 import { poolStatusClass, runwayLabel } from '@/components/pool-health'
+import { TRANSPARENCY_DESCRIPTION, TRANSPARENCY_TITLE } from '@/lib/seo'
 
 const REWARDS_WALLET = gql`
   query rewardsWalletInfo {
@@ -221,10 +222,10 @@ export default function Transparency ({ ssrData }) {
   const targetMultiple = budget?.targetMultBps == null ? '1.5×' : formatMultipleOrDash(budget.targetMultBps)
 
   return (
-    <Layout footerLinks>
+    <Layout footerLinks title={TRANSPARENCY_TITLE} description={TRANSPARENCY_DESCRIPTION}>
       <Row className='justify-content-center py-5'>
         <Col lg={8} xs={12}>
-          <h2 className='text-center text-muted'>Rewards Wallet Transparency</h2>
+          <h1 className='text-center text-muted fs-2'>Rewards Wallet Transparency</h1>
           <p className='text-center text-muted pb-4'>
             The platform rewards wallet is StasherNews's only custodial component.
             Downvotes, posting fees, and territory fees land here and fund weekly
@@ -239,7 +240,7 @@ export default function Transparency ({ ssrData }) {
             <Stat label='Network' value={w.network} />
           </div>
 
-          <h4 className='text-muted'>Pool health</h4>
+          <h2 className='text-muted fs-4 mt-4'>Pool health</h2>
           <p className='text-muted'>
             <small>
               The trend compares income with payouts over the last four weekly
@@ -280,7 +281,7 @@ export default function Transparency ({ ssrData }) {
                 : 'No full-wallet reconciliation check has been published yet.'}
           </small>
 
-          <h4 className='text-muted mt-4'>How payouts are budgeted</h4>
+          <h2 className='text-muted fs-4 mt-4'>How payouts are budgeted</h2>
           <p className='text-muted'>
             <small>
               {isDynamicBudget
@@ -306,7 +307,7 @@ export default function Transparency ({ ssrData }) {
             </small>
           </p>
 
-          <h4 className='text-muted mt-4'>Activity</h4>
+          <h2 className='text-muted fs-4 mt-4'>Activity</h2>
           <div className='d-flex flex-wrap justify-content-between border-bottom border-top py-3 my-2'>
             <Stat label='Distributions' value={health.distributionCount} sub='completed weekly runs' />
             <Stat label='Payouts' value={health.payoutCount} sub={`${health.curatorCount} unique curator${health.curatorCount === 1 ? '' : 's'}, all-time`} />
@@ -314,7 +315,7 @@ export default function Transparency ({ ssrData }) {
             <Stat label='Payouts delivered' value={deliveredShare(health.deliveredPayoutBps)} sub='relayed on chain, of all attempted' />
           </div>
 
-          <h4 className='text-muted mt-4'>Income mix (all-time)</h4>
+          <h2 className='text-muted fs-4 mt-4'>Income mix (all-time)</h2>
           <p className='text-muted'>
             <small>
               Where every confirmed inflow since the wallet opened came from, as a share
@@ -327,7 +328,7 @@ export default function Transparency ({ ssrData }) {
             <InflowMix mix={w.inflowMix} />
           </div>
 
-          <h4 className='text-muted mt-4'>Distribution log</h4>
+          <h2 className='text-muted fs-4 mt-4'>Distribution log</h2>
           <p className='text-muted'>
             <small>
               Recent weekly curator distributions. Each payout is a real on-chain
@@ -458,7 +459,7 @@ export default function Transparency ({ ssrData }) {
               )}
 
           <div className='alert alert-light mt-4'>
-            <h6>Verify independently</h6>
+            <h2 className='fs-6'>Verify independently</h2>
             <p className='mb-1'>
               The wallet address is public and every payout and sweep tx hash above
               can be looked up on the chain. The public view key above is embedded

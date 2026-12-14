@@ -3,6 +3,7 @@ import { PUBLIC_MEDIA_URL } from '@/lib/constants'
 import { imgProxyEnabled, processResize } from '@/lib/imgproxy'
 import { getRequestOrigin } from '@/lib/safe-url'
 import { truncateString } from '@/lib/format'
+import { SITE_DESCRIPTION } from '@/lib/seo'
 
 const PWA_ICON_SIZES = [48, 72, 96, 128, 192, 384, 512]
 const black = '#121214'
@@ -117,7 +118,7 @@ const defaultManifest = {
       url: 'url'
     }
   },
-  description: 'moderating forums with money',
+  description: SITE_DESCRIPTION,
   categories: ['news', 'community', 'money'],
   screenshots: [
     {
