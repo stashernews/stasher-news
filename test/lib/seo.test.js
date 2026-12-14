@@ -17,7 +17,10 @@ import {
   getCanonicalPath,
   canonicalItemPath,
   buildCanonicalUrl,
-  resolveSeo
+  resolveSeo,
+  serializeJsonLd,
+  buildWebSiteSchema,
+  buildDiscussionForumPostingSchema
 } from '@/lib/seo'
 
 const EM_DASH = '\u2014'
@@ -177,4 +180,118 @@ test('user-generated em dashes pass through unchanged', () => {
   })
   expect(seo.title).toBe(`A ${EM_DASH} B \\ Stasher News`)
   expect(seo.description).toBe(`Body ${EM_DASH} text`)
+})
+
+const basePost = {
+  id: 42,
+  title: 'Monero discussion',
+  excerpt: 'Public teaser',
+  text: 'Hidden full text that must not appear',
+  createdAt: '2026-12-01T10:00:00.000Z',
+  updatedAt: '2026-12-02T10:00:00.000Z',
+  addendumUpdatedAt: null,
+  user: { name: 'alice' },
+  ncomments: 7,
+  status: 'ACTIVE',
+  feeStatus: 'FEE_NOT_REQUIRED',
+  bountyPiconeros: 0n,
+  bountyStatus: 'UNFUNDED',
+  deletedAt: null,
+  bio: false,
+  isJob: false,
+  parentId: null
+}
+
+test('serializeJsonLd escapes script-breaking characters and round trips', () => {
+  const input = { headline: 'x</script><script>alert(1)</script>\u2028\u2029' }
+  const serialized = serializeJsonLd(input)
+  expect(serialized).not.toContain('</script')
+  expect(serialized).toContain('\\u003c/script')
+  expect(serialized).toContain('\\u2028')
+  expect(serialized).toContain('\\u2029')
+  expect(JSON.parse(serialized)).toEqual(input)
+})
+
+test('WebSite schema advertises the search endpoint', () => {
+  expect(buildWebSiteSchema({ origin: 'https://stasher.news', siteName: 'Stasher News' })).toEqual({
+    '@context': 'https://schema.org',
+    '@type': 'WebSite',
+    name: 'Stasher News',
+    url: 'https://stasher.news/',
+    potentialAction: {
+      '@type': 'SearchAction',
+      target: {
+        '@type': 'EntryPoint',
+        urlTemplate: 'https://stasher.news/search?q={search_term_string}'
+      },
+      'query-input': 'required name=search_term_string'
+    }
+  })
+})
+
+test('DiscussionForumPosting schema uses canonical URL, dates, excerpt and comment count', () => {
+  const schema = buildDiscussionForumPostingSchema({
+    item: basePost,
+    origin: 'https://stasher.news',
+    siteName: 'Stasher News'
+  })
+  expect(schema).toEqual({
+    '@context': 'https://schema.org',
+    '@type': 'DiscussionForumPosting',
+    headline: 'Monero discussion',
+    url: 'https://stasher.news/items/42',
+    mainEntityOfPage: 'https://stasher.news/items/42',
+    datePublished: '2026-12-01T10:00:00.000Z',
+    dateModified: '2026-12-02T10:00:00.000Z',
+    author: {
+      '@type': 'Person',
+      name: 'alice',
+      url: 'https://stasher.news/alice'
+    },
+    isPartOf: {
+      '@type': 'WebSite',
+      name: 'Stasher News',
+      url: 'https://stasher.news/'
+    },
+    text: 'Public teaser',
+    interactionStatistic: {
+      '@type': 'InteractionCounter',
+      interactionType: { '@type': 'CommentAction' },
+      userInteractionCount: 7
+    }
+  })
+  expect(JSON.stringify(schema)).not.toContain('Hidden full text')
+})
+
+test('DiscussionForumPosting schema points alias item ids at the alias path', () => {
+  const schema = buildDiscussionForumPostingSchema({
+    item: { ...basePost, id: 349, title: 'FAQ', excerpt: null },
+    origin: 'https://stasher.news'
+  })
+  expect(schema.url).toBe('https://stasher.news/faq')
+  expect(schema.mainEntityOfPage).toBe('https://stasher.news/faq')
+  expect(schema).not.toHaveProperty('text')
+})
+
+test('DiscussionForumPosting schema omits non-public and non-post items', () => {
+  const excluded = [
+    ['comment', { parentId: 1 }],
+    ['bio', { bio: true }],
+    ['job', { isJob: true }],
+    ['missing title', { title: null }],
+    ['deleted', { deletedAt: new Date() }],
+    ['stopped', { status: 'STOPPED' }],
+    ['pending fee', { feeStatus: 'PENDING_FEE' }],
+    ['unfunded bounty', { bountyPiconeros: 1000n, bountyStatus: 'UNFUNDED' }]
+  ]
+  for (const [, patch] of excluded) {
+    expect(buildDiscussionForumPostingSchema({
+      item: { ...basePost, ...patch },
+      origin: 'https://stasher.news'
+    })).toBeNull()
+  }
+  expect(buildDiscussionForumPostingSchema({
+    item: { ...basePost, bountyPiconeros: 1000n, bountyStatus: 'FUNDED' },
+    origin: 'https://stasher.news'
+  })).not.toBeNull()
 })
