@@ -13,11 +13,11 @@ import TurfGiftBanner from './turf-gift-banner'
 
 export default function Layout ({
   sub, contain = true, footer = true, footerLinks = true,
-  containClassName = '', seo = true, item, user, hideMobileNav = false, children
+  containClassName = '', seo = true, item, user, title, description, hideMobileNav = false, children
 }) {
   return (
     <>
-      {seo && <Seo sub={sub} item={item} user={user} />}
+      {seo && <Seo sub={sub} item={item} user={user} title={title} description={description} />}
       <Navigation sub={sub} hideMobileNav={hideMobileNav} />
       <WalletWarning />
       {contain

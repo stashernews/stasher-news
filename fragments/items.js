@@ -163,6 +163,8 @@ export const ITEM_FULL_FIELDS = gql`
   fragment ItemFullFields on Item {
     ...ItemFields
     ...ItemAddendumFields
+    # modification date for the item page's structured data
+    updatedAt
     bountyAwardedAt
     bountyWinnerCommentId
     bountyWinnerName
