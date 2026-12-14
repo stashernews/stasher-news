@@ -52,11 +52,14 @@ export default function AccordianItem ({ header, body, className, headerColor = 
   )
 }
 
-export function AccordianCard ({ header, children, show, className }) {
+// headerAs is the element the accordion header renders as: an H1 on turf pages
+// (the turf name is the page's main heading), an H2 where the card is only a
+// compact summary inside another page (e.g. a transaction's context)
+export function AccordianCard ({ header, children, show, className, headerAs = 'h2' }) {
   return (
     <Accordion defaultActiveKey={show === false ? undefined : '0'} className={className}>
       <Accordion.Item eventKey='0'>
-        <Accordion.Header>{header}</Accordion.Header>
+        <Accordion.Header as={headerAs}>{header}</Accordion.Header>
         <Accordion.Body>
           {children}
         </Accordion.Body>

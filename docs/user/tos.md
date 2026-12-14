@@ -4,7 +4,7 @@ id: 338393
 sub: stasher
 ---
 
-# Stasher News Terms of Service
+## Stasher News Terms of Service
 
 This document is a work in progress. Please check back for updates, and if you have any concerns or feedback, share them in the comments below or email hello@stasher.news.
 

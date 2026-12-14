@@ -178,11 +178,12 @@ function NymEdit ({ user, setEditting }) {
   )
 }
 
-function NymView ({ user, isMe, setEditting }) {
+// the profile page's main heading: the nym itself
+export function NymView ({ user, isMe, setEditting }) {
   const { me } = useMe()
   return (
     <div className='d-flex align-items-center mb-2'>
-      <div className={styles.username}>@{user.name}<Badges className='ms-2' user={user} badgeClassName='fill-grey' /></div>
+      <h1 className={styles.username} style={{ fontFamily: 'inherit', fontWeight: 'bold', color: 'inherit' }}>@{user.name}<Badges className='ms-2' user={user} badgeClassName='fill-grey' /></h1>
       {isMe &&
         <Button className='py-0' style={{ lineHeight: '1.25' }} variant='link' onClick={() => setEditting(true)}>edit nym</Button>}
       {!isMe && me && <NymActionDropdown user={user} />}

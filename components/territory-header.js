@@ -25,11 +25,14 @@ export const SubscribeTerritoryContextProvider = ({ children, value }) => (
 
 export const useSubscribeTerritoryContext = () => useContext(SubscribeTerritoryContext)
 
-export function TerritoryDetails ({ sub, children, className, show, truncated }) {
+// headerAs defaults to an H1: a turf page's name is its main heading. Compact
+// summaries elsewhere (payIn/context.js) pass 'h2' to keep the page's H1 free.
+export function TerritoryDetails ({ sub, children, className, show, truncated, headerAs = 'h1' }) {
   return (
     <AccordianCard
       className={className}
       show={show}
+      headerAs={headerAs}
       header={
         <small className='text-muted fw-bold align-items-center d-flex'>
           {sub.name}

@@ -210,13 +210,31 @@ describe('award trigger visibility on comments', () => {
     await act(async () => { root.unmount() })
   })
 
-  it("renders on a comment's own permalink surface (replyOpen)", async () => {
+  it("renders on a comment's own permalink surface (replyOpen) with a Comment on H1", async () => {
     // item-full.js renders a comment page as
     // <Comment topLevel replyOpen includeParent noComments>; Reply itself
     // renders no children there (its action row is replaced by the editor).
+    mockRoot = fundedRoot({ title: 'Root post' })
     const root = await renderComment({ topLevel: true, replyOpen: true, includeParent: true, noComments: true })
+    expect(container.querySelector('h1')?.textContent).toBe('Comment on: Root post')
     expect(container.querySelector('[data-testid="reply"]')).toBeTruthy()
     expect(awardControl()).toBeTruthy()
+    await act(async () => { root.unmount() })
+  })
+
+  it('does not render an H1 on an ordinary comment (the H1 is permalink-only)', async () => {
+    const root = await renderComment()
+    expect(container.querySelector('h1')).toBeNull()
+    await act(async () => { root.unmount() })
+  })
+
+  it('renders the permalink H1 visually hidden, first in the comment, with a fallback title', async () => {
+    mockRoot = fundedRoot({ title: undefined })
+    const root = await renderComment({ topLevel: true, replyOpen: true, includeParent: true, noComments: true })
+    const h1 = container.querySelector('h1')
+    expect(h1.className).toBe('visually-hidden')
+    expect(h1.textContent).toBe('Comment on: discussion')
+    expect(container.firstElementChild.firstElementChild).toBe(h1)
     await act(async () => { root.unmount() })
   })
 

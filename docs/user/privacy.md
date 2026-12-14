@@ -4,7 +4,7 @@ id: 338369
 sub: stasher
 ---
 
-# Stasher News Privacy Policy
+## Stasher News Privacy Policy
 
 ##### Last Updated: October 8, 2026
 

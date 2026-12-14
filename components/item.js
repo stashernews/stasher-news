@@ -57,6 +57,25 @@ export function SearchTitle ({ title }) {
   })
 }
 
+// Bootstrap's reboot and the rebrand theme give headings their own type (size,
+// weight, line-height, display font, heading color). The page H1 only wraps the
+// title link, so it inherits all of it and the title keeps the type it has on
+// feed rows.
+const INHERITED_TITLE_STYLE = {
+  fontSize: 'inherit',
+  fontWeight: 'inherit',
+  lineHeight: 'inherit',
+  fontFamily: 'inherit',
+  color: 'inherit'
+}
+
+// the title of a post or job page is that page's H1; feed rows keep the bare link
+export function HeadingTitle ({ full, children }) {
+  return full
+    ? <h1 className='d-inline m-0' style={INHERITED_TITLE_STYLE}>{children}</h1>
+    : children
+}
+
 function mediaType ({ url, imgproxyUrls }) {
   const { me } = useMe()
   // `url &&` guard: with NEXT_PUBLIC_IMGPROXY_URL unset (e.g. CI) the regexp
@@ -119,6 +138,31 @@ export default function Item ({
   // feed previews show at most one image: when the post's own uploads render
   // in CardMedia, the X card drops its image (often the same picture re-uploaded)
   const showsUploadPreview = !full && !noMedia && cardPreviews(item, me).length > 0
+  // one title link for the feed card and the post page; only the post page
+  // (full) wraps it in the page's H1. Inside the H1 the link is no longer a
+  // flex item of .main, so there it is a block and keeps laying out its own
+  // lines exactly as it does on feed rows
+  const titleLink = (
+    <Link
+      href={`/items/${item.id}`}
+      onClick={(e) => onItemClick(e, router, item)}
+      ref={titleRef}
+      className={classNames(`${styles.title} text-reset me-2`, full && 'd-block')}
+    >
+      {item.searchTitle ? <SearchTitle title={item.searchTitle} /> : item.title}
+      {item.pollCost && <PollIndicator item={item} />}
+      <CreatorRewardIcon reward={item.creatorReward} />
+      {item.bounty > 0 &&
+        <span className={styles.icon}>
+          <ActionTooltip notForm overlayText={`${piconerosToMXmr(BigInt(item.bounty) * 1000n)} ${item.bountyPaidTo?.length ? ' paid' : ' bounty'}`}>
+            <BountyIcon className={`${styles.bountyIcon} ${item.bountyPaidTo?.length ? 'fill-success' : 'fill-grey'}`} height={16} width={16} />
+          </ActionTooltip>
+        </span>}
+      {hasVideo
+        ? <span className={styles.icon}><VideoIcon className='fill-grey ms-2' height={16} width={16} /></span>
+        : media === 'image' && <span className={styles.icon}><ImageIcon className='fill-grey ms-2' height={16} width={16} /></span>}
+    </Link>
+  )
 
   return (
     <>
@@ -138,25 +182,7 @@ export default function Item ({
             : <VoteColumn item={item} className={styles.upvote} />}
         <div className={`${styles.hunk} item-hunk`}>
           <div className={`${styles.main} flex-wrap`}>
-            <Link
-              href={`/items/${item.id}`}
-              onClick={(e) => onItemClick(e, router, item)}
-              ref={titleRef}
-              className={`${styles.title} text-reset me-2`}
-            >
-              {item.searchTitle ? <SearchTitle title={item.searchTitle} /> : item.title}
-              {item.pollCost && <PollIndicator item={item} />}
-              <CreatorRewardIcon reward={item.creatorReward} />
-              {item.bounty > 0 &&
-                <span className={styles.icon}>
-                  <ActionTooltip notForm overlayText={`${piconerosToMXmr(BigInt(item.bounty) * 1000n)} ${item.bountyPaidTo?.length ? ' paid' : ' bounty'}`}>
-                    <BountyIcon className={`${styles.bountyIcon} ${item.bountyPaidTo?.length ? 'fill-success' : 'fill-grey'}`} height={16} width={16} />
-                  </ActionTooltip>
-                </span>}
-              {hasVideo
-                ? <span className={styles.icon}><VideoIcon className='fill-grey ms-2' height={16} width={16} /></span>
-                : media === 'image' && <span className={styles.icon}><ImageIcon className='fill-grey ms-2' height={16} width={16} /></span>}
-            </Link>
+            <HeadingTitle full={full}>{titleLink}</HeadingTitle>
             <MoneroWallRatingBadge rating={item.moneroWallRating} />
             {item.url && !media && !mainIsSelected && <ItemLink url={item.url} rel={item.rel} />}
           </div>

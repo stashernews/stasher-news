@@ -4,7 +4,7 @@ id: 349
 sub: stasher
 ---
 
-# Stasher News FAQ
+## Stasher News FAQ
 
 _To quickly browse through this FAQ page, click the chapters icon in the top-right corner. This will let you scroll through all chapters or search for a particular topic within this page._
 

@@ -4,7 +4,7 @@ id: 338453
 sub: stasher
 ---
 
-# Stasher News Copyright Policy
+## Stasher News Copyright Policy
 
 This document is a work in progress. Please check back for updates, and if you have any concerns or feedback, share them in the comments below or email hello@stasher.news.
 

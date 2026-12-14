@@ -1,7 +1,7 @@
 import { string } from 'yup'
 import Button from 'react-bootstrap/Button'
 import Image from 'react-bootstrap/Image'
-import { SearchTitle } from './item'
+import { SearchTitle, HeadingTitle } from './item'
 import styles from './item.module.css'
 import Link from 'next/link'
 import { timeSince } from '@/lib/time'
@@ -34,13 +34,23 @@ function CompanyImage ({ item }) {
   )
 }
 
-export default function ItemJob ({ item, right, rank, children, ...props }) {
+export default function ItemJob ({ item, right, rank, children, full, ...props }) {
   const { me } = useMe()
   const isEmail = !!item.url && string().email().isValidSync(item.url)
   const hasApplyUrl = !!item.url
   const applyHref = isEmail
     ? `mailto:${item.url}?subject=${encodeURIComponent(item.title)} via Stasher News`
     : ensureProtocol(item.url || undefined)
+  // one title link for the feed card and the job page; only the job page
+  // (full) wraps it in the page's H1
+  const titleLink = (
+    <Link href={`/items/${item.id}`} className={`${styles.title} text-reset me-2`}>
+      {item.searchTitle
+        ? <SearchTitle title={item.searchTitle} />
+        : (
+          <>{item.title}</>)}
+    </Link>
+  )
 
   return (
     <>
@@ -60,12 +70,7 @@ export default function ItemJob ({ item, right, rank, children, ...props }) {
           : <CompanyImage item={item} />}
         <div className={`${styles.hunk} align-self-center mb-0`}>
           <div className={`${styles.main} flex-wrap d-inline`}>
-            <Link href={`/items/${item.id}`} className={`${styles.title} text-reset me-2`}>
-              {item.searchTitle
-                ? <SearchTitle title={item.searchTitle} />
-                : (
-                  <>{item.title}</>)}
-            </Link>
+            <HeadingTitle full={full}>{titleLink}</HeadingTitle>
           </div>
           <div className={styles.other}>
             <span>

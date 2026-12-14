@@ -4,7 +4,7 @@ id: 81862
 sub: stasher
 ---
 
-# Stasher News Content Guidelines
+## Stasher News Content Guidelines
 
 Stasher News is a place for stashers to connect and share interesting ideas, news, content, memes.
 

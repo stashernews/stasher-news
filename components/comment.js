@@ -268,6 +268,9 @@ export default function Comment ({
       onMouseEnter={unsetOutline}
       onTouchStart={unsetOutline}
     >
+      {/* a comment's own permalink has no post title on the page, so this
+          visually hidden H1 is its main heading for crawlers and screen readers */}
+      {topLevel && <h1 className='visually-hidden'>Comment on: {root?.title || 'discussion'}</h1>}
       <div className={`${itemStyles.item} ${styles.item}`}>
         {pin
           ? <Pin width={22} height={22} className={styles.pin} />
