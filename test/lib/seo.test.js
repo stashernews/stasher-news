@@ -3,7 +3,6 @@ import {
   SITE_NAME,
   SITE_URL,
   SITE_TAGLINE,
-  SITE_TAGLINE_TITLE,
   SITE_DESCRIPTION,
   SITE_HOME_TITLE,
   REWARDS_TITLE,
@@ -47,9 +46,13 @@ test('inner page titles use the backslash template', () => {
   expect(formatPageTitle(null)).toBe(SITE_NAME)
 })
 
-test('homepage title is brand first', () => {
-  expect(SITE_HOME_TITLE).toBe('Stasher News \\ Put your Monero where your mouth is')
-  expect(SITE_HOME_TITLE).toContain(SITE_TAGLINE_TITLE)
+test('the default tagline uses neutral money wording', () => {
+  expect(SITE_TAGLINE).toBe('Put your money where your mouth is.')
+  expect(SITE_DESCRIPTION).toBe('Put your money where your mouth is. A peer-to-peer, privacy-focused forum for ideas. Post, tip, and back what matters with Monero.')
+})
+
+test('homepage title starts with the brand and describes the forum', () => {
+  expect(SITE_HOME_TITLE).toBe('Stasher News | A Privacy-Focused, Monero-Powered Forum')
 })
 
 test('canonical paths strip query, hash and trailing slash', () => {
@@ -76,7 +79,7 @@ test('buildCanonicalUrl joins the origin and canonical path', () => {
   expect(buildCanonicalUrl('/items/349?x=1', 'https://stasher.news')).toBe('https://stasher.news/faq')
 })
 
-test('homepage defaults carry the motto and wedge description', () => {
+test('homepage defaults use the site title and description', () => {
   const seo = resolveSeo({ asPath: '/' })
   expect(seo.title).toBe(SITE_HOME_TITLE)
   expect(seo.description).toBe(SITE_DESCRIPTION)

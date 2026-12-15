@@ -55,13 +55,12 @@ beforeEach(() => {
   mockBranding = null
 })
 
-test('homepage emits approved title, description, canonical and WebSite JSON-LD', () => {
+test('homepage emits title, description, canonical and WebSite JSON-LD', () => {
   const html = renderToStaticMarkup(<Seo />)
   expect(lastSeo.title).toBe(SITE_HOME_TITLE)
   expect(lastSeo.description).toBe(SITE_DESCRIPTION)
   expect(lastSeo.canonical).toBe(`${SITE_URL}/`)
   expect(lastSeo.openGraph.url).toBe(lastSeo.canonical)
-  expect(lastSeo.title).not.toContain('\u{1F434}')
   const schemas = schemasFrom(html)
   expect(schemas).toHaveLength(1)
   expect(schemas[0]['@type']).toBe('WebSite')
