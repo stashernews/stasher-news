@@ -57,10 +57,7 @@ export function SearchTitle ({ title }) {
   })
 }
 
-// Bootstrap's reboot and the rebrand theme give headings their own type (size,
-// weight, line-height, display font, heading color). The page H1 only wraps the
-// title link, so it inherits all of it and the title keeps the type it has on
-// feed rows.
+// Keep page title typography aligned with feed rows despite the H1 styling.
 const INHERITED_TITLE_STYLE = {
   fontSize: 'inherit',
   fontWeight: 'inherit',
@@ -138,10 +135,6 @@ export default function Item ({
   // feed previews show at most one image: when the post's own uploads render
   // in CardMedia, the X card drops its image (often the same picture re-uploaded)
   const showsUploadPreview = !full && !noMedia && cardPreviews(item, me).length > 0
-  // one title link for the feed card and the post page; only the post page
-  // (full) wraps it in the page's H1. Inside the H1 the link is no longer a
-  // flex item of .main, so there it is a block and keeps laying out its own
-  // lines exactly as it does on feed rows
   const titleLink = (
     <Link
       href={`/items/${item.id}`}

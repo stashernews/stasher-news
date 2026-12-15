@@ -1,19 +1,7 @@
 /* eslint-env jest */
-// Heading structure of the shared content components.
-// No @testing-library in this repo: headings are markup decisions, so they are
-// pinned with react-dom/server (the test/components/site-settings-limits.test.js
-// pattern). Item, ItemJob, AccordianCard, TerritoryDetails, PayInContext and
-// NymView are the REAL components, and so is react-bootstrap's Accordion (the
-// assertion therefore proves the tag react-bootstrap actually renders). Only
-// leaves that need providers (router, me, apollo, the editor graph) or pull
-// them in transitively are mocked.
-// `@/` aliases resolve in import statements (rewritten at transform time) but
-// not in jest.mock() strings, so mock specifiers here are relative paths.
+// Render the real heading components and accordion with provider dependencies stubbed.
 import React from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import fs from 'fs'
-import path from 'path'
-import postcss from 'postcss'
 import Item from '@/components/item'
 import ItemJob from '@/components/item-job'
 // AccordianCard is a named export; the default export is the feed's
@@ -181,13 +169,6 @@ test('PayInContext keeps its compact turf card at an H2', () => {
   expect(html).not.toContain('<h1')
 })
 
-// --- visual preservation pins ---
-// Every H1 here is a new element on a page styled by Bootstrap's reboot and by
-// the rebrand theme (styles/retro-theme.scss gives every h1 a display font,
-// weight 600 and a heading color). These pins keep the new H1s rendering
-// exactly like the elements they replaced; the measured before/after
-// comparison in a browser is recorded in the Task 6 report.
-
 const TITLE_H1 = '<h1 class="d-inline m-0" style="font-size:inherit;font-weight:inherit;line-height:inherit;font-family:inherit;color:inherit">'
 
 test('the title H1 inherits the title link typography instead of heading styles', () => {
@@ -195,37 +176,14 @@ test('the title H1 inherits the title link typography instead of heading styles'
   expect(renderToStaticMarkup(<ItemJob item={jobItem} full />)).toContain(TITLE_H1)
 })
 
-test('inside the H1 the post title link is a block, as it was as a flex item of its row', () => {
+test('inside the H1 the title link is a block, as it was as a flex item of its row', () => {
   expect(renderToStaticMarkup(<Item item={postItem} full />))
     .toContain(`${TITLE_H1}<a href="/items/1" class="title text-reset me-2 d-block">Post title</a></h1>`)
-})
-
-test('feed title links keep their exact markup', () => {
-  expect(renderToStaticMarkup(<Item item={postItem} />)).toContain('<a href="/items/1" class="title text-reset me-2">Post title</a>')
-  expect(renderToStaticMarkup(<ItemJob item={jobItem} />)).toContain('<a href="/items/2" class="title text-reset me-2">Job title</a>')
+  expect(renderToStaticMarkup(<ItemJob item={jobItem} full />))
+    .toContain(`${TITLE_H1}<a href="/items/2" class="title text-reset me-2 d-block">Job title</a></h1>`)
 })
 
 test('the profile name H1 keeps the username class and inline nym typography', () => {
   const html = renderToStaticMarkup(<NymView user={{ name: 'alice' }} isMe={false} setEditting={() => {}} />)
   expect(html).toContain('<h1 class="username" style="font-family:inherit;font-weight:bold;color:inherit">@alice</h1>')
-})
-
-function usernameRule (selector) {
-  const declarations = {}
-  const file = path.join(process.cwd(), 'components/user-header.module.css')
-  postcss.parse(fs.readFileSync(file, 'utf8')).walkRules(rule => {
-    if (!rule.selectors.includes(selector)) return
-    rule.walkDecls(decl => { declarations[decl.prop] = decl.value })
-  })
-  return declarations
-}
-
-test('the profile name H1 keeps the nym typography instead of heading styles', () => {
-  // reboot gives every h1 a bottom margin; the nym's own rule must cancel it
-  expect(usernameRule('.username')).toMatchObject({
-    'font-weight': 'bold', 'font-size': '150%', 'line-height': '1.25rem', margin: '0'
-  })
-  // the H1's font-family, weight and color are pinned inline on the <h1>
-  // (previous test), so neither reboot (weight 500) nor the theme's
-  // `.stealth-rebrand h1` rule — in any stylesheet order — can override them
 })

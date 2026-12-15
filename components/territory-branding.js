@@ -15,8 +15,9 @@ import { PUBLIC_MEDIA_URL, DOMAIN_POLL_INTERVAL_MS } from '@/lib/constants'
 import AccordianItem from './accordian-item'
 import TerritoryDomains from './territory-domains'
 
-// shape: { subName, primaryColor?, secondaryColor?, linkColor?, logoId?, title, tagline, faviconId? } | null
-// produced by getDomainBranding at SSR and threaded through ssrApollo -> BrandingProvider.
+// shape: { subName, primaryColor?, secondaryColor?, linkColor?, logoId?, title, tagline, faviconId?, origin?: string } | null
+// produced by getDomainBranding at SSR and threaded through ssrApollo -> BrandingProvider;
+// ssrApollo attaches origin (the request origin) on custom domains only.
 const BrandingContext = createContext(null)
 
 export const BrandingProvider = ({ branding: ssrBranding, children }) => {

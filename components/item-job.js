@@ -41,10 +41,8 @@ export default function ItemJob ({ item, right, rank, children, full, ...props }
   const applyHref = isEmail
     ? `mailto:${item.url}?subject=${encodeURIComponent(item.title)} via Stasher News`
     : ensureProtocol(item.url || undefined)
-  // one title link for the feed card and the job page; only the job page
-  // (full) wraps it in the page's H1
   const titleLink = (
-    <Link href={`/items/${item.id}`} className={`${styles.title} text-reset me-2`}>
+    <Link href={`/items/${item.id}`} className={`${styles.title} text-reset me-2${full ? ' d-block' : ''}`}>
       {item.searchTitle
         ? <SearchTitle title={item.searchTitle} />
         : (

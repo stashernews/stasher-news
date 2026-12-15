@@ -8,6 +8,9 @@
     object-fit: cover;
 }
 
+/* the nym H1's font-family, weight and color are set inline on the <h1> in
+   user-header.js NymView, so neither the reboot nor the rebrand theme's
+   heading rules (in any stylesheet order) can change them */
 .username {
     font-weight: bold;
     font-size: 150%;
@@ -15,10 +18,6 @@
     display: flex;
     margin: 0;
 }
-
-/* the nym H1's font-family, weight and color are set inline on the <h1> in
-   user-header.js NymView, so neither the reboot nor the rebrand theme's
-   heading rules (in any stylesheet order) can change them */
 
 .social {
     font-weight: bold;

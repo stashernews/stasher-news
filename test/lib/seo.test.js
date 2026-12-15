@@ -65,6 +65,12 @@ test('canonical paths map rewritten documentation aliases', () => {
   expect(ITEM_ALIAS_PATHS[81862]).toBe('/guide')
 })
 
+test('canonicalItemPath resolves inherited property names to plain item paths', () => {
+  expect(canonicalItemPath('constructor')).toBe('/items/constructor')
+  expect(canonicalItemPath('toString')).toBe('/items/toString')
+  expect(canonicalItemPath('__proto__')).toBe('/items/__proto__')
+})
+
 test('buildCanonicalUrl joins the origin and canonical path', () => {
   expect(buildCanonicalUrl('/items/123?x=1', 'https://stasher.news/')).toBe('https://stasher.news/items/123')
   expect(buildCanonicalUrl('/items/349?x=1', 'https://stasher.news')).toBe('https://stasher.news/faq')
@@ -210,6 +216,10 @@ test('serializeJsonLd escapes script-breaking characters and round trips', () =>
   expect(serialized).toContain('\\u2028')
   expect(serialized).toContain('\\u2029')
   expect(JSON.parse(serialized)).toEqual(input)
+})
+
+test('serializeJsonLd serializes undefined as the literal null', () => {
+  expect(serializeJsonLd(undefined)).toBe('null')
 })
 
 test('WebSite schema advertises the search endpoint', () => {
