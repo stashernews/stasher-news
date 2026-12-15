@@ -1,0 +1,11 @@
+User-agent: *
+Allow: /
+Disallow: /api/
+Disallow: /admin
+Disallow: /settings
+Disallow: /notifications
+Disallow: /login
+Disallow: /signup
+Disallow: /gate
+
+Sitemap: https://stasher.news/sitemap.xml
