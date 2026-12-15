@@ -243,12 +243,10 @@ export function getGetServerSideProps (
         logError({ route: req.url, error: error?.message }, 'SSR query failed')
         data = null
       } else if (!data || (notFound && notFound(data, vars, me))) {
-        // genuinely not found (or caller-defined notFound): keep the 404 redirect
+        // genuinely not found (or caller-defined notFound): hand Next.js a real
+        // HTTP 404 instead of redirecting to the 200 /404 page
         if (!data) logWarn({ route: req.url }, 'SSR query returned no data')
-        res.writeHead(302, {
-          Location: '/404'
-        }).end()
-        return
+        return { notFound: true }
       }
 
       props = {

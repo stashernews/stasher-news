@@ -1,7 +1,7 @@
 /* eslint-env jest */
 // getGetServerSideProps must distinguish backend/transient errors (page EXISTS,
 // degrade to ssrData: null + logError) from genuinely-not-found results
-// (302 -> /404 + logWarn, and NO fall-through props after ending the response).
+// (Next.js 404: return { notFound: true } + logWarn, and NO fall-through props).
 //
 // Harness (no existing ssrApollo harness in test/api/): api/ssrApollo.js itself
 // stays REAL; only its leaf dependencies are mocked so the import graph is
@@ -121,24 +121,25 @@ test('backend error: client.query rejects -> NO 404 redirect, props degrade to s
   expect(logError).toHaveBeenCalledTimes(1)
 })
 
-test('genuine not-found: resolves { data: undefined, error: null } -> 302 to /404 and returns without fall-through props', async () => {
+test('genuine not-found: returns { notFound: true } without writing a redirect', async () => {
   mockPageQueryImpl = async () => ({ data: undefined, error: null })
 
   const { result, res } = await runGssp()
 
-  expect(res.writeHead).toHaveBeenCalledWith(302, { Location: '/404' })
-  expect(res.end).toHaveBeenCalled()
-  expect(result).toBeUndefined()
+  expect(result).toEqual({ notFound: true })
+  expect(res.writeHead).not.toHaveBeenCalled()
+  expect(res.end).not.toHaveBeenCalled()
   expect(logWarn).toHaveBeenCalledTimes(1)
 })
 
-test('caller-defined notFound: truthy data that fails the predicate still 302s to /404 without fall-through props', async () => {
+test('caller-defined notFound: truthy data that fails the predicate returns { notFound: true }', async () => {
   mockPageQueryImpl = async () => ({ data: { item: null }, error: null })
 
   const { result, res } = await runGssp({ notFound: data => !data.item })
 
-  expect(res.writeHead).toHaveBeenCalledWith(302, { Location: '/404' })
-  expect(result).toBeUndefined()
+  expect(result).toEqual({ notFound: true })
+  expect(res.writeHead).not.toHaveBeenCalled()
+  expect(res.end).not.toHaveBeenCalled()
 })
 
 test('notFound callback is never invoked on falsy data (callbacks like data => !data.item throw on null)', async () => {
