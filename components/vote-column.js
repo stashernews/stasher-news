@@ -9,8 +9,8 @@ import styles from './upvote.module.css'
 // Up arrow + visible downvote arrow (rebrand layout). The downvote opens the
 // same modal the ⋮ menu uses — both affordances stay functional. Rendered by
 // item.js and comment.js for every non-mine item. The down arrow is grey by
-// default and danger-red once the viewer has downvoted; collapsed comments hide
-// both arrows.
+// default and rose once the viewer has downvoted; collapsed comments hide both
+// arrows.
 export default function VoteColumn ({ item, className, collapsed }) {
   const showModal = useShowModal()
   const openDownvote = () => showModal(onClose => <DownvoteModal item={item} onClose={onClose} />)

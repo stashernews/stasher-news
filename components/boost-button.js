@@ -13,11 +13,13 @@ export default function Boost ({ item, className, ...props }) {
   const lit = !!boost || promoted
   const color = useMemo(() => lit ? 'var(--bs-success)' : '#a5a5a5', [lit])
 
+  // color-mix rather than a `...90` suffix: a suffix on a CSS variable is not a
+  // color, and the browser then discards the whole glow
   const style = useMemo(() => ({
     '--hover-fill': 'var(--bs-success)',
-    '--hover-filter': 'drop-shadow(0 0 6px var(--bs-success)90)',
+    '--hover-filter': 'drop-shadow(0 0 6px color-mix(in srgb, var(--bs-success) 56%, transparent))',
     '--fill': color,
-    '--filter': `drop-shadow(0 0 6px ${color}90)`
+    '--filter': `drop-shadow(0 0 6px color-mix(in srgb, ${color} 56%, transparent))`
   }), [color])
 
   return (

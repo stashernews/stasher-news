@@ -55,7 +55,7 @@ export default function UpVote ({ item, className, collapsed }) {
 
     return [
       meSats, overlayTextContent,
-      meSats ? 'var(--rt-amber, var(--bs-success))' : '#a5a5a5']
+      meSats ? 'var(--rt-vote-up, var(--bs-success))' : '#a5a5a5']
   }, [
     me, item?.mePiconeros, item?.meAnonPiconeros, minTipPiconeros, me?.privates?.tipDefault,
     me?.privates?.tipRandom, me?.privates?.tipRandomMin, me?.privates?.tipRandomMax])
@@ -65,11 +65,13 @@ export default function UpVote ({ item, className, collapsed }) {
     showModal(onClose => <TipModal item={item} onClose={onClose} />)
   }
 
+  // color-mix rather than a `${color}90` suffix: that is not a color once color
+  // is a CSS variable, and the browser then discards the whole glow
   const style = useMemo(() => ({
-    '--hover-fill': 'var(--rt-amber, var(--bs-success))',
-    '--hover-filter': 'drop-shadow(0 0 6px var(--rt-amber, var(--bs-success)))',
+    '--hover-fill': 'var(--rt-vote-up, var(--bs-success))',
+    '--hover-filter': 'drop-shadow(0 0 6px var(--rt-vote-up, var(--bs-success)))',
     '--fill': color,
-    '--filter': `drop-shadow(0 0 6px ${color}90)`
+    '--filter': `drop-shadow(0 0 6px color-mix(in srgb, ${color} 56%, transparent))`
   }), [color])
 
   return (

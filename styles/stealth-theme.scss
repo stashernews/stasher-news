@@ -230,7 +230,7 @@
     justify-content: center;
   }
 
-  // downvote arrow: dims by default, brightens to danger red on hover
+  // downvote arrow: dims by default, brightens to the vote-down color on hover
   // (fill="currentColor" on the SVG path picks up the color change). Arrow
   // sizing/alignment matches the upvote via the shared item.module .upvote
   // class (padding-right .2rem under box-sizing:border-box shrinks the drawn
@@ -243,13 +243,13 @@
 
   .downvoteArrow:hover {
     opacity: 1;
-    color: var(--bs-danger) !important;
+    color: var(--rt-vote-down, var(--bs-danger)) !important;
   }
 
-  // downvoted state: full-opacity danger red (beats .text-muted's !important grey)
+  // downvoted state: full-opacity rose red (beats .text-muted's !important grey)
   .downvoteArrowActive {
     opacity: 1;
-    color: var(--bs-danger) !important;
+    color: var(--rt-vote-down, var(--bs-danger)) !important;
   }
 }
 

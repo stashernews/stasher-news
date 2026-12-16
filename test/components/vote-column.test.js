@@ -1,7 +1,7 @@
 /* eslint-env jest */
 // There is no component-render harness in this repo (no @testing-library, no
-// jsdom; see test/components/downvote-modal.test.js), so this test renders the
-// component with react-dom/client backed by linkedom (already in node_modules,
+// jsdom; see test/components/downvote-modal.test.js), so these tests render the
+// components with react-dom/client backed by linkedom (already in node_modules,
 // CJS-loadable — happy-dom is ESM-only and jest cannot require it here).
 //
 // Module-resolution quirks this repo's jest setup enforces:
@@ -19,10 +19,13 @@ import path from 'path'
 import postcss from 'postcss'
 import VoteColumn from '@/components/vote-column'
 import DownvoteModal from '@/components/downvote-modal'
+import Boost from '@/components/boost-button'
 
-jest.mock(`${process.cwd()}/components/me`, () => ({ useMe: () => ({ me: null }) }))
+jest.mock(`${process.cwd()}/components/me`, () => ({ useMe: () => ({ me: mockMe }) }))
 jest.mock(`${process.cwd()}/components/modal`, () => ({ useShowModal: () => mockShowModal }))
 jest.mock(`${process.cwd()}/components/tip-modal`, () => () => null)
+jest.mock(`${process.cwd()}/components/toast`, () => ({ useToast: () => ({ danger: jest.fn() }) }))
+jest.mock(`${process.cwd()}/components/boost-modal`, () => () => null)
 jest.mock(`${process.cwd()}/components/form`, () => ({
   Form: 'div',
   Input: 'input',
@@ -31,13 +34,14 @@ jest.mock(`${process.cwd()}/components/form`, () => ({
 }))
 // next/jest maps every .svg to a single shared fileMock module, so one mock
 // factory covers BOTH the up-arrow and down-arrow imports (per-icon mock ids
-// would collapse into the last factory — see header-merged.test.js). The exact
-// down-arrow glyph is instead asserted against the svg file itself below.
-jest.mock(`${process.cwd()}/svgs/up-arrow.svg`, () => ({ className }) => <svg className={className}><path d='arrow' /></svg>)
+// would collapse into the last factory — see header-merged.test.js). The
+// down-arrow svg file is instead asserted directly below.
+jest.mock(`${process.cwd()}/svgs/up-arrow.svg`, () => ({ className, style }) => <svg className={className} style={style}><path d='arrow' /></svg>)
 
 // let, not const: reassigned per-test; jest.mock factories reference these
 // lazily (mock*-prefixed per babel-plugin-jest-hoist), so TDZ never applies.
 let mockShowModal
+let mockMe
 
 let win
 let container
@@ -67,6 +71,7 @@ afterAll(() => {
 
 beforeEach(() => {
   mockShowModal = jest.fn()
+  mockMe = null
   container.innerHTML = ''
 })
 
@@ -76,6 +81,15 @@ async function renderVoteColumn (props = {}) {
     root.render(<VoteColumn item={{ id: '1', mine: false }} {...props} />)
   })
   return root
+}
+
+// the custom properties an icon sets are its color contract with the theme
+async function renderedStyle (element, selector) {
+  const root = createRoot(container)
+  await act(async () => { root.render(element) })
+  const style = container.querySelector(selector).getAttribute('style')
+  await act(async () => { root.unmount() })
+  return style
 }
 
 describe('VoteColumn', () => {
@@ -92,14 +106,6 @@ describe('VoteColumn', () => {
     expect(downvote.querySelector('svg')).toBeTruthy()
 
     await act(async () => { root.unmount() })
-  })
-
-  it('downvote uses a down arrow that mirrors the up arrow', () => {
-    const up = fs.readFileSync(path.join(process.cwd(), 'svgs/up-arrow.svg'), 'utf8')
-    const down = fs.readFileSync(path.join(process.cwd(), 'svgs/down-arrow.svg'), 'utf8')
-    // down-arrow is the up-arrow path mirrored on the Y axis (y -> 24 - y)
-    expect(up).toContain('M12 3L20 12L15 12L15 21L9 21L9 12L4 12Z')
-    expect(down).toContain('M12 21L20 12L15 12L15 3L9 3L9 12L4 12Z')
   })
 
   it('clicking the downvote opens the same DownvoteModal the ⋮ menu uses', async () => {
@@ -172,6 +178,27 @@ describe('VoteColumn', () => {
     await act(async () => { root.unmount() })
   })
 
+  it('defines the vote tokens in both themes', () => {
+    const retro = fs.readFileSync(path.join(process.cwd(), 'styles/retro-theme.scss'), 'utf8')
+    for (const theme of ['dark', 'light']) {
+      const block = retro.match(new RegExp(`\\[data-bs-theme='${theme}'\\]\\s*\\{[^}]*\\}`))?.[0] ?? ''
+      expect(block).toContain('--rt-vote-up:')
+      expect(block).toContain('--rt-vote-down:')
+    }
+  })
+
+  it('colors a downvoted arrow with the down vote token', () => {
+    for (const file of ['styles/retro-theme.scss', 'styles/stealth-theme.scss']) {
+      const css = fs.readFileSync(path.join(process.cwd(), file), 'utf8')
+      expect(css.match(/\.downvoteArrowActive\s*\{[^}]*\}/)?.[0] ?? '').toContain('--rt-vote-down')
+    }
+  })
+
+  it('draws the down triangle with currentColor so state styles reach the glyph', () => {
+    const svg = fs.readFileSync(path.join(process.cwd(), 'svgs/triangle-down.svg'), 'utf8')
+    expect(svg).toMatch(/<path[^>]*fill="currentColor"[^>]*>/)
+  })
+
   it('keeps the down arrow muted when the item is not downvoted', async () => {
     const root = await renderVoteColumn()
 
@@ -182,6 +209,17 @@ describe('VoteColumn', () => {
     await act(async () => { root.unmount() })
   })
 
+  it('fills the up arrow with the vote token only once it is tipped', async () => {
+    mockMe = { privates: {} }
+    const tipped = await renderedStyle(<VoteColumn item={{ id: '1', mine: false, mePiconeros: '1000000000' }} />, '.upvoteParent svg')
+    expect(tipped).toMatch(/--fill:\s*var\(--rt-vote-up/)
+    expect(tipped).toMatch(/--hover-fill:\s*var\(--rt-vote-up/)
+
+    mockMe = null
+    const untipped = await renderedStyle(<VoteColumn item={{ id: '1', mine: false }} />, '.upvoteParent svg')
+    expect(untipped).toMatch(/--fill:\s*#a5a5a5/)
+  })
+
   it('hides the down arrow when collapsed', async () => {
     const root = await renderVoteColumn({ collapsed: true })
 
@@ -189,5 +227,16 @@ describe('VoteColumn', () => {
     expect(downvote.classList.contains('downvoteCollapsed')).toBe(true)
 
     await act(async () => { root.unmount() })
+  })
+})
+
+describe('vote icon glow', () => {
+  it.each([
+    ['a tipped up arrow', <VoteColumn key='up' item={{ id: '1', mine: false, mePiconeros: '1000000000' }} />],
+    ['a lit boost icon', <Boost key='boost' item={{ id: '1', boost: 1 }} />]
+  ])('gives %s a resting glow the browser keeps', async (_, element) => {
+    mockMe = { privates: {} }
+    // `var(--token)90` is not a color: the browser discards the whole glow
+    expect(await renderedStyle(element, '.upvoteParent svg')).not.toMatch(/\)\d/)
   })
 })
