@@ -376,7 +376,8 @@
 // Log: the existing compact view, as a dense terminal log
 .stealth-rebrand.compact-feed {
   .item-card { padding: 8px 0; }
-  .item-card:has(.card-media) .card-media img { border-radius: 0; border: 1px solid var(--rt-line); }
+  .item-card:has(.card-media) .card-media img,
+  .item-card:has(.card-media) .card-media video { border-radius: 0; border: 1px solid var(--rt-line); }
 }
 
 // Panel: boxed cards in a single centered column, capped so a card with
@@ -616,8 +617,11 @@
 
 // notification rows, media thumbnails and click-to-context blocks: square
 .stealth-rebrand {
-  .notif-row, .clickToContext, [class*='card-media_img'], [class*='link-to-context'] { border-radius: var(--rt-radius) !important; }
-  .stealth-rebrand.compact-feed .item-card .card-media img, .notif-row .card-media img { border-radius: var(--rt-radius); }
+  .notif-row, .clickToContext, [class*='card-media_img'], [class*='card-media_video'], [class*='link-to-context'] { border-radius: var(--rt-radius) !important; }
+  .stealth-rebrand.compact-feed .item-card .card-media img,
+  .stealth-rebrand.compact-feed .item-card .card-media video,
+  .notif-row .card-media img,
+  .notif-row .card-media video { border-radius: var(--rt-radius); }
 }
 
 // ---- drafts menu (components/drafts-menu.js): retro tokens + square chrome ----
@@ -744,7 +748,8 @@
 
   // the image fills the frame width (scaling small uploads up) until it hits
   // the view's height cap; tall images are contained, showing the letterbox
-  img {
+  img,
+  video {
     width: 100%;
     height: auto;
     max-height: 320px;
@@ -754,16 +759,19 @@
   }
 
   @media (max-width: 575.98px) {
-    img { max-height: 280px; }
+    img,
+    video { max-height: 280px; }
   }
 }
 
 .stealth-rebrand.panel-feed .item-card .card-media {
   > div { max-width: none; }
-  img { max-height: 540px; }
+  img,
+  video { max-height: 540px; }
 
   @media (max-width: 575.98px) {
-    img { max-height: 420px; }
+    img,
+    video { max-height: 420px; }
   }
 }
 

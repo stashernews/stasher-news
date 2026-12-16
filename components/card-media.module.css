@@ -5,7 +5,8 @@
   justify-content: center;
 }
 
-.img {
+.img,
+.video {
   max-height: 300px;
   max-width: 100%;
   width: auto;
@@ -14,21 +15,8 @@
   border-radius: 6px;
 }
 
-.badge {
-  position: absolute;
-  inset: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  pointer-events: none;
-}
-
-.badge svg {
-  background: rgba(0, 0, 0, 0.65);
-  border-radius: 50%;
-  width: 28px;
-  height: 28px;
-  padding: 4px;
+.video {
+  background: #000;
 }
 
 .link {

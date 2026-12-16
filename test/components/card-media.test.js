@@ -1,7 +1,10 @@
 /* eslint-env jest */
 // cardPreviews decides both what CardMedia renders and whether the feed's X
 // preview card may show its own image, so its gates are pinned here.
-import { cardPreviews } from '@/components/card-media'
+import { createRoot } from 'react-dom/client'
+import { act } from 'react'
+import { parseHTML } from 'linkedom'
+import { cardPreviews, CardMedia } from '@/components/card-media'
 
 jest.mock(`${process.cwd()}/components/me`, () => ({ useMe: () => ({ me: null }) }))
 
@@ -60,5 +63,83 @@ describe('cardPreviews', () => {
 
   test('a monerowall-locked post yields nothing', () => {
     expect(cardPreviews(tweetPost(upload(7), { moneroWall: { locked: true } }), null)).toEqual([])
+  })
+
+  test('a video upload yields a playable preview from the original upload URL', () => {
+    const src = `${MEDIA}/7`
+    const item = {
+      id: 1,
+      url: '',
+      text: `![](${src})`,
+      imgproxyUrls: { [src]: { video: true } }
+    }
+    const previews = cardPreviews(item, null)
+    expect(previews).toHaveLength(1)
+    expect(previews[0].src).toBe(src)
+    expect(previews[0].isVideo).toBe(true)
+  })
+
+  test('a video link post yields a playable preview', () => {
+    const src = `${MEDIA}/9`
+    const item = {
+      id: 1,
+      url: src,
+      text: '',
+      imgproxyUrls: { [src]: { video: true } }
+    }
+    const previews = cardPreviews(item, null)
+    expect(previews).toHaveLength(1)
+    expect(previews[0].src).toBe(src)
+    expect(previews[0].isVideo).toBe(true)
+  })
+})
+
+describe('CardMedia render', () => {
+  let container
+
+  beforeAll(() => {
+    const parsed = parseHTML('<!doctype html><html><body></body></html>')
+    global.window = parsed.window
+    global.document = parsed.document
+    global.navigator = parsed.window.navigator
+    global.HTMLElement = parsed.window.HTMLElement
+    global.Node = parsed.window.Node
+    global.IS_REACT_ACT_ENVIRONMENT = true
+    container = parsed.document.createElement('div')
+    parsed.document.body.appendChild(container)
+  })
+
+  afterAll(() => {
+    delete global.window
+    delete global.document
+    delete global.navigator
+    delete global.HTMLElement
+    delete global.Node
+    delete global.IS_REACT_ACT_ENVIRONMENT
+  })
+
+  beforeEach(() => {
+    container.innerHTML = ''
+  })
+
+  test('renders a video player with controls and no autoplay', async () => {
+    const src = `${MEDIA}/7`
+    const item = {
+      id: 42,
+      url: '',
+      text: `![](${src})`,
+      imgproxyUrls: { [src]: { video: true } }
+    }
+    const root = createRoot(container)
+    await act(async () => { root.render(<CardMedia item={item} />) })
+
+    const video = container.querySelector('video')
+    expect(video).toBeTruthy()
+    expect(video.getAttribute('src')).toBe(src)
+    expect(video.hasAttribute('controls')).toBe(true)
+    expect(video.hasAttribute('autoplay')).toBe(false)
+    expect(container.querySelector('a')).toBeNull()
+
+    await act(async () => { root.unmount() })
   })
 })

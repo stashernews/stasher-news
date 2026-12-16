@@ -1,22 +1,20 @@
 import { useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
 import { useMe } from './me'
-import VideoIcon from '@/svgs/video-on-fill.svg'
 import styles from './card-media.module.css'
 
 const escapeRe = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
-// first imgproxyUrls key that is an embedded upload (MEDIA_URL/<id>), excluding
-// the link-post url. Reads env at call time so tests are deterministic.
-export function pickUploadKey (imgproxyUrls, itemUrl) {
-  const mediaUrl = process.env.NEXT_PUBLIC_MEDIA_URL || `https://${process.env.NEXT_PUBLIC_MEDIA_DOMAIN}`
-  const re = new RegExp(`^${escapeRe(mediaUrl)}/([0-9]+)$`)
-  return Object.keys(imgproxyUrls ?? {})
-    .find(k => k !== itemUrl && re.test(k))
-}
-
 // turn an imgproxyUrls entry into a render descriptor, or null if unusable.
-export function buildPreview (entry, { imgproxyUrl } = {}) {
+// Videos are played from the original upload URL (imgproxy has no derivatives
+// for them); images still use the proxied 640w/960w variants.
+export function buildPreview (entry, { imgproxyUrl, src: originalSrc } = {}) {
+  if (entry?.video && originalSrc) {
+    const preview = { src: originalSrc, isVideo: true }
+    const { width, height } = entry.dimensions ?? {}
+    if (width && height) preview.aspectRatio = `${width} / ${height}`
+    return preview
+  }
   if (!entry?.['640w']) return null
   const base = imgproxyUrl || process.env.NEXT_PUBLIC_IMGPROXY_URL
   if (!base) return null
@@ -69,10 +67,17 @@ export function cardPreviews (item, me) {
   // output. `locked` is viewer-relative, so the author,
   // entitled viewers, and publicly unlocked posts still get the preview.
   if (item?.moneroWall?.locked) return []
-  return pickUploadKeys(item?.imgproxyUrls, item?.url, item?.text)
-    .map(key => item.imgproxyUrls[key])
-    .filter(entry => !previewDisabled(me, entry))
-    .map(entry => buildPreview(entry))
+  const imgproxyUrls = item?.imgproxyUrls ?? {}
+  const keys = pickUploadKeys(imgproxyUrls, item?.url, item?.text)
+  // A link post whose main URL is a video has no body upload to preview, but
+  // the feed still renders its player.
+  if (item?.url && imgproxyUrls[item.url]?.video && !keys.includes(item.url)) {
+    keys.push(item.url)
+  }
+  return keys
+    .map(key => ({ key, entry: imgproxyUrls[key] }))
+    .filter(({ entry }) => entry && !previewDisabled(me, entry))
+    .map(({ key, entry }) => buildPreview(entry, { src: key }))
     .filter(Boolean)
 }
 
@@ -97,27 +102,41 @@ export function CardMedia ({ item, onClick }) {
   return (
     <div className='card-media d-block'>
       {/* --card-media-bg feeds the blurred letterbox behind the image (styles/retro-theme.scss) */}
-      <div className={styles.wrap} style={{ '--card-media-bg': `url(${JSON.stringify(preview.src)})` }}>
-        <Link
-          href={`/items/${item.id}`}
-          onClick={onClick}
-          aria-label={multi ? `${title}, image ${current + 1} of ${previews.length}` : title}
-          className={`${styles.link} text-reset`}
-        >
-          <img
-            key={preview.src}
-            className={styles.img}
-            src={preview.src}
-            srcSet={preview.srcSet}
-            alt=''
-            loading='lazy'
-            decoding='async'
-            style={preview.aspectRatio ? { aspectRatio: preview.aspectRatio } : undefined}
-          />
-          {preview.isVideo && (
-            <span className={styles.badge} aria-hidden='true'><VideoIcon className='fill-white' /></span>
-          )}
-        </Link>
+      <div
+        className={styles.wrap}
+        style={preview.isVideo ? undefined : { '--card-media-bg': `url(${JSON.stringify(preview.src)})` }}
+      >
+        {preview.isVideo
+          ? (
+            <video
+              key={preview.src}
+              className={styles.video}
+              src={preview.src}
+              controls
+              preload='metadata'
+              playsInline
+              style={preview.aspectRatio ? { aspectRatio: preview.aspectRatio } : undefined}
+            />
+            )
+          : (
+            <Link
+              href={`/items/${item.id}`}
+              onClick={onClick}
+              aria-label={multi ? `${title}, image ${current + 1} of ${previews.length}` : title}
+              className={`${styles.link} text-reset`}
+            >
+              <img
+                key={preview.src}
+                className={styles.img}
+                src={preview.src}
+                srcSet={preview.srcSet}
+                alt=''
+                loading='lazy'
+                decoding='async'
+                style={preview.aspectRatio ? { aspectRatio: preview.aspectRatio } : undefined}
+              />
+            </Link>
+            )}
         {/* gallery controls: list and panel views only (hidden in the log view and
             notification thumbnails, styles/stealth-theme.scss) */}
         {multi && current > 0 && (
