@@ -42,6 +42,8 @@ install -m 0600 -o seaweed -g seaweed "$SRC" "$DST"
 # First start on a fresh volume: give the runtime user its data dir.
 chown -R seaweed:seaweed /data
 
+ALLOWED_ORIGINS="${S3_ALLOWED_ORIGINS:-http://localhost:3000,https://stasher.news}"
+
 exec /sbin/su-exec seaweed /usr/bin/weed -logtostderr=true server \
   -dir=/data \
   -volume.max=0 \
@@ -54,5 +56,5 @@ exec /sbin/su-exec seaweed /usr/bin/weed -logtostderr=true server \
   -s3.port.iceberg=0 \
   -s3.port.lance=0 \
   -master.telemetry=false \
-  -s3.allowedOrigins=http://localhost:3000,https://stasher.news \
+  -s3.allowedOrigins="$ALLOWED_ORIGINS" \
   "$@"

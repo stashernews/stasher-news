@@ -192,6 +192,11 @@ services:
     profiles:
       - media
     entrypoint: ["/custom-entrypoint.sh"]
+    environment:
+      # Browser CORS origins allowed by the S3 gateway. Dev allows local
+      # HTTP/HTTPS origins (including *.sndev/*.test custom domains); the
+      # fallback keeps the production-facing default restricted.
+      S3_ALLOWED_ORIGINS: ${S3_ALLOWED_ORIGINS:-http://localhost:3000,https://stasher.news}
     volumes:
       - ./docker/seaweedfs/entrypoint.sh:/custom-entrypoint.sh:ro
       # Rendered before `up` (mkdir -p .media-runtime && chmod 700 &&
