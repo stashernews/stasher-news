@@ -8,7 +8,7 @@ sub: stasher
 
 _To quickly browse through this FAQ page, click the chapters icon in the top-right corner. This will let you scroll through all chapters or search for a particular topic within this page._
 
-last updated: November 1, 2026
+last updated: December 16, 2026
 
 ---
 
@@ -166,6 +166,8 @@ Days 2 and 6 of every week bank a boost credit worth 0.25 mXMR of ranking on you
 ### How many free replies and posts do I get?
 
 Every stasher gets one free reply per week (resetting every Monday at 00:00 UTC) and one free post per month. On top of that, daily ops bank extra reply and post credits you can spend later.
+
+After you use your weekly free reply or a banked reply credit, you must wait 20 minutes before using another. Replies during that time cost the usual fee unless they qualify for a separate waiver, such as replying in a thread whose home turf you own or posting an eligible AMA reply. Paid replies do not reset the cooldown.
 
 You can bank up to 7 free replies and 3 free posts. Existing reply balances above 7 and post balances above 3 are kept in full; new grants pause until fewer than 7 replies or 3 posts remain unexpired and unused. Suppressed grants are not saved for later. Reply and post credits keep their existing one-month expiry, and your base free allowance is spent first. You can see your remaining replies and posts on your own profile page.
 
