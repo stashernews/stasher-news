@@ -17,6 +17,10 @@
 # The volumes-wipe guard lives in docker-compose.volumes.yml and is shared with
 # dev-mode deploys — include it here (order above) and always include it.
 services:
+  seaweedfs:
+    environment:
+      # Production also loads .env.development, which allows all origins.
+      S3_ALLOWED_ORIGINS: "http://localhost:3000,https://stasher.news"
   app:
     environment:
       - NODE_ENV=production

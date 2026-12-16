@@ -194,8 +194,8 @@ services:
     entrypoint: ["/custom-entrypoint.sh"]
     environment:
       # Browser CORS origins allowed by the S3 gateway. Dev allows local
-      # HTTP/HTTPS origins (including *.sndev/*.test custom domains); the
-      # fallback keeps the production-facing default restricted.
+      # HTTP/HTTPS origins (including *.sndev/*.test custom domains).
+      # The production overlay sets its own allowlist.
       S3_ALLOWED_ORIGINS: ${S3_ALLOWED_ORIGINS:-http://localhost:3000,https://stasher.news}
     volumes:
       - ./docker/seaweedfs/entrypoint.sh:/custom-entrypoint.sh:ro
