@@ -110,8 +110,9 @@ function ComposedReader ({ topLevel, state, text, html, readerRef, innerClassNam
       theme: {
         ...theme,
         topLevel: topLevel && 'topLevel',
-        // read-only bodies downgrade standalone X embeds to privacy links
-        // (the item renders one cached card instead of inline embeds)
+        // read-only bodies replace standalone X embeds with the original link
+        // plus an optional Nitter link (the item renders one cached card
+        // instead of inline embeds)
         readerXLinks: true
       },
       $initialEditorState: (editor) => initiateEditorState(editor, state, text),

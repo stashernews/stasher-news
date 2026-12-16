@@ -102,15 +102,14 @@ const SpotifyEmbed = function SpotifyEmbed ({ src, className }) {
   )
 }
 
-function YouTubePlayback ({ src, watch, alternate, original }) {
+function YouTubePlayback ({ src, original, privateUrl }) {
   const [play, setPlay] = useState(false)
 
   return (
     <div className='sn-privacy-embed'>
       <div className='sn-privacy-embed__links'>
-        {watch && <a className='fw-bold' href={watch} target='_blank' rel='noopener noreferrer'>open privately ↗</a>}
-        {alternate && <a href={alternate} target='_blank' rel='noopener noreferrer'>try another instance ↗</a>}
-        <a href={original} target='_blank' rel='noopener noreferrer'>original on youtube ↗</a>
+        <a href={original} target='_blank' rel='noopener noreferrer'>open on YouTube ↗</a>
+        {privateUrl && <a href={privateUrl} target='_blank' rel='noopener noreferrer'>open privately ↗</a>}
         <button type='button' className='btn btn-link p-0' onClick={() => setPlay(!play)} title='Loads content directly from YouTube' aria-expanded={play}>
           {play ? 'Hide embedded Youtube video player' : 'Show embedded Youtube video player'}
         </button>
@@ -136,15 +135,15 @@ const Embed = memo(function Embed ({ src, provider, id, meta, className, topLeve
   if (provider === 'twitter') {
     if (readerXLinks) {
       // read-only body: the item renders one cached card; an inline X embed
-      // becomes the same privacy-first link the server HTML paints
+      // becomes the same original link plus optional Nitter link the server HTML paints
       const privacy = privacyUrls(src)
       if (!privacy) {
         return <a href={src} target='_blank' rel='noopener noreferrer nofollow'>{src}</a>
       }
       return (
         <span className='sn-private-link'>
-          <a href={privacy.primary} target='_blank' rel='noopener noreferrer nofollow'>{src}</a>{' '}
-          <a className='sn-private-original' href={privacy.original} target='_blank' rel='noopener noreferrer nofollow'>original ↗</a>
+          <a href={privacy.original} target='_blank' rel='noopener noreferrer nofollow'>{src}</a>{' '}
+          <a className='sn-private-frontend' href={privacy.frontend} target='_blank' rel='noopener noreferrer nofollow'>private ↗</a>
         </span>
       )
     }
@@ -186,7 +185,7 @@ const Embed = memo(function Embed ({ src, provider, id, meta, className, topLeve
     const playback = privacyEmbed(id, meta?.start, src)
     if (!playback) {
       return (
-        <p>video unavailable · <a href={removeYoutubeTracking(src)} target='_blank' rel='noopener noreferrer'>original on youtube ↗</a></p>
+        <p>video unavailable · <a href={removeYoutubeTracking(src)} target='_blank' rel='noopener noreferrer'>open on YouTube ↗</a></p>
       )
     }
     return (

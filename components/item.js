@@ -99,17 +99,17 @@ function ItemLink ({ url, rel }) {
       )
     }
 
-    // the visible text stays the original url; only the destination is
-    // rewritten to the configured privacy frontend (youtube/x)
+    // Links keep their original destination; privacy frontends are offered
+    // as a secondary link (Invidious directory for YouTube, Nitter for X).
     const privacy = privacyUrls(url)
 
     return (
       <span className={styles.linkWrapper}>
         {/* eslint-disable-next-line react/jsx-no-target-blank */}
-        <a className={styles.link} target='_blank' href={privacy?.primary ?? url} rel={rel ?? UNKNOWN_LINK_REL}>
+        <a className={styles.link} target='_blank' href={url} rel={rel ?? UNKNOWN_LINK_REL}>
           {url.replace(/(^https?:|^)\/\//, '')}
         </a>
-        {privacy && <a className='sn-private-original' href={url} target='_blank' rel='noopener noreferrer nofollow'> original ↗</a>}
+        {privacy && <a className='sn-private-frontend' href={privacy.frontend} target='_blank' rel='noopener noreferrer nofollow'> {privacy.provider === 'youtube' ? 'open privately ↗' : 'private ↗'}</a>}
       </span>
     )
   } catch {
