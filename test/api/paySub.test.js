@@ -2,6 +2,11 @@
 import prisma from '@/api/models'
 import resolver from '@/api/resolvers/sub'
 import { moneroUriAddress, moneroUriAmountPiconeros } from '@/lib/format'
+import { TERRITORY_PERIOD_COST } from '@/lib/constants'
+import { nextBilling } from '@/lib/territory'
+import { applyObservedTerritoryBilling } from '@/api/payIn/lib/territoryBillingState'
+import { onBegin as billingOnBegin } from '@/api/payIn/types/territoryBilling'
+import { testPlatformFeeRecipient } from '../helpers/platformFeeRecipient'
 import pay from '../../api/payIn'
 
 // sub.js statically imports @/lib/lexical/server/html (ESM-only github-slugger via
@@ -27,12 +32,17 @@ process.env.MONERO_NETWORK = 'stagenet'
 const ADDR = '5' + 'F'.repeat(94)
 const FEE_URI = (xmr) => `monero:${ADDR}?tx_amount=${xmr}`
 
-const created = { users: [], subs: [], payIns: [], fees: [] }
+const created = { users: [], subs: [], payIns: [], fees: [], pids: [] }
 
 beforeEach(() => pay.mockClear())
 
 afterAll(async () => {
   await prisma.feeObservation.deleteMany({ where: { id: { in: created.fees } } })
+  await prisma.subFeePidMap.deleteMany({ where: { paymentId: { in: created.pids } } })
+  for (const subId of created.subs) {
+    const s = await prisma.sub.findUnique({ where: { id: subId }, select: { name: true } })
+    if (s) await prisma.$executeRaw`DELETE FROM pgboss.job WHERE name = 'territoryBilling' AND data->>'subName' = ${s.name}`
+  }
   await prisma.payIn.deleteMany({ where: { id: { in: created.payIns } } })
   await prisma.sub.deleteMany({ where: { id: { in: created.subs } } })
   await prisma.user.deleteMany({ where: { id: { in: created.users } } })
@@ -142,23 +152,173 @@ describe('paySub re-entry reuse', () => {
     expect(pay).not.toHaveBeenCalled()
   })
 
-  test('no billingPayInId falls through to a fresh TERRITORY_BILLING mint', async () => {
+  test('no billingPayInId on a recurring turf falls through to a fresh TERRITORY_BILLING mint and normalizes', async () => {
     const userId = await createUser()
     const sub = await prisma.sub.create({
       data: {
         name: 'paySub-test-' + Math.random().toString(36).slice(2, 10),
         userId,
-        billingType: 'ONCE',
+        billingType: 'MONTHLY',
         billingCost: 1,
         billingStatus: 'PENDING_FEE',
-        rankingType: 'WOT'
+        rankingType: 'WOT',
+        postTypes: ['LINK']
       }
     })
     created.subs.push(sub.id)
-    pay.mockResolvedValue({ id: 987654, moneroUri: FEE_URI('0.02') })
+    pay.mockImplementation(async (type, args, { me }) => {
+      const invoice = await prisma.payIn.create({
+        data: {
+          userId: me.id,
+          payInType: 'TERRITORY_BILLING',
+          payInState: 'PAID',
+          piconeros: 0n,
+          moneroUri: FEE_URI('0.02')
+        }
+      })
+      created.payIns.push(invoice.id)
+      await billingOnBegin(prisma, invoice.id, args)
+      return invoice
+    })
     const res = await resolver.Mutation.paySub(null, { name: sub.name }, { me: { id: userId }, models: prisma })
-    expect(pay).toHaveBeenCalledWith('TERRITORY_BILLING', { name: sub.name }, expect.any(Object))
-    expect(res.id).toBe(987654)
+    expect(pay).toHaveBeenCalledWith('TERRITORY_BILLING', { name: sub.name, expectedBillingType: 'MONTHLY' }, expect.any(Object))
+    const invoice = await prisma.payIn.findUnique({ where: { id: res.id } })
+    const deadline = new Date(invoice.createdAt.getTime() + 5 * 86400000)
+    const normalized = await prisma.sub.findUnique({ where: { name: sub.name } })
+    expect(normalized).toMatchObject({
+      status: 'STOPPED',
+      billingStatus: 'PENDING_FEE',
+      billingPayInId: invoice.id,
+      pendingBillingType: 'MONTHLY',
+      pendingBillingAutoRenew: null,
+      pendingBillingPreviousPayInId: null,
+      pendingBillingExpiresAt: deadline
+    })
+    expect(normalized.statusUpdatedAt).not.toBeNull()
+
+    const quote = moneroUriAmountPiconeros(invoice.moneroUri)
+    const receipt = await prisma.feeObservation.create({
+      data: {
+        txHash: 'psub-compat-' + invoice.id,
+        payInId: invoice.id,
+        feeType: 'TERRITORY_BILLING',
+        recipientMajor: 0,
+        recipientMinor: 0,
+        piconeros: quote,
+        height: 500,
+        state: 'DETECTED'
+      }
+    })
+    created.fees.push(receipt.id)
+    expect(await applyObservedTerritoryBilling(prisma, invoice)).toBe(true)
+    const settled = await prisma.sub.findUnique({ where: { name: sub.name } })
+    expect(settled).toMatchObject({
+      status: 'ACTIVE',
+      billingStatus: 'PAID',
+      billedLastAt: invoice.createdAt,
+      billPaidUntil: nextBilling(invoice.createdAt, 'MONTHLY'),
+      billingCost: TERRITORY_PERIOD_COST('MONTHLY'),
+      pendingBillingExpiresAt: null
+    })
+  })
+
+  test('a deferred row whose invoice was deleted is unavailable and does not mint a new invoice', async () => {
+    const userId = await createUser()
+    const payIn = await prisma.payIn.create({
+      data: { userId, payInType: 'TERRITORY_BILLING', payInState: 'PAID', piconeros: 0n, moneroUri: FEE_URI('0.02'), moneroSubaddressMajor: 2, moneroSubaddressMinor: 900_001 }
+    })
+    created.payIns.push(payIn.id)
+    const sub = await prisma.sub.create({
+      data: {
+        name: 'paySub-test-' + Math.random().toString(36).slice(2, 10),
+        userId,
+        rankingType: 'WOT',
+        billingType: 'MONTHLY',
+        billingCost: 1,
+        status: 'GRACE',
+        billingStatus: 'PENDING_FEE',
+        billingPayInId: payIn.id,
+        pendingBillingType: 'MONTHLY',
+        pendingBillingExpiresAt: new Date(Date.now() + 86400000)
+      }
+    })
+    created.subs.push(sub.id)
+    await prisma.payIn.delete({ where: { id: payIn.id } })
+    await expect(resolver.Mutation.paySub(null, { name: sub.name }, { me: { id: userId }, models: prisma }))
+      .rejects.toThrow('payment request is unavailable')
+    expect(pay).not.toHaveBeenCalled()
+  })
+
+  test('a deferred row with an unparseable stored quote is unavailable without a config fallback', async () => {
+    const userId = await createUser()
+    const payIn = await prisma.payIn.create({
+      data: { userId, payInType: 'TERRITORY_BILLING', payInState: 'PAID', piconeros: 0n, moneroUri: `monero:${ADDR}`, moneroSubaddressMajor: 2, moneroSubaddressMinor: 900_002 }
+    })
+    created.payIns.push(payIn.id)
+    const sub = await prisma.sub.create({
+      data: {
+        name: 'paySub-test-' + Math.random().toString(36).slice(2, 10),
+        userId,
+        rankingType: 'WOT',
+        billingType: 'MONTHLY',
+        billingCost: 1,
+        status: 'GRACE',
+        billingStatus: 'PENDING_FEE',
+        billingPayInId: payIn.id,
+        pendingBillingType: 'MONTHLY',
+        pendingBillingExpiresAt: new Date(Date.now() + 86400000)
+      }
+    })
+    created.subs.push(sub.id)
+    await expect(resolver.Mutation.paySub(null, { name: sub.name }, { me: { id: userId }, models: prisma }))
+      .rejects.toThrow('payment request is unavailable')
+    expect(pay).not.toHaveBeenCalled()
+  })
+
+  test('a deferred row with a quote/intent mismatch is unavailable', async () => {
+    const userId = await createUser()
+    const recipient = await testPlatformFeeRecipient(prisma)
+    const pid = 'paySub' + Math.random().toString(16).slice(2, 10)
+    created.pids.push(pid)
+    await prisma.subFeePidMap.create({
+      data: {
+        paymentId: pid,
+        amountPiconeros: 2_000_000_000n,
+        expiresAt: new Date(Date.now() + 86400000),
+        recipientAccountId: recipient.id,
+        recipientAddress: recipient.address,
+        feeType: 'TERRITORY_UPDATE'
+      }
+    })
+    const payIn = await prisma.payIn.create({
+      data: {
+        userId,
+        payInType: 'TERRITORY_UPDATE',
+        payInState: 'PAID',
+        piconeros: 0n,
+        moneroUri: FEE_URI('0.001'),
+        moneroPaymentId: pid
+      }
+    })
+    created.payIns.push(payIn.id)
+    const sub = await prisma.sub.create({
+      data: {
+        name: 'paySub-test-' + Math.random().toString(36).slice(2, 10),
+        userId,
+        rankingType: 'WOT',
+        billingType: 'MONTHLY',
+        billingCost: 1,
+        status: 'ACTIVE',
+        billingStatus: 'PENDING_FEE',
+        billingPayInId: payIn.id,
+        pendingBillingType: 'YEARLY',
+        pendingBillingExpiresAt: new Date(Date.now() + 86400000)
+      }
+    })
+    created.subs.push(sub.id)
+    await expect(resolver.Mutation.paySub(null, { name: sub.name }, { me: { id: userId }, models: prisma }))
+      .rejects.toThrow('payment request is unavailable')
+    expect(pay).not.toHaveBeenCalled()
   })
 
   test('a fully-covered payIn returns the SAME payIn with a null URI (waiting state, never a fresh mint)', async () => {
@@ -219,5 +379,24 @@ describe('Sub fee hint fields', () => {
     created.subs.push(sub.id)
     const res = await resolver.Sub.feeReceivedPiconeros(sub, null, { me: { id: userId }, models: prisma })
     expect(res).toBe(0n)
+  })
+
+  test('billingPayInId is exposed to the owner and null for strangers and anonymous viewers', async () => {
+    const { sub, payIn } = await seedPendingFeeSub()
+    const strangerId = await createUser()
+    expect(await resolver.Sub.billingPayInId(sub, null, { me: { id: sub.userId }, models: prisma })).toBe(payIn.id)
+    expect(await resolver.Sub.billingPayInId(sub, null, { me: { id: strangerId }, models: prisma })).toBeNull()
+    expect(await resolver.Sub.billingPayInId(sub, null, { me: null, models: prisma })).toBeNull()
+  })
+
+  test('pendingBillingExpiresAt is exposed to the owner only', async () => {
+    const { sub } = await seedPendingFeeSub()
+    const deadline = new Date('2026-12-18T12:00:00.000Z')
+    const withDeadline = await prisma.sub.update({ where: { id: sub.id }, data: { pendingBillingExpiresAt: deadline } })
+    const strangerId = await createUser()
+    expect(await resolver.Sub.pendingBillingExpiresAt(withDeadline, null, { me: { id: sub.userId }, models: prisma })).toEqual(deadline)
+    expect(await resolver.Sub.pendingBillingExpiresAt(withDeadline, null, { me: { id: strangerId }, models: prisma })).toBeNull()
+    expect(await resolver.Sub.pendingBillingExpiresAt(withDeadline, null, { me: null, models: prisma })).toBeNull()
+    expect(await resolver.Sub.pendingBillingExpiresAt(sub, null, { me: { id: sub.userId }, models: prisma })).toBeNull()
   })
 })

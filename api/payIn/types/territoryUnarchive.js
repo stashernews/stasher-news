@@ -50,6 +50,12 @@ export async function onBegin (tx, payInId, { name, billingType, uploadIds, ...d
       name
     }
   })
+  if (!payIn || !sub) throw new GqlInputError('sub not found')
+  if (sub.status !== 'STOPPED') throw new GqlInputError('sub is not archived')
+  if (sub.billingType === 'ONCE') throw new GqlInputError('sub should not be archived')
+  if (sub.billingStatus === 'PENDING_FEE' || sub.pendingBillingExpiresAt != null || sub.pendingBillingType != null) {
+    throw new GqlInputError('finish the pending turf payment first')
+  }
 
   data.billingCost = TERRITORY_PERIOD_COST(billingType)
 

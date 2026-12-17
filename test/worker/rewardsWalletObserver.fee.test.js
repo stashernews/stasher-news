@@ -34,6 +34,7 @@ jest.mock('../../lib/logger', () => ({
 
 const prisma = new PrismaClient()
 
+const FEE_URI = (xmr) => `monero:5${'F'.repeat(94)}?tx_amount=${xmr}`
 const REWARDS_ADDR = '5RpnlFeePool' + 'A'.repeat(86) // unique stagenet placeholder
 
 const created = { users: [], items: [], accounts: [], viewKeys: [], payIns: [], fees: [], subs: [] }
@@ -156,6 +157,7 @@ async function seedPendingFeeSub (minor) {
       payInType: 'TERRITORY_BILLING',
       payInState: 'PAID',
       piconeros: 0n,
+      moneroUri: FEE_URI('0.001'),
       moneroSubaddressMajor: 2,
       moneroSubaddressMinor: minor
     }
@@ -178,7 +180,7 @@ async function seedPendingFeeSub (minor) {
 }
 
 // seedPendingFeeSub with a monero: URI on the PayIn — the amount gate's input.
-async function seedPendingFeeSubWithUri (minor, moneroUri = null) {
+async function seedPendingFeeSubWithUri (minor, moneroUri = FEE_URI('0.001')) {
   const userId = await createUser()
   const subName = `turf-fee-${minor}`
   const payIn = await prisma.payIn.create({
@@ -434,8 +436,6 @@ test('a DONATE payIn with donationRewardsPct copies the split onto the FeeObserv
 // A 0.001 XMR expected posting fee paid 40% up front: the FeeObservation is
 // recorded but the Item must STAY PENDING_FEE until the cumulative received
 // covers the URI's tx_amount.
-const FEE_URI = (xmr) => `monero:5${'F'.repeat(94)}?tx_amount=${xmr}`
-
 test('an underpaid posting fee records its FeeObservation but does NOT flip the item live', async () => {
   const { item, payIn, major, minor } = await seedPendingFeePost(subMinor(), FEE_URI('0.001'))
   await runRewardsWalletObserverOnce({ models: prisma, account: rewardsWallet, txs: [lwsFeeTx('f1' + 'ab'.repeat(31), '400000000', major, minor)] })

@@ -71,12 +71,10 @@ describe('BOSS_RETRY', () => {
 })
 
 describe('territoryBilling self-requeue', () => {
-  it('spreads BOSS_RETRY into requeue sends', async () => {
-    const boss = makeBoss()
-    // "paid up" early-return branch (worker/territory.js:39-42): a future
-    // billPaidUntil re-sends without touching webPush — exactly the retry-opts
-    // surface under test (the PENDING_FEE lapse branch couples to
-    // notifyTerritoryStatusChange and needs real models).
+  it('spreads BOSS_RETRY into the SQL requeue insert', async () => {
+    const writes = []
+    // "paid up" early-return branch: a future billPaidUntil queues the next
+    // check with the same transactional SQL and BOSS_RETRY values.
     const sub = {
       name: 'test-sub',
       billingType: 'MONTHLY',
@@ -85,20 +83,30 @@ describe('territoryBilling self-requeue', () => {
       billingPayIn: null,
       user: { id: 1 }
     }
-    const models = {
+    const tx = {
       sub: {
         findUnique: async () => sub,
         update: async () => sub
       },
-      // no other billing job is waiting for this sub
-      $queryRaw: async () => []
+      // lock lookup returns the row; no other billing job is waiting for it
+      $queryRaw: async (strings) => strings.join('?').includes('FROM "Sub"') ? [{ name: 'test-sub' }] : [],
+      $executeRaw: async (strings, ...values) => {
+        writes.push({ sql: strings.join('?'), values })
+      }
+    }
+    const models = {
+      ...tx,
+      $transaction: async fn => await fn(tx)
     }
     const { territoryBilling } = await import('@/worker/territory')
+    const boss = makeBoss()
     await territoryBilling({ data: { subName: 'test-sub' }, boss, models })
-    expect(boss.sends.length).toBe(1)
-    expect(boss.sends[0].opts.retryLimit).toBe(3)
-    expect(boss.sends[0].opts.retryBackoff).toBe(true)
-    expect(boss.sends[0].opts.startAfter).toEqual(new Date(sub.billPaidUntil))
+    expect(boss.sends).toHaveLength(0)
+    const insert = writes.find(w => w.sql.includes('INSERT INTO pgboss.job'))
+    expect(insert).toBeTruthy()
+    expect(insert.sql).toContain('(id, name, data, startafter, keepuntil, priority, retrylimit, retrydelay, retrybackoff)')
+    expect(insert.sql).toContain("GREATEST(?::timestamptz, now()) + interval '14 days'")
+    expect(insert.values).toEqual(['test-sub', new Date(sub.billPaidUntil), new Date(sub.billPaidUntil), 3, 30, true])
   })
 })
 

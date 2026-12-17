@@ -65,10 +65,23 @@ export async function territoryReentryFunding (models, sub) {
   if (sub.billingStatus !== 'PENDING_FEE' || !sub.billingPayInId) return null
   const payIn = await models.payIn.findUnique({ where: { id: sub.billingPayInId } })
   if (!payIn) return null
+  const deferred = sub.pendingBillingExpiresAt != null || sub.pendingBillingType != null
   const address = moneroUriAddress(payIn.moneroUri)
   if (!address) return null
-  const config = await models.platformFeeConfig.findUnique({ where: { id: 1 } })
-  const expected = moneroUriAmountPiconeros(payIn.moneroUri) ?? territoryFeePiconeros(sub.billingType, config)
+  const storedQuote = moneroUriAmountPiconeros(payIn.moneroUri)
+  let expected = storedQuote
+  if (deferred) {
+    if (storedQuote == null || storedQuote <= 0n) return null
+    if (payIn.moneroPaymentId) {
+      const intent = await models.subFeePidMap.findUnique({ where: { paymentId: payIn.moneroPaymentId } })
+      if (!intent || intent.feeType !== payIn.payInType || intent.amountPiconeros <= 0n || intent.amountPiconeros !== storedQuote) {
+        return null
+      }
+    }
+  } else if (expected == null || expected <= 0n) {
+    const config = await models.platformFeeConfig.findUnique({ where: { id: 1 } })
+    expected = territoryFeePiconeros(sub.billingType, config)
+  }
   // Countable states only (review follow-up): REORGED/EXPIRED rows must not
   // read as payment progress — a stale inflated sum would keep fullyPaid true
   // (null URI, "detected" forever) while the flip gate correctly never opens,

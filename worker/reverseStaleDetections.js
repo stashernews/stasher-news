@@ -5,6 +5,7 @@ import { reverseDownvotePenalty } from '@/api/monero/downvote'
 import { reverseBoostDetected } from '@/worker/rewardsWalletObserver'
 import { STALE_DETECTED_EXPIRY_MS } from '@/lib/constants'
 import { alert } from '@/lib/alert'
+import { scheduleTerritoryBilling } from '@/api/payIn/lib/scheduleTerritoryBilling'
 
 // reverseStaleDetections — closes the 0-conf double-spend window.
 //
@@ -143,11 +144,51 @@ export async function runReverseStaleDetectionsOnce ({
           }
         }
       }
-      // Territory billing legs flipped Sub.billingStatus PENDING_FEE->PAID at
-      // DETECTION (flipPendingToLive) — the exact inverse re-arms the platform's
-      // existing unpaid-territory lifecycle. Idempotent: the WHERE on PAID means
-      // a re-claim (or a fee re-paid by another path) is a no-op.
-      if (['TERRITORY_CREATE', 'TERRITORY_BILLING', 'TERRITORY_UNARCHIVE', 'TERRITORY_UPDATE'].includes(fee.feeType)) {
+      // Request-anchored territory legs settle only through the locked gate in
+      // territoryBillingState (mined, full stored quote), so this branch is the
+      // inverse of that gate, not of a detection-time flip: a current PAID row is
+      // a legacy row re-armed to PENDING_FEE with its waiting check replaced, and
+      // a reversed prior-link receipt stops a deferred proposal (below).
+      // Idempotent: the WHERE on PAID/PENDING_FEE means a re-claim is a no-op.
+      const requestAnchoredTerritory = fee.feeType === 'TERRITORY_BILLING' || fee.feeType === 'TERRITORY_UPDATE'
+      if (requestAnchoredTerritory) {
+        const lockedRows = await tx.$queryRaw`
+          SELECT name FROM "Sub"
+          WHERE ("billingPayInId" = ${fee.payInId} OR "pendingBillingPreviousPayInId" = ${fee.payInId})
+          ORDER BY name
+          FOR UPDATE`
+        for (const { name } of lockedRows) {
+          const locked = await tx.sub.findUnique({ where: { name } })
+          if (!locked) continue
+          if (locked.billingPayInId === fee.payInId && locked.billingStatus === 'PAID') {
+            const reverted = await tx.sub.updateMany({
+              where: { billingPayInId: fee.payInId, billingStatus: 'PAID' },
+              data: { billingStatus: 'PENDING_FEE' }
+            })
+            if (reverted.count > 0) {
+              await scheduleTerritoryBilling(tx, { ...locked, billingStatus: 'PENDING_FEE' })
+              out.territoriesReverted += reverted.count
+              alert('critical', 'live territory reverted — billing fee never confirmed',
+                `a territory's billingStatus went PAID -> PENDING_FEE because its billing fee was never mined (payIn ${fee.payInId}); reverted by reverseStaleDetections. If this recurs, investigate double-spend attempts.`,
+                { dedupeKey: `stale-territory-fee-${fee.payInId}` })
+            }
+          } else if (locked.billingStatus === 'PENDING_FEE' && locked.pendingBillingPreviousPayInId === fee.payInId) {
+            const updated = await tx.sub.update({
+              where: { name: locked.name },
+              data: {
+                status: 'STOPPED',
+                statusUpdatedAt: new Date(),
+                pendingBillingPreviousPayInId: null
+              }
+            })
+            await scheduleTerritoryBilling(tx, updated)
+            out.territoriesReverted += 1
+            alert('critical', 'deferred territory prior billing fee reverted — coverage invalidated',
+              `a deferred turf proposal's prior billing link (payIn ${fee.payInId}) was never mined; prior link cleared and status STOPPED, proposal kept at its existing deadline. If this recurs, investigate double-spend attempts.`,
+              { dedupeKey: `stale-territory-deferred-fee-${fee.payInId}` })
+          }
+        }
+      } else if (['TERRITORY_CREATE', 'TERRITORY_UNARCHIVE'].includes(fee.feeType)) {
         const reverted = await tx.sub.updateMany({
           where: { billingPayInId: fee.payInId, billingStatus: 'PAID' },
           data: { billingStatus: 'PENDING_FEE' }

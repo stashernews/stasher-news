@@ -1,8 +1,10 @@
 import { PAID_ACTION_PAYMENT_METHODS, TERRITORY_PERIOD_COST } from '@/lib/constants'
-import { nextBilling, needsCadenceFee } from '@/lib/territory'
+import { needsCadenceFee, nextBillingWithGrace } from '@/lib/territory'
+import { moneroUriAmountPiconeros } from '@/lib/format'
+import { GqlInputError } from '@/lib/error'
 import { territoryFeePiconeros } from '@/api/monero/territoryFee'
 import { createPlatformFeeLeg } from '@/api/monero/ownerFeeLeg'
-import { GqlInputError } from '@/lib/error'
+import { beginTerritoryBillingProposal } from '../lib/territoryBillingState'
 import { scheduleTerritoryBilling } from '../lib/scheduleTerritoryBilling'
 import { subOccWhere } from '../lib/territory'
 import { assertUploadsWithinFreeSize, throwOnExpiredUploads } from '@/api/resolvers/upload'
@@ -14,6 +16,23 @@ export const paymentMethods = [
   PAID_ACTION_PAYMENT_METHODS.REWARD_SATS,
   PAID_ACTION_PAYMENT_METHODS.PESSIMISTIC
 ]
+
+function guardPendingUpdate (oldSub, billingType) {
+  if (oldSub.pendingBillingExpiresAt != null) {
+    throw new GqlInputError('finish the pending turf payment first')
+  }
+  if (oldSub.billingType !== billingType && oldSub.billingStatus === 'PENDING_FEE') {
+    throw new GqlInputError('finish the pending turf payment first')
+  }
+}
+
+function guardGraceBoundary (oldSub, now) {
+  if (oldSub.status === 'STOPPED' || !oldSub.billPaidUntil) return
+  const graceEnd = nextBillingWithGrace(oldSub)
+  if (graceEnd && new Date(now) >= graceEnd) {
+    throw new GqlInputError('turf coverage has expired')
+  }
+}
 
 export async function getInitial (models, { oldName, billingType, uploadIds = [] }, { me }) {
   // StasherNews: turf descriptions cannot carry >10MB media (there is no
@@ -28,6 +47,9 @@ export async function getInitial (models, { oldName, billingType, uploadIds = []
       name: oldName
     }
   })
+  if (!oldSub || oldSub.status === 'STOPPED') throw new GqlInputError('sub not found')
+  if (Number(oldSub.userId) !== Number(me?.id)) throw new GqlInputError('you do not own this sub')
+  guardPendingUpdate(oldSub, billingType)
 
   const prospect = {
     payInType: 'TERRITORY_UPDATE',
@@ -40,9 +62,12 @@ export async function getInitial (models, { oldName, billingType, uploadIds = []
   // remaining days are never double-charged.
   const cadenceFee = needsCadenceFee(oldSub, billingType)
   if (cadenceFee) {
+    guardGraceBoundary(oldSub, new Date())
+    if (oldSub.billingStatus !== 'PAID') throw new GqlInputError('payment request is unavailable')
     const config = await models.platformFeeConfig.findUnique({ where: { id: 1 } })
     if (!config) throw new GqlInputError('fee config not initialized')
     const cadencePiconeros = territoryFeePiconeros(billingType, config)
+    if (cadencePiconeros <= 0n) throw new GqlInputError('fee config not initialized')
     const leg = await createPlatformFeeLeg(models, undefined, {
       me,
       feeType: 'TERRITORY_UPDATE',
@@ -64,44 +89,66 @@ export async function onBegin (tx, payInId, { oldName, billingType, uploadIds, .
       name: oldName
     }
   })
-
-  data.billingCost = TERRITORY_PERIOD_COST(billingType) // vestigial SN sats field
+  if (!payIn || !oldSub || oldSub.status === 'STOPPED') throw new GqlInputError('sub not found')
+  if (Number(oldSub.userId) !== Number(payIn.userId)) throw new GqlInputError('you do not own this sub')
+  guardPendingUpdate(oldSub, billingType)
 
   const cadenceFee = needsCadenceFee(oldSub, billingType)
-
-  // we never want to bill them again if they are changing to ONCE
-  if (billingType === 'ONCE') {
-    data.billPaidUntil = null
-    data.billingAutoRenew = false
-  } else if (cadenceFee) {
-    // the new period starts at the end of the current paid coverage (or now if
-    // the coverage has lapsed), so the remaining days are never double-charged
-    const base = oldSub.billPaidUntil && new Date(oldSub.billPaidUntil) > new Date()
-      ? new Date(oldSub.billPaidUntil)
-      : new Date()
-    data.billPaidUntil = nextBilling(base, billingType)
-  }
-  // yearly -> monthly: billPaidUntil stays; monthly billing begins once the
-  // paid year ends (the territoryBilling worker picks up the new billingType)
-
-  // if this billing change makes their bill paid up, set them to active
-  if (data.billPaidUntil === null || data.billPaidUntil >= new Date()) {
-    data.status = 'ACTIVE'
+  let feeLeg = null
+  if (payIn.moneroPaymentId) {
+    feeLeg = await tx.subFeePidMap.findUnique({ where: { paymentId: payIn.moneroPaymentId } })
   }
 
-  if (cadenceFee) {
-    data.billingStatus = 'PENDING_FEE'
-    data.billingPayInId = payInId
-  }
-
-  const updatedSub = await tx.sub.update({
-    data: {
-      ...data,
-      billingType,
-      subPayIn: {
-        create: [{ payInId }]
+  if (!cadenceFee) {
+    if (feeLeg || payIn.moneroUri || payIn.moneroPaymentId) {
+      throw new GqlInputError('payment request is unavailable')
+    }
+    // yearly -> monthly: billPaidUntil stays; monthly billing begins once the
+    // paid year ends (the territoryBilling worker picks up the new billingType)
+    data.billingCost = TERRITORY_PERIOD_COST(billingType) // vestigial SN sats field
+    if (billingType === 'ONCE') {
+      data.billPaidUntil = null
+      data.billingAutoRenew = false
+    }
+    if (data.billPaidUntil === null || data.billPaidUntil >= new Date()) {
+      data.status = 'ACTIVE'
+    }
+    const updatedSub = await tx.sub.update({
+      data: {
+        ...data,
+        billingType,
+        subPayIn: {
+          create: [{ payInId }]
+        }
+      },
+      // optimistic concurrency control
+      // make sure none of the relevant fields have changed since we fetched the sub
+      where: {
+        ...subOccWhere(oldSub),
+        name: oldName,
+        userId: payIn.userId
       }
-    },
+    })
+    await scheduleTerritoryBilling(tx, updatedSub)
+    return updatedSub
+  }
+
+  guardGraceBoundary(oldSub, payIn.createdAt)
+  if (oldSub.billingStatus !== 'PAID') throw new GqlInputError('payment request is unavailable')
+  const config = await tx.platformFeeConfig.findUnique({ where: { id: 1 } })
+  if (!config) throw new GqlInputError('fee config not initialized')
+  const tariff = territoryFeePiconeros(billingType, config)
+  const quote = moneroUriAmountPiconeros(payIn.moneroUri)
+  const sameSub = feeLeg?.subName && feeLeg.subName.toLowerCase() === oldSub.name.toLowerCase()
+  if (tariff <= 0n || quote == null || quote <= 0n || quote !== tariff ||
+    !feeLeg || feeLeg.feeType !== 'TERRITORY_UPDATE' || feeLeg.ownerUserId != null ||
+    feeLeg.amountPiconeros !== tariff || !sameSub) {
+    throw new GqlInputError('payment request is unavailable')
+  }
+
+  const { billingAutoRenew = null, ...nonBilling } = data
+  const updatedSub = await tx.sub.update({
+    data: nonBilling,
     // optimistic concurrency control
     // make sure none of the relevant fields have changed since we fetched the sub
     where: {
@@ -110,10 +157,10 @@ export async function onBegin (tx, payInId, { oldName, billingType, uploadIds, .
       userId: payIn.userId
     }
   })
-
-  await scheduleTerritoryBilling(tx, updatedSub)
-
-  return updatedSub
+  return await beginTerritoryBillingProposal(tx, updatedSub, payIn, {
+    billingType,
+    billingAutoRenew: billingType === 'ONCE' ? false : billingAutoRenew
+  })
 }
 
 export async function describe (models, payInId) {

@@ -17,6 +17,8 @@ import { consumeQuotaForFlippedItem, consumeStreakReward } from '@/api/payIn/lib
 import { applyFeeReceipt, excludeProvisionalFeeReceipt } from '@/api/monero/feeObservation'
 import { isSelfSend } from '@/api/monero/selfTip'
 import { daemonClient } from '@/api/monero/daemonClient'
+import { REQUEST_ANCHORED_FEE_TYPES } from '@/lib/territory'
+import { applyObservedTerritoryBilling } from '@/api/payIn/lib/territoryBillingState'
 import { getReconciliationRawReader } from '@/worker/reconciliationRawTransactions'
 import { recoverPlatformFeePids } from '@/worker/platformFeePidRecovery'
 
@@ -32,8 +34,10 @@ const TRANSACTION_OPTIONS = { maxWait: 5000, timeout: 15000 }
 // For each output:
 //   - fee subaddress (major 1/2): finds the pending PayIn that reserved that
 //     subaddress, idempotently records a FeeObservation (DETECTED), and flips the
-//     gated Item.feeStatus PENDING_FEE -> FEE_PAID (or Sub.billingStatus), taking
-//     the post/territory live.
+//     gated Item.feeStatus PENDING_FEE -> FEE_PAID, taking the post live. Request-
+//     anchored territory fees (TERRITORY_BILLING/UPDATE) no longer flip at
+//     detection: the receipt is recorded and the locked settlement gate applies
+//     it only once mined and covering the full stored quote.
 //   - primary address + payment_id (downvotes): reverses the payment_id via the
 //     DownvotePidMap, idempotently records an ObservedDownvote (DETECTED), and
 //     transitions it to the verified height via applyDownvoteTransition, which
@@ -131,6 +135,21 @@ async function attributeFeeBySubaddress (models, tx) {
       // already records the boost. (Item columns can be repaired separately.)
       console.error(`rewardsWalletObserver: boost bump failed for payIn ${payIn.id}:`, err?.message || err)
     }
+  }
+
+  // Legacy subaddress BILLING/UPDATE receipts promote a provisional row on a
+  // mined sight, then go through the locked current-invoice settlement gate.
+  if (REQUEST_ANCHORED_FEE_TYPES.includes(payIn.payInType)) {
+    if (tx.height != null) {
+      await models.$queryRaw`
+        UPDATE "FeeObservation"
+        SET height = ${tx.height}, piconeros = ${tx.piconeros}
+        WHERE "txHash" = ${tx.hash} AND "payInId" = ${payIn.id}
+          AND "recipientMajor" = ${major} AND "recipientMinor" = ${minor}
+          AND "walletReceipt" = true AND state = 'DETECTED' AND height IS NULL`
+    }
+    await flipPendingToLive(models, payIn, 0n)
+    return fresh ? rows[0].id : null
   }
 
   // Amount gate (underpayment support): the gated Item/Sub only goes live once
@@ -455,22 +474,26 @@ export async function flipPendingToLive (models, payIn, feePiconeros) {
     // Best-effort with its own guard: on failure the row stays PENDING_FEE
     // (visibly unpaid) instead of wedging the cursor.
     try {
-      const flipped = await models.sub.updateMany({
-        where: { billingPayInId: payIn.id, billingStatus: 'PENDING_FEE' },
-        data: { billingStatus: 'PAID' }
-      })
-      if (flipped.count > 0 && payIn.payInType === 'TERRITORY_CREATE') {
-        // The creation's fee was observed: consume the day-7 TURF_DISCOUNT the
-        // user held at quote time (consumed only on a successful
-        // creation — never on a submitted-but-unpaid one). Best-effort, in its
-        // own try, mirroring the quota consumption above.
-        try {
-          await consumeStreakReward(models, payIn.userId, 'TURF_DISCOUNT')
-        } catch (err) {
-          logError('flipPendingToLive: turf discount consumption failed', err)
-          alert('critical', 'turf discount consumption failed after territory flip',
-            `payIn ${payIn.id}, user ${payIn.userId}: ${err?.message || err}`,
-            { dedupeKey: `flip-turfdiscount-${payIn.id}` })
+      if (REQUEST_ANCHORED_FEE_TYPES.includes(payIn.payInType)) {
+        await applyObservedTerritoryBilling(models, payIn)
+      } else {
+        const flipped = await models.sub.updateMany({
+          where: { billingPayInId: payIn.id, billingStatus: 'PENDING_FEE' },
+          data: { billingStatus: 'PAID' }
+        })
+        if (flipped.count > 0 && payIn.payInType === 'TERRITORY_CREATE') {
+          // The creation's fee was observed: consume the day-7 TURF_DISCOUNT the
+          // user held at quote time (consumed only on a successful
+          // creation — never on a submitted-but-unpaid one). Best-effort, in its
+          // own try, mirroring the quota consumption above.
+          try {
+            await consumeStreakReward(models, payIn.userId, 'TURF_DISCOUNT')
+          } catch (err) {
+            logError('flipPendingToLive: turf discount consumption failed', err)
+            alert('critical', 'turf discount consumption failed after territory flip',
+              `payIn ${payIn.id}, user ${payIn.userId}: ${err?.message || err}`,
+              { dedupeKey: `flip-turfdiscount-${payIn.id}` })
+          }
         }
       }
     } catch (err) {

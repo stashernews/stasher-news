@@ -1005,6 +1005,14 @@ model Sub {
   billingPayInId Int?             @unique
   billingPayIn   PayIn?           @relation("SubBillingPayIn", fields: [billingPayInId], references: [id])
 
+  // Deferred turf billing proposal: the current payment/UI link stays in
+  // billingPayInId while the live billing fields remain the authoritative
+  // current plan and coverage until the invoice is observed or expires.
+  pendingBillingType            BillingType?
+  pendingBillingAutoRenew       Boolean?
+  pendingBillingExpiresAt       DateTime?
+  pendingBillingPreviousPayInId Int?
+
   // Turf-owner revenue (2026-08-21 design): owner-set premiums added on top of
   // the platform fee floor; 100% flows to the owner when a fee is routed
   // owner-direct, or into the multiplied platform-routed fee otherwise.

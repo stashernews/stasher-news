@@ -217,16 +217,32 @@ the user's monthly free-post quota (`freePostCount` / `freePostResetAt`):
    the observer gate keeps comparing cumulative received against the FULL fee; the
    re-entry response quotes only the remainder, and the pending-fee modal renders a
    live "short by X XMR" hint (`Sub.feeReceivedPiconeros` / `Sub.billingFeePiconeros`).
-   A turf whose fee never completes LAPSES after `TERRITORY_GRACE_DAYS`; partial
-   payments stay on the platform rewards wallet (no in-app refund — the app never
-   holds the rewards spend key).
+   Renewal and switch issuance stores a deferred proposal instead of advancing live
+   coverage: the current plan, paid-until date and reminder preference stay
+   authoritative until the exact full invoice is observed with a mined height.
+   Renewal requested during grace keeps the original grace end as its deadline;
+   a STOPPED restart stays archived until settlement; a YEARLY/ONCE upgrade keeps
+   the old plan through its existing paid/grace schedule and restores it (or lapses
+   the turf) if the proposal expires. Settlement extends renewal from the old paid
+   boundary, restart from invoice creation, and switches from the later of the old
+   paid boundary and invoice creation. Late funds remain ledger-only and never
+   revive an expired proposal. Partial payments stay on the platform rewards wallet
+   (no in-app refund — the app never holds the rewards spend key).
 6. **Turf visibility:** a turf whose fee is pending (`billingStatus=PENDING_FEE`) is
    hidden from everyone except its owner while its billing PayIn is a
    `TERRITORY_CREATE`/`TERRITORY_UNARCHIVE` (never publicly seen) — the sub read
    surfaces (`activeSubs`, `subSuggestions`, `topSubs`/`userSubs`/`mySubscribedSubs`,
-   the `/~name` page) exclude it and posting into it is rejected. Renewals
-   (`TERRITORY_BILLING`) and updates (`TERRITORY_UPDATE`) are existing turfs
-   mid-grace and stay visible. The owner always sees their own pending turf to pay.
+   the `/~name` page) exclude it and posting into it is rejected for everyone,
+   owner included. Renewals (`TERRITORY_BILLING`) and updates (`TERRITORY_UPDATE`)
+   are existing turfs mid-grace and stay visible; a STOPPED/PENDING renewal stays
+   omitted from active lists and rejects posting with "is not active", but its
+   by-name archived page remains reachable until the restart settles. The owner
+   always sees their own pending turf to pay.
+   **Turf deferred-billing rollout/rollback:** do not run the pre-deferred app or
+   worker (`db1dea5cd`) while any `Sub.pendingBillingExpiresAt` is set — its fee
+   flip sets `billingStatus = PAID` without applying the deferred fields. Start
+   the new worker before the new app and run
+   `scripts/reconcile-territory-billing.js` (`--check`, then `--apply`).
 
 Comment outcomes are unchanged in structure: free while the tiered freebie quota remains
 (1/day low-rep, 3/day established), then the flat comment fee applies (also

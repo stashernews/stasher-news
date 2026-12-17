@@ -1323,4 +1323,99 @@ describe('backfillNullObservationHeights', () => {
     await expect(backfillNullObservationHeights({ models, lws, downvotes: [{ id: 1n, txHash: 'aaa' }], fees: [] })).resolves.toBeUndefined()
     expect(lws.getAddressTxs).not.toHaveBeenCalled()
   })
+
+  test('promotes a bound legacy fee by CAS with verified piconeros and confirmations and gates it', async () => {
+    const account = { id: 2047, label: 'platform_rewards', status: 'ACTIVE', viewKey: { ciphertext: 'x' } }
+    const fee = {
+      id: 2n,
+      txHash: 'legacyfee1',
+      feeType: 'TERRITORY_BILLING',
+      payInId: 99,
+      recipientMajor: 2,
+      recipientMinor: 4,
+      walletReceipt: true,
+      paymentId: null,
+      piconeros: 100n,
+      height: null,
+      state: 'DETECTED',
+      confirmations: 0
+    }
+    const models = {
+      moneroAccount: { findFirst: jest.fn().mockResolvedValue(account) },
+      observedDownvote: { update: jest.fn() },
+      feeObservation: {
+        update: jest.fn(),
+        findUnique: jest.fn().mockResolvedValue(null)
+      },
+      payIn: { findUnique: jest.fn().mockResolvedValue({ id: 99, payInType: 'TERRITORY_BILLING' }) },
+      sub: { findUnique: jest.fn().mockResolvedValue(null) },
+      $queryRaw: jest.fn().mockResolvedValue([{ id: 2n }]),
+      $executeRaw: jest.fn().mockResolvedValue(0)
+    }
+    const lws = {
+      getAddressTxs: jest.fn().mockResolvedValue({
+        transactions: [{
+          hash: 'legacyfee1',
+          height: 555,
+          confirmations: 7,
+          piconeros: 123n,
+          recipient: { maj_i: 2, min_i: 4 },
+          payment_id: null
+        }]
+      })
+    }
+    await backfillNullObservationHeights({ models, lws, downvotes: [], fees: [fee] })
+    expect(models.feeObservation.update).not.toHaveBeenCalled()
+    const [strings, ...vals] = models.$queryRaw.mock.calls[0]
+    const sql = strings.join(' ')
+    expect(sql).toContain('UPDATE "FeeObservation"')
+    expect(sql).toContain('height IS NULL')
+    expect(sql).toContain('"payInId" IS NOT DISTINCT FROM')
+    expect(sql).toContain('"recipientMajor"')
+    expect(sql).toContain('"walletReceipt" = true')
+    expect(vals).toEqual(expect.arrayContaining([555, 123n, 7, 2n, 'legacyfee1', 99, 2, 4]))
+    expect(models.payIn.findUnique).toHaveBeenCalledWith({ where: { id: 99 } })
+  })
+
+  test('does not gate REORGED or EXCLUDED legacy fee rows', async () => {
+    const account = { id: 2047, label: 'platform_rewards', status: 'ACTIVE', viewKey: { ciphertext: 'x' } }
+    const fee = {
+      id: 3n,
+      txHash: 'legacyfee2',
+      feeType: 'TERRITORY_BILLING',
+      payInId: 99,
+      recipientMajor: 2,
+      recipientMinor: 4,
+      walletReceipt: true,
+      paymentId: null,
+      piconeros: 100n,
+      height: null,
+      state: 'DETECTED'
+    }
+    const models = {
+      moneroAccount: { findFirst: jest.fn().mockResolvedValue(account) },
+      observedDownvote: { update: jest.fn() },
+      feeObservation: {
+        update: jest.fn(),
+        findUnique: jest.fn().mockResolvedValue({ ...fee, height: 555, state: 'REORGED' })
+      },
+      payIn: { findUnique: jest.fn() },
+      $queryRaw: jest.fn().mockResolvedValue([]),
+      $executeRaw: jest.fn().mockResolvedValue(0)
+    }
+    const lws = {
+      getAddressTxs: jest.fn().mockResolvedValue({
+        transactions: [{
+          hash: 'legacyfee2',
+          height: 555,
+          confirmations: 7,
+          piconeros: 123n,
+          recipient: { maj_i: 2, min_i: 4 },
+          payment_id: null
+        }]
+      })
+    }
+    await backfillNullObservationHeights({ models, lws, downvotes: [], fees: [fee] })
+    expect(models.payIn.findUnique).not.toHaveBeenCalled()
+  })
 })

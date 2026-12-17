@@ -55,6 +55,7 @@ jest.mock('../../components/editor', () => ({ __esModule: true, SNEditor: 'texta
 
 const prisma = new PrismaClient()
 
+const FEE_URI = (xmr) => `monero:5${'F'.repeat(94)}?tx_amount=${xmr}`
 const REWARDS_ADDR = '5RpnlFlipTest' + 'D'.repeat(84) // unique placeholder; never decoded
 
 const created = { users: [], items: [], accounts: [], payIns: [], subs: [], uploads: [] }
@@ -163,6 +164,7 @@ async function seedPendingFeeSub (minor) {
       payInType: 'TERRITORY_BILLING',
       payInState: 'PAID',
       piconeros: 0n,
+      moneroUri: FEE_URI('0.001'),
       moneroSubaddressMajor: 2,
       moneroSubaddressMinor: minor
     }
@@ -282,7 +284,7 @@ test('a persistently-throwing denormalizeComment cannot roll back the flip or we
 test('a throwing territory billing flip leaves the row PENDING_FEE and does not wedge the pass (R14)', async () => {
   const { subName, payIn, major, minor } = await seedPendingFeeSub(303)
   const later = await seedPendingFeePost(304)
-  jest.spyOn(prisma.sub, 'updateMany').mockRejectedValueOnce(new Error('boom-territory'))
+  jest.spyOn(prisma, '$transaction').mockRejectedValueOnce(new Error('boom-territory'))
 
   await expect(runRewardsWalletObserverOnce({
     models: prisma,

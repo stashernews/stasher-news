@@ -42,7 +42,7 @@ async function createUser () {
 // A turf with a billing PayIn of the given type. billingStatus PENDING_FEE +
 // payInType TERRITORY_CREATE/TERRITORY_UNARCHIVE = never-seen (hidden);
 // TERRITORY_BILLING = renewal (visible during grace).
-async function seedTurf ({ payInType = 'TERRITORY_CREATE', billingStatus = 'PENDING_FEE' } = {}) {
+async function seedTurf ({ payInType = 'TERRITORY_CREATE', billingStatus = 'PENDING_FEE', status = 'ACTIVE' } = {}) {
   const userId = await createUser()
   const payIn = await prisma.payIn.create({
     data: {
@@ -62,6 +62,7 @@ async function seedTurf ({ payInType = 'TERRITORY_CREATE', billingStatus = 'PEND
       userId,
       billingType: 'ONCE',
       billingCost: 1,
+      status,
       billingStatus,
       billingPayInId: payIn.id,
       rankingType: 'WOT',
@@ -180,6 +181,37 @@ describe('turf visibility gate (never-seen PENDING_FEE)', () => {
     const res = await resolver.Query.subs(null, { subNames: [sub.name] }, { models: prisma, me: { id: strangerId } })
     expect(res.map(s => s.name)).toContain(sub.name)
   })
+
+  test('a STOPPED/PENDING renewal is omitted from activeSubs for everyone but reachable by name', async () => {
+    const { userId, sub } = await seedTurf({ payInType: 'TERRITORY_BILLING', status: 'STOPPED' })
+    const strangerId = await createUser()
+    const anon = await resolver.Query.activeSubs(null, {}, { models: prisma, me: null })
+    const stranger = await resolver.Query.activeSubs(null, {}, { models: prisma, me: { id: strangerId }, userLoader })
+    const owner = await resolver.Query.activeSubs(null, {}, { models: prisma, me: { id: userId }, userLoader })
+    expect(anon.map(s => s.name)).not.toContain(sub.name)
+    expect(stranger.map(s => s.name)).not.toContain(sub.name)
+    expect(owner.map(s => s.name)).not.toContain(sub.name)
+    expect((await resolver.Query.sub(null, { name: sub.name }, { models: prisma, me: { id: userId } })).name).toBe(sub.name)
+    expect((await resolver.Query.sub(null, { name: sub.name }, { models: prisma, me: null })).name).toBe(sub.name)
+  })
+
+  test('RUNARCHIVE never-seen pending control hides the turf and refuses owner and stranger posting', async () => {
+    const { userId, sub } = await seedTurf({ payInType: 'TERRITORY_UNARCHIVE' })
+    const strangerId = await createUser()
+    const data = { title: 'My test post', url: 'https://example.com', subNames: [sub.name] }
+    const anon = await resolver.Query.activeSubs(null, {}, { models: prisma, me: null })
+    const stranger = await resolver.Query.activeSubs(null, {}, { models: prisma, me: { id: strangerId }, userLoader })
+    const owner = await resolver.Query.activeSubs(null, {}, { models: prisma, me: { id: userId }, userLoader })
+    expect(anon.map(s => s.name)).not.toContain(sub.name)
+    expect(stranger.map(s => s.name)).not.toContain(sub.name)
+    expect(owner.map(s => s.name)).toContain(sub.name)
+    expect(await resolver.Query.sub(null, { name: sub.name }, { models: prisma, me: { id: strangerId } })).toBeNull()
+    expect((await resolver.Query.sub(null, { name: sub.name }, { models: prisma, me: { id: userId } })).name).toBe(sub.name)
+    await expect(validateSchema(linkSchema, data, { models: prisma, me: { id: userId } }))
+      .rejects.toThrow(/not live yet/)
+    await expect(validateSchema(linkSchema, data, { models: prisma, me: { id: strangerId } }))
+      .rejects.toThrow(/not live yet/)
+  })
 })
 
 describe('posting gate (never-seen PENDING_FEE)', () => {
@@ -209,5 +241,15 @@ describe('posting gate (never-seen PENDING_FEE)', () => {
     const data = { title: 'My test post', url: 'https://example.com', subNames: [sub.name] }
 
     await expect(validateSchema(linkSchema, data, { models: prisma, me: { id: strangerId } })).resolves.toBeTruthy()
+  })
+
+  test('validateSchema rejects a STOPPED/PENDING renewal for owner and stranger as not active', async () => {
+    const { userId, sub } = await seedTurf({ payInType: 'TERRITORY_BILLING', status: 'STOPPED' })
+    const strangerId = await createUser()
+    const data = { title: 'My test post', url: 'https://example.com', subNames: [sub.name] }
+    await expect(validateSchema(linkSchema, data, { models: prisma, me: { id: userId } }))
+      .rejects.toThrow(`territory ${sub.name} is not active`)
+    await expect(validateSchema(linkSchema, data, { models: prisma, me: { id: strangerId } }))
+      .rejects.toThrow(`territory ${sub.name} is not active`)
   })
 })

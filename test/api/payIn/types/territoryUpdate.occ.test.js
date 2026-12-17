@@ -51,4 +51,6 @@ test('onBegin updates a sub whose billingPayInId is null (seeded/ONCE turf)', as
 
   expect(updated.desc).toBe('occ test')
   expect(updated.status).toBe('ACTIVE')
+  expect(updated.billingPayInId).toBeNull()
+  expect(updated.pendingBillingExpiresAt).toBeNull()
 })

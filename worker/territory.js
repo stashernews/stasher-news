@@ -1,94 +1,237 @@
-import { BOSS_RETRY, TERRITORY_GRACE_DAYS } from '@/lib/constants'
-import { alert } from '@/lib/alert'
-import { logError } from '@/lib/logger'
-import { nextBillingWithGrace } from '@/lib/territory'
+import { TERRITORY_GRACE_DAYS } from '@/lib/constants'
+import {
+  nextBillingWithGrace,
+  pendingTerritoryBillingDeadline,
+  REQUEST_ANCHORED_FEE_TYPES
+} from '@/lib/territory'
 import { datePivot } from '@/lib/time'
 import { notifyTerritoryStatusChange } from '@/lib/webPush'
+import { lockTerritoryBillingSub, settleTerritoryBilling } from '@/api/payIn/lib/territoryBillingState'
+import {
+  alertMissingTerritoryInvoice,
+  ensureTerritoryBillingJob,
+  replaceTerritoryBillingJob
+} from '@/api/payIn/lib/scheduleTerritoryBilling'
 
-// A run requeues the sub's next check unless another billing job is already
-// waiting for it (scheduleTerritoryBilling adds one when a payment moves the
-// paid-until date), so each sub keeps a single chain. A waiting job only
-// counts if pg-boss keeps it past its start.
-async function requeue (boss, models, subName, jobId, startAfter) {
-  const [waiting] = await models.$queryRaw`
-    SELECT 1 FROM pgboss.job
-    WHERE name = 'territoryBilling' AND state = 'created' AND keepuntil > startafter
-      AND data->>'subName' = ${subName} AND id::text <> ${String(jobId ?? '')}
-    LIMIT 1`
-  if (waiting) return
-  try {
-    await boss.send('territoryBilling', { subName }, { ...BOSS_RETRY, startAfter })
-  } catch (e) {
-    logError('territoryBilling requeue send failed', e)
-    alert('critical', 'territoryBilling requeue failed', `sub ${subName}: ${e.message}`, { dedupeKey: `territoryBilling-requeue-${subName}` })
-    throw e // rethrow so pg-boss retries THIS run and the chain survives
-  }
+function isPendingProposal (sub, payIn) {
+  if (sub.billingStatus !== 'PENDING_FEE') return false
+  if (sub.pendingBillingExpiresAt) return true
+  if (!payIn) return true
+  return REQUEST_ANCHORED_FEE_TYPES.includes(payIn.payInType)
 }
 
-// Applies a status change only if the billing state this run read is still
-// current; a payment or gift that landed meanwhile wins, and the next check
-// sees it. Returns the updated sub, or null when it changed underneath.
-async function updateIfUnchanged (models, sub, data) {
-  const { count } = await models.sub.updateMany({
-    where: {
-      name: sub.name,
-      status: sub.status,
-      billingStatus: sub.billingStatus,
-      billingPayInId: sub.billingPayInId,
-      billPaidUntil: sub.billPaidUntil
-    },
-    data
-  })
-  if (!count) return null
-  return await models.sub.findUnique({ where: { name: sub.name }, include: { user: true } })
+async function loadPayIn (tx, sub) {
+  if (sub.billingPayIn) return sub.billingPayIn
+  if (!sub.billingPayInId) return null
+  return await tx.payIn.findUnique({ where: { id: sub.billingPayInId } })
 }
 
-export async function territoryBilling ({ id: jobId, data: { subName }, boss, models }) {
-  const sub = await models.sub.findUnique({
-    where: {
-      name: subName
-    },
-    include: {
-      user: true,
-      billingPayIn: true
+async function expireLegacyPending (tx, sub, currentNow) {
+  const changed = sub.status !== 'STOPPED'
+  const updated = await tx.sub.update({
+    where: { name: sub.name },
+    data: {
+      billingStatus: 'LAPSED',
+      status: 'STOPPED',
+      ...(changed && { statusUpdatedAt: currentNow })
     }
   })
+  await replaceTerritoryBillingJob(tx, sub.name, null)
+  return { sub: updated, notify: changed }
+}
 
-  // ONCE turfs are never billed again, but an unpaid PENDING_FEE ONCE fee
-  // (switch/unarchive) still lapses below.
-  if (!sub) return
-  if (sub.billingType === 'ONCE' && sub.billingStatus !== 'PENDING_FEE') return
+async function expireDeferredPending (tx, sub, currentNow) {
+  const preserve = sub.status !== 'STOPPED' && (
+    sub.billingType === 'ONCE' ||
+    sub.billPaidUntil == null ||
+    currentNow < new Date(sub.billPaidUntil) ||
+    currentNow < nextBillingWithGrace(sub)
+  )
 
-  // Unpaid fee still pending: wait for the rewardsWalletObserver to observe it, but
-  // lapse the turf once the grace window has fully passed.
-  if (sub.billingStatus === 'PENDING_FEE') {
-    const anchor = sub.billPaidUntil || sub.billingPayIn?.createdAt
-    if (anchor && datePivot(new Date(anchor), { days: TERRITORY_GRACE_DAYS }) < new Date()) {
-      const lapsed = await updateIfUnchanged(models, sub,
-        { billingStatus: 'LAPSED', status: 'STOPPED', statusUpdatedAt: new Date() })
-      if (lapsed) await notifyTerritoryStatusChange({ sub: lapsed })
+  if (preserve) {
+    let restoredStatus
+    if (sub.billingType === 'ONCE' || sub.billPaidUntil == null) restoredStatus = 'ACTIVE'
+    else if (currentNow < new Date(sub.billPaidUntil)) restoredStatus = 'ACTIVE'
+    else restoredStatus = 'GRACE'
+
+    let priorPayInId = sub.pendingBillingPreviousPayInId
+    if (priorPayInId != null) {
+      const prior = await tx.payIn.findUnique({ where: { id: priorPayInId }, select: { id: true } })
+      if (!prior) priorPayInId = null
     }
-    await requeue(boss, models, subName, jobId, datePivot(new Date(), { days: 1 }))
-    return
+
+    const data = {
+      billingStatus: 'PAID',
+      billingPayInId: priorPayInId,
+      pendingBillingType: null,
+      pendingBillingAutoRenew: null,
+      pendingBillingExpiresAt: null,
+      pendingBillingPreviousPayInId: null
+    }
+    if (restoredStatus !== sub.status) {
+      data.status = restoredStatus
+      data.statusUpdatedAt = currentNow
+    }
+    const updated = await tx.sub.update({ where: { name: sub.name }, data })
+
+    if (updated.billingType === 'ONCE' || updated.billPaidUntil == null) {
+      await replaceTerritoryBillingJob(tx, sub.name, null)
+    } else if (restoredStatus === 'GRACE') {
+      const graceEnd = nextBillingWithGrace(updated)
+      await replaceTerritoryBillingJob(tx, sub.name, new Date(graceEnd.getTime() + 1))
+    } else {
+      await replaceTerritoryBillingJob(tx, sub.name, new Date(updated.billPaidUntil))
+    }
+
+    const notify = restoredStatus !== sub.status && (restoredStatus === 'STOPPED' || (restoredStatus === 'GRACE' && updated.billingAutoRenew))
+    return { sub: updated, notify }
   }
 
-  // Paid up: nothing to do until the next billing boundary — one-shot, no daily churn.
-  if (sub.billPaidUntil && new Date(sub.billPaidUntil) > new Date()) {
-    await requeue(boss, models, subName, jobId, new Date(sub.billPaidUntil))
-    return
+  const changed = sub.status !== 'STOPPED'
+  const updated = await tx.sub.update({
+    where: { name: sub.name },
+    data: {
+      status: 'STOPPED',
+      billingStatus: 'LAPSED',
+      pendingBillingType: null,
+      pendingBillingAutoRenew: null,
+      pendingBillingExpiresAt: null,
+      pendingBillingPreviousPayInId: null,
+      ...(changed && { statusUpdatedAt: currentNow })
+    }
+  })
+  await replaceTerritoryBillingJob(tx, sub.name, null)
+  return { sub: updated, notify: changed }
+}
+
+async function handleDeferredPending (tx, sub, currentNow, jobId) {
+  const deadline = new Date(sub.pendingBillingExpiresAt)
+  if (currentNow >= deadline) return await expireDeferredPending(tx, sub, currentNow)
+
+  if (sub.status !== 'STOPPED' && sub.billPaidUntil) {
+    const paidUntil = new Date(sub.billPaidUntil)
+    if (paidUntil > currentNow) {
+      const runAt = paidUntil < deadline ? paidUntil : deadline
+      await ensureTerritoryBillingJob(tx, sub.name, runAt, { jobId })
+      return { notify: false }
+    }
+    const graceEnd = nextBillingWithGrace(sub)
+    if (graceEnd >= currentNow) {
+      let updated = sub
+      let notify = false
+      if (sub.status !== 'GRACE') {
+        updated = await tx.sub.update({
+          where: { name: sub.name },
+          data: { status: 'GRACE', statusUpdatedAt: currentNow }
+        })
+        notify = updated.billingAutoRenew
+      }
+      const graceCheck = new Date(graceEnd.getTime() + 1)
+      const nextCheck = deadline < graceCheck ? deadline : graceCheck
+      await ensureTerritoryBillingJob(tx, sub.name, nextCheck, { jobId })
+      return { sub: updated, notify }
+    }
   }
 
-  // Due: enter GRACE (or archive past grace) and remind the founder once on the
-  // ACTIVE -> GRACE transition when they opted in to reminders.
-  if (sub.status !== 'STOPPED') {
-    const nextStatus = nextBillingWithGrace(sub) >= new Date() ? 'GRACE' : 'STOPPED'
-    if (nextStatus !== sub.status) {
-      const updated = await updateIfUnchanged(models, sub, { status: nextStatus, statusUpdatedAt: new Date() })
-      if (updated && (nextStatus === 'STOPPED' || updated.billingAutoRenew)) {
-        await notifyTerritoryStatusChange({ sub: updated })
+  await ensureTerritoryBillingJob(tx, sub.name, deadline, { jobId })
+  return { notify: false }
+}
+
+export async function territoryBilling ({ id: jobId, data: { subName }, models, now }) {
+  const outcome = await models.$transaction(async tx => {
+    const sub = await lockTerritoryBillingSub(tx, subName)
+    if (!sub) return null
+    const currentNow = now ? new Date(now) : new Date()
+    const payIn = await loadPayIn(tx, sub)
+
+    // A stopped row with no pending request-anchored proposal is terminal.
+    if (sub.status === 'STOPPED' && !isPendingProposal(sub, payIn)) {
+      await replaceTerritoryBillingJob(tx, subName, null)
+      return { notify: false }
+    }
+
+    // Paid lifetime turfs never bill again and keep no successor.
+    if (sub.billingType === 'ONCE' && sub.billingStatus !== 'PENDING_FEE') {
+      await replaceTerritoryBillingJob(tx, subName, null)
+      return { notify: false }
+    }
+
+    if (sub.billingStatus === 'PENDING_FEE') {
+      if (payIn && REQUEST_ANCHORED_FEE_TYPES.includes(payIn.payInType)) {
+        const settled = await settleTerritoryBilling(tx, sub, payIn, currentNow)
+        if (settled) return { sub: settled, notify: false }
+      }
+
+      if (sub.pendingBillingExpiresAt) {
+        return await handleDeferredPending(tx, sub, currentNow, jobId)
+      }
+
+      if (payIn && REQUEST_ANCHORED_FEE_TYPES.includes(payIn.payInType)) {
+        const deadline = pendingTerritoryBillingDeadline(sub, payIn)
+        if (deadline && currentNow >= deadline) {
+          return await expireLegacyPending(tx, sub, currentNow)
+        }
+        const runAt = deadline ?? datePivot(currentNow, { days: 1 })
+        await ensureTerritoryBillingJob(tx, subName, runAt, { jobId })
+        return { notify: false }
+      }
+
+      if (payIn) {
+        const anchor = sub.billPaidUntil ? new Date(sub.billPaidUntil) : new Date(payIn.createdAt)
+        if (anchor && datePivot(anchor, { days: TERRITORY_GRACE_DAYS }) < currentNow) {
+          return await expireLegacyPending(tx, sub, currentNow)
+        }
+        await ensureTerritoryBillingJob(tx, subName, datePivot(currentNow, { days: 1 }), { jobId })
+        return { notify: false }
+      }
+
+      if (sub.billPaidUntil) {
+        const deadline = new Date(sub.billPaidUntil)
+        if (currentNow >= deadline) {
+          return await expireLegacyPending(tx, sub, currentNow)
+        }
+        await ensureTerritoryBillingJob(tx, subName, deadline, { jobId })
+        return { notify: false }
+      }
+
+      alertMissingTerritoryInvoice(subName)
+      await ensureTerritoryBillingJob(tx, subName, datePivot(currentNow, { days: 1 }), { jobId })
+      return { notify: false }
+    }
+
+    // Paid up: one check at the next paid boundary, no daily churn.
+    if (sub.billPaidUntil && new Date(sub.billPaidUntil) > currentNow) {
+      await ensureTerritoryBillingJob(tx, subName, new Date(sub.billPaidUntil), { jobId })
+      return { notify: false }
+    }
+
+    if (sub.status !== 'STOPPED') {
+      const graceEnd = nextBillingWithGrace(sub)
+      const nextStatus = graceEnd >= currentNow ? 'GRACE' : 'STOPPED'
+      if (nextStatus !== sub.status) {
+        const updated = await tx.sub.update({
+          where: { name: subName },
+          data: { status: nextStatus, statusUpdatedAt: currentNow }
+        })
+        if (nextStatus === 'STOPPED') {
+          await replaceTerritoryBillingJob(tx, subName, null)
+        } else {
+          await ensureTerritoryBillingJob(tx, subName, new Date(graceEnd.getTime() + 1), { jobId })
+        }
+        return { sub: updated, notify: nextStatus === 'STOPPED' || updated.billingAutoRenew }
+      }
+      if (nextStatus === 'GRACE') {
+        await ensureTerritoryBillingJob(tx, subName, new Date(graceEnd.getTime() + 1), { jobId })
+        return { notify: false }
       }
     }
-  }
 
-  await requeue(boss, models, subName, jobId, datePivot(new Date(), { days: 1 }))
+    await replaceTerritoryBillingJob(tx, subName, null)
+    return { notify: false }
+  })
+
+  if (outcome?.notify) {
+    const sub = await models.sub.findUnique({ where: { name: subName }, include: { user: true } }) ?? outcome.sub
+    await notifyTerritoryStatusChange({ sub })
+  }
 }

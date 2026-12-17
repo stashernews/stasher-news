@@ -253,15 +253,33 @@ function feeRow (overrides) {
   }
 }
 
-function feeModels ({ fee, confirmedCount = 0, payIn = null, claimResult = 1 } = {}) {
+function feeModels ({ fee, confirmedCount = 0, payIn = null, claimResult = 1, sub = null } = {}) {
   const subUpdateMany = jest.fn().mockResolvedValue({ count: 1 })
+  const subUpdate = jest.fn(async ({ data }) => ({ ...(sub ?? {}), ...data }))
+  const writes = []
   const tx = {
-    $executeRaw: async () => claimResult,
-    $queryRaw: async () => [],
+    $executeRaw: async (...args) => {
+      const strings = args[0]
+      const vals = args.slice(1)
+      const sql = Array.isArray(strings) ? strings.join('?') : String(strings)
+      writes.push({ sql, vals })
+      if (sql.includes('UPDATE "FeeObservation"') && sql.includes("state = 'REORGED'")) return claimResult
+      return 1
+    },
+    $queryRaw: async (...args) => {
+      const strings = args[0]
+      const sql = Array.isArray(strings) ? strings.join('?') : String(strings)
+      if (sql.includes('FROM "Sub"') && sql.includes('FOR UPDATE')) return sub ? [{ name: sub.name }] : []
+      return []
+    },
     feeObservation: { count: async () => confirmedCount },
     observedSubFee: { count: async () => 0 },
     payIn: { findUnique: async () => payIn },
-    sub: { updateMany: subUpdateMany }
+    sub: {
+      updateMany: subUpdateMany,
+      update: subUpdate,
+      findUnique: async () => sub
+    }
   }
   const models = {
     observedTip: { findMany: async () => [], findFirst: async () => null },
@@ -270,7 +288,7 @@ function feeModels ({ fee, confirmedCount = 0, payIn = null, claimResult = 1 } =
     observedSubFee: { findMany: async () => [] },
     $transaction: async (fn) => { await fn(tx) }
   }
-  return { models, tx, subUpdateMany }
+  return { models, tx, subUpdateMany, subUpdate, writes }
 }
 
 test('a stale platform-routed BOOST fee reverses its boost weight via reverseBoostDetected', async () => {
@@ -310,15 +328,32 @@ test('a lost BOOST fee claim reverses no boost weight', async () => {
 })
 
 test('a stale TERRITORY_BILLING fee reverts Sub.billingStatus PAID -> PENDING_FEE only with zero CONFIRMED receipts', async () => {
-  const { models, subUpdateMany } = feeModels({
-    fee: feeRow({ feeType: 'TERRITORY_BILLING' }),
-    payIn: { id: 10, payInType: 'TERRITORY_BILLING' }
+  const D = new Date('2026-11-14T12:00:00.000Z')
+  const R = new Date('2026-11-15T12:00:00.000Z')
+  const RG = new Date('2026-11-19T12:00:00.000Z')
+  const legacySub = {
+    name: 'legacy-turf',
+    status: 'ACTIVE',
+    billingStatus: 'PAID',
+    billingType: 'MONTHLY',
+    billPaidUntil: new Date('2026-12-14T12:00:00.000Z'),
+    billedLastAt: D,
+    billingPayInId: 10,
+    pendingBillingExpiresAt: null
+  }
+  const { models, subUpdateMany, writes } = feeModels({
+    fee: feeRow({ feeType: 'TERRITORY_BILLING', payInId: 10 }),
+    payIn: { id: 10, payInType: 'TERRITORY_BILLING', createdAt: R },
+    sub: legacySub
   })
   const out = await runReverseStaleDetectionsOnce({ models, monero: {}, reverse: async () => {} })
   expect(subUpdateMany).toHaveBeenCalledWith({
     where: { billingPayInId: 10, billingStatus: 'PAID' },
     data: { billingStatus: 'PENDING_FEE' }
   })
+  const insert = writes.find(w => w.sql.includes('INSERT INTO pgboss.job'))
+  expect(insert).toBeTruthy()
+  expect(insert.vals.find(v => v instanceof Date)).toEqual(RG)
   expect(out.territoriesReverted).toBe(1)
   expect(alert).toHaveBeenCalledWith('critical', expect.any(String), expect.stringContaining('payIn 10'),
     { dedupeKey: 'stale-territory-fee-10' })
@@ -326,14 +361,48 @@ test('a stale TERRITORY_BILLING fee reverts Sub.billingStatus PAID -> PENDING_FE
   // partially-confirmed funding is real — billing must stay PAID
   jest.clearAllMocks()
   const confirmed = feeModels({
-    fee: feeRow({ feeType: 'TERRITORY_BILLING' }),
-    payIn: { id: 10, payInType: 'TERRITORY_BILLING' },
+    fee: feeRow({ feeType: 'TERRITORY_BILLING', payInId: 10 }),
+    payIn: { id: 10, payInType: 'TERRITORY_BILLING', createdAt: R },
+    sub: legacySub,
     confirmedCount: 1
   })
   await runReverseStaleDetectionsOnce({ models: confirmed.models, monero: {}, reverse: async () => {} })
   expect(confirmed.subUpdateMany).not.toHaveBeenCalled()
   expect(alert).not.toHaveBeenCalledWith('critical', expect.any(String), expect.any(String),
     { dedupeKey: 'stale-territory-fee-10' })
+})
+
+test('a stale prior-link fee clears the deferred link, stops the turf and keeps the same deadline', async () => {
+  const E = new Date('2026-11-20T12:00:00.000Z')
+  const R = new Date('2026-11-15T12:00:00.000Z')
+  const deferredSub = {
+    name: 'deferred-turf',
+    status: 'GRACE',
+    billingStatus: 'PENDING_FEE',
+    billingType: 'MONTHLY',
+    billPaidUntil: new Date('2026-11-24T12:00:00.000Z'),
+    billedLastAt: new Date('2026-11-14T12:00:00.000Z'),
+    billingPayInId: 20,
+    pendingBillingType: 'YEARLY',
+    pendingBillingAutoRenew: true,
+    pendingBillingExpiresAt: E,
+    pendingBillingPreviousPayInId: 10
+  }
+  const { models, subUpdateMany, subUpdate, writes } = feeModels({
+    fee: feeRow({ feeType: 'TERRITORY_BILLING', payInId: 10 }),
+    payIn: { id: 10, payInType: 'TERRITORY_BILLING', createdAt: R },
+    sub: deferredSub
+  })
+  const out = await runReverseStaleDetectionsOnce({ models, monero: {}, reverse: async () => {} })
+  expect(out.territoriesReverted).toBe(1)
+  expect(subUpdateMany).not.toHaveBeenCalled()
+  expect(subUpdate).toHaveBeenCalledWith({
+    where: { name: 'deferred-turf' },
+    data: { status: 'STOPPED', statusUpdatedAt: expect.any(Date), pendingBillingPreviousPayInId: null }
+  })
+  const insert = writes.find(w => w.sql.includes('INSERT INTO pgboss.job'))
+  expect(insert).toBeTruthy()
+  expect(insert.vals.find(v => v instanceof Date)).toEqual(E)
 })
 
 test('a failed boost reversal (platform fee leg) still commits the REORGED flip and pages the operator', async () => {

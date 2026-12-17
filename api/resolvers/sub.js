@@ -11,6 +11,7 @@ import { lexicalHTMLGenerator } from '@/lib/lexical/server/html'
 import { DOMAIN_BETA_IDS, ACTIVE_SUBS_PRIORITY } from '@/lib/constants'
 import { territoryReentryFunding, territoryFeePiconeros } from '@/api/monero/territoryFee'
 import { turfOwnerFeesEnabled } from '@/api/monero/turfFeeRouting'
+import { subOccWhere } from '@/api/payIn/lib/territory'
 import { NEVER_SEEN_FEE_PAY_IN_TYPES, isHiddenFromViewer } from '@/lib/territoryVisibility'
 import { canonicalizeItemText } from '@/lib/url'
 
@@ -380,8 +381,11 @@ export default {
           expectedPiconeros: reentry.expectedPiconeros
         }
       }
+      if (sub.pendingBillingExpiresAt != null || (sub.billingStatus === 'PENDING_FEE' && sub.billingPayInId != null)) {
+        throw new GqlInputError('payment request is unavailable')
+      }
 
-      return await pay('TERRITORY_BILLING', { name }, { me, models, sendProtocolId })
+      return await pay('TERRITORY_BILLING', { name, expectedBillingType: sub.billingType }, { me, models, sendProtocolId })
     },
     toggleMuteSub: async (parent, { name }, { me, models }) => {
       if (!me) {
@@ -431,6 +435,9 @@ export default {
       if (sub.userId !== me.id) {
         throw new GqlInputError('you do not own this sub')
       }
+      if (sub.pendingBillingExpiresAt != null || sub.pendingBillingType != null) {
+        throw new GqlInputError('finish the pending turf payment first')
+      }
 
       const user = await models.user.findFirst({ where: { name: userName } })
       if (!user) {
@@ -442,10 +449,15 @@ export default {
 
       await assertHasWallet(models, user.id, 'recipient has no registered Monero wallet — turf fees would be stranded')
 
-      const [, updatedSub] = await models.$transaction([
-        models.territoryTransfer.create({ data: { subName, oldUserId: me.id, newUserId: user.id } }),
-        models.sub.update({ where: { name: subName }, data: { userId: user.id, billingAutoRenew: false } })
-      ])
+      const updatedSub = await models.$transaction(async tx => {
+        await tx.territoryTransfer.create({ data: { subName, oldUserId: me.id, newUserId: user.id } })
+        const updated = await tx.sub.updateMany({
+          where: { ...subOccWhere(sub), pendingBillingExpiresAt: null },
+          data: { userId: user.id, billingAutoRenew: false }
+        })
+        if (updated.count === 0) throw new GqlInputError('finish the pending turf payment first')
+        return await tx.sub.findUnique({ where: { name: subName } })
+      })
 
       notifyTerritoryTransfer({ models, sub, to: user })
 
@@ -472,6 +484,9 @@ export default {
         // to stop error propagation just in case and document that this should never happen.
         // #defensivecode
         throw new GqlInputError('sub should not be archived')
+      }
+      if (oldSub.billingStatus === 'PENDING_FEE' || oldSub.pendingBillingExpiresAt != null || oldSub.pendingBillingType != null) {
+        throw new GqlInputError('finish the pending turf payment first')
       }
 
       if (data.desc) data.desc = canonicalizeItemText(data.desc)
@@ -575,6 +590,14 @@ export default {
     // non-owners; received is the FeeObservation sum for the billing PayIn, expected
     // is the FULL fee quoted in the billing PayIn's stored URI (config fallback for
     // a legacy URI-less row).
+    billingPayInId: (sub, args, { me }) => {
+      if (!me || Number(sub.userId) !== Number(me.id)) return null
+      return sub.billingPayInId ?? null
+    },
+    pendingBillingExpiresAt: (sub, args, { me }) => {
+      if (!me || Number(sub.userId) !== Number(me.id)) return null
+      return sub.pendingBillingExpiresAt ?? null
+    },
     feeReceivedPiconeros: async (sub, args, { me, models }) => {
       if (!me || Number(sub.userId) !== Number(me.id)) return null
       if (!sub.billingPayInId) return 0n
@@ -688,6 +711,10 @@ async function updateSub (parent, { oldName, sendProtocolId, ...data }, { me, mo
 
   if (!oldSub) {
     throw new GqlInputError('sub not found')
+  }
+  if (oldSub.pendingBillingExpiresAt != null ||
+    (oldSub.billingType !== data.billingType && oldSub.billingStatus === 'PENDING_FEE')) {
+    throw new GqlInputError('finish the pending turf payment first')
   }
 
   zeroPremiumsIfDormant(data)

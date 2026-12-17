@@ -1,7 +1,8 @@
 import { Prisma } from '@prisma/client'
 import { daemonClient } from '@/api/monero/daemonClient'
 import { lwsClient } from '@/api/monero/lwsClient'
-import { findRewardsAccount } from './rewardsWalletObserver'
+import { findRewardsAccount, flipPendingToLive } from './rewardsWalletObserver'
+import { replayPendingTerritoryBilling } from '@/api/payIn/lib/territoryBillingState'
 import { applyDownvoteTransition } from '@/api/monero/downvote'
 import { driveBountyFunding, recordBountyReceipt } from '@/api/monero/bountyFunding'
 import { bountyFeePiconeros } from '@/api/monero/bounties'
@@ -282,6 +283,10 @@ export async function runConfirmFinalizerOnce ({ models, daemonClient: client = 
     })
   }
 
+  // Repair a receipt committed immediately before a failed turf settlement:
+  // bounded replay applies only the current pending invoice under its lock.
+  await replayPendingTerritoryBilling(models)
+
   // ObservedSubFee (turf-owner fee legs): ledger-only maturity, mirroring the
   // FeeObservation pass. The lws webhook N-conf callback is the primary
   // maturer; this is the safety net for missed callbacks (deploy restarts,
@@ -520,11 +525,46 @@ export async function backfillNullObservationHeights ({ models, lws, downvotes, 
   }
   for (const fee of fees) {
     const tx = byHash.get(String(fee.txHash).toLowerCase())
-    if (tx && tx.height != null) {
-      await models.feeObservation.update({
-        where: { id: fee.id },
-        data: { height: tx.height, confirmations: tx.confirmations ?? 0 }
-      })
+    if (!tx || tx.height == null) continue
+    if (fee.paymentId != null || fee.walletReceipt !== true) continue
+    if (!tx.recipient ||
+      tx.recipient.maj_i !== fee.recipientMajor ||
+      tx.recipient.min_i !== fee.recipientMinor) continue
+    const claimed = await models.$queryRaw`
+      UPDATE "FeeObservation"
+      SET height = ${tx.height}, piconeros = ${tx.piconeros}, confirmations = ${tx.confirmations ?? 0}
+      WHERE id = ${fee.id}
+        AND "txHash" = ${fee.txHash}
+        AND "payInId" IS NOT DISTINCT FROM ${fee.payInId}
+        AND "recipientMajor" = ${fee.recipientMajor}
+        AND "recipientMinor" = ${fee.recipientMinor}
+        AND "walletReceipt" = true
+        AND "paymentId" IS NULL
+        AND state = 'DETECTED' AND height IS NULL
+      RETURNING id`
+    const won = claimed && claimed.length > 0
+    const requestAnchored = fee.feeType === 'TERRITORY_BILLING' || fee.feeType === 'TERRITORY_UPDATE'
+    if (!requestAnchored) continue
+
+    const current = won
+      ? { ...fee, height: tx.height, piconeros: tx.piconeros, confirmations: tx.confirmations ?? 0, state: 'DETECTED' }
+      : await models.feeObservation.findUnique({ where: { id: fee.id } })
+    if (!current || current.height == null || current.walletReceipt !== true) continue
+    if (!['DETECTED', 'CONFIRMED'].includes(current.state)) continue
+    const payInId = current.payInId ?? fee.payInId
+    if (payInId == null) continue
+    let payIn
+    try {
+      payIn = await models.payIn.findUnique({ where: { id: payInId } })
+      if (!payIn) continue
+      await flipPendingToLive(models, payIn, current.piconeros ?? tx.piconeros)
+    } catch (err) {
+      console.error(`confirmFinalizer: territory billing flip failed for payIn ${payInId}:`, err?.message || err)
+      try {
+        alert('critical', 'territory billing flip failed after legacy height backfill',
+          `payIn ${payInId}: ${err?.message || err}`,
+          { dedupeKey: `flip-territory-${payInId}` })
+      } catch { /* never interrupt other ledger work */ }
     }
   }
 }
