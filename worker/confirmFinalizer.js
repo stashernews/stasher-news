@@ -488,7 +488,10 @@ export async function backfillNullBountyHeights ({ models, lws, bounties }) {
 // The downvote height resolution runs through applyDownvoteTransition, which
 // owns the ranking penalty on that NULL->height transition — a row
 // already transitioned by the webhook/observer CAS is a no-op here.
-// FeeObservation heights remain a plain ledger backfill (no ranking effect).
+// FeeObservation heights remain a plain ledger backfill (no ranking effect),
+// except legacy request-anchored territory receipts (TERRITORY_BILLING/UPDATE),
+// which promote only on the bound txHash + payInId + recipient coordinates via
+// a CAS and then run the settlement gate.
 export async function backfillNullObservationHeights ({ models, lws, downvotes, fees }) {
   if (!downvotes.length && !fees.length) return
   const account = await findRewardsAccount(models)
@@ -527,6 +530,17 @@ export async function backfillNullObservationHeights ({ models, lws, downvotes, 
     const tx = byHash.get(String(fee.txHash).toLowerCase())
     if (!tx || tx.height == null) continue
     if (fee.paymentId != null || fee.walletReceipt !== true) continue
+    const requestAnchored = fee.feeType === 'TERRITORY_BILLING' || fee.feeType === 'TERRITORY_UPDATE'
+    if (!requestAnchored) {
+      // Other fee types keep the plain ledger backfill: the lws scan matched
+      // the txHash, so stamp height and confirmations (maturity still filters
+      // on walletReceipt=true).
+      await models.feeObservation.update({
+        where: { id: fee.id },
+        data: { height: tx.height, confirmations: tx.confirmations ?? 0 }
+      })
+      continue
+    }
     if (!tx.recipient ||
       tx.recipient.maj_i !== fee.recipientMajor ||
       tx.recipient.min_i !== fee.recipientMinor) continue
@@ -543,8 +557,6 @@ export async function backfillNullObservationHeights ({ models, lws, downvotes, 
         AND state = 'DETECTED' AND height IS NULL
       RETURNING id`
     const won = claimed && claimed.length > 0
-    const requestAnchored = fee.feeType === 'TERRITORY_BILLING' || fee.feeType === 'TERRITORY_UPDATE'
-    if (!requestAnchored) continue
 
     const current = won
       ? { ...fee, height: tx.height, piconeros: tx.piconeros, confirmations: tx.confirmations ?? 0, state: 'DETECTED' }

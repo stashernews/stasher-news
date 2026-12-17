@@ -1418,4 +1418,79 @@ describe('backfillNullObservationHeights', () => {
     await backfillNullObservationHeights({ models, lws, downvotes: [], fees: [fee] })
     expect(models.payIn.findUnique).not.toHaveBeenCalled()
   })
+
+  test('backfills a mined non-territory fee without a recipient binding', async () => {
+    const account = { id: 2047, label: 'platform_rewards', status: 'ACTIVE', viewKey: { ciphertext: 'x' } }
+    const fee = {
+      id: 4n,
+      txHash: 'bountyfee1',
+      feeType: 'BOUNTY_FEE',
+      payInId: null,
+      recipientMajor: 0,
+      recipientMinor: 0,
+      walletReceipt: true,
+      paymentId: null,
+      piconeros: 5n,
+      height: null,
+      state: 'DETECTED',
+      confirmations: 0
+    }
+    const models = {
+      moneroAccount: { findFirst: jest.fn().mockResolvedValue(account) },
+      observedDownvote: { update: jest.fn() },
+      feeObservation: {
+        update: jest.fn().mockResolvedValue({}),
+        findUnique: jest.fn()
+      },
+      payIn: { findUnique: jest.fn() },
+      $queryRaw: jest.fn(),
+      $executeRaw: jest.fn()
+    }
+    const lws = {
+      getAddressTxs: jest.fn().mockResolvedValue({
+        transactions: [{ hash: 'bountyfee1', height: 702, confirmations: 8, piconeros: 5n }]
+      })
+    }
+    await backfillNullObservationHeights({ models, lws, downvotes: [], fees: [fee] })
+    expect(models.feeObservation.update).toHaveBeenCalledWith({
+      where: { id: 4n },
+      data: { height: 702, confirmations: 8 }
+    })
+    expect(models.$queryRaw).not.toHaveBeenCalled()
+    expect(models.payIn.findUnique).not.toHaveBeenCalled()
+  })
+
+  test('refuses to backfill a request-anchored legacy fee whose lws tx has no matching recipient', async () => {
+    const account = { id: 2047, label: 'platform_rewards', status: 'ACTIVE', viewKey: { ciphertext: 'x' } }
+    const fee = {
+      id: 5n,
+      txHash: 'legacyfee3',
+      feeType: 'TERRITORY_BILLING',
+      payInId: 99,
+      recipientMajor: 2,
+      recipientMinor: 4,
+      walletReceipt: true,
+      paymentId: null,
+      piconeros: 100n,
+      height: null,
+      state: 'DETECTED'
+    }
+    const models = {
+      moneroAccount: { findFirst: jest.fn().mockResolvedValue(account) },
+      observedDownvote: { update: jest.fn() },
+      feeObservation: { update: jest.fn(), findUnique: jest.fn() },
+      payIn: { findUnique: jest.fn() },
+      $queryRaw: jest.fn().mockResolvedValue([]),
+      $executeRaw: jest.fn().mockResolvedValue(0)
+    }
+    const lws = {
+      getAddressTxs: jest.fn().mockResolvedValue({
+        transactions: [{ hash: 'legacyfee3', height: 555, confirmations: 7, piconeros: 123n }]
+      })
+    }
+    await backfillNullObservationHeights({ models, lws, downvotes: [], fees: [fee] })
+    expect(models.feeObservation.update).not.toHaveBeenCalled()
+    expect(models.$queryRaw).not.toHaveBeenCalled()
+    expect(models.payIn.findUnique).not.toHaveBeenCalled()
+  })
 })
