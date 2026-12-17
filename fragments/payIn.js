@@ -100,6 +100,7 @@ export const PAY_IN_FIELDS = gql`
         }
         ... on Sub {
           ...SubFullFields
+          updatedAt
         }
       }
     }

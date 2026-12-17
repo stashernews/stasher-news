@@ -186,9 +186,15 @@ export default function TerritoryForm ({ sub, gift, onClaimed }) {
       // cadence switch sets billingStatus PENDING_FEE, and descriptions cannot
       // carry >10MB media (no upload-fee-only saves).
       const response = data?.upsertSub ?? data?.unarchiveTerritory
-      if (response?.moneroUri) {
+      if (response?.id != null && (response?.moneroUri || response?.expectedPiconeros != null)) {
         showModal(onClose => (
-          <TerritoryPendingFeeModal moneroUri={response.moneroUri} subName={variables.name} onClose={onClose} />
+          <TerritoryPendingFeeModal
+            moneroUri={response.moneroUri}
+            subName={variables.name}
+            payInId={response.id}
+            issuedSubUpdatedAt={response.payerPrivates?.result?.updatedAt}
+            onClose={onClose}
+          />
         ), { persistOnNavigate: true })
       }
       await router.push(`/~${variables.name}`)

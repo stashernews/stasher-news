@@ -13,14 +13,16 @@ import { throwUnlessUserCancel } from '@/wallets/client/errors'
 import { SUB_PAY } from '@/fragments/payIn'
 import { useShowModal } from './modal'
 import TerritoryPendingFeeModal from './territory-pending-fee-modal'
+import { useToast } from './toast'
 
 export default function TerritoryPaymentDue ({ sub }) {
   const { me } = useMe()
   const client = useApolloClient()
+  const showModal = useShowModal()
   const [paySub] = usePayInMutation(SUB_PAY)
 
   const onSubmit = useCallback(async ({ ...variables }) => {
-    const { error, payError } = await paySub({
+    const { data, error, payError } = await paySub({
       variables
     })
 
@@ -28,7 +30,21 @@ export default function TerritoryPaymentDue ({ sub }) {
     // territory billing is pessimistic, so a terminal payment failure comes back in payError —
     // but a user-canceled QR isn't news
     throwUnlessUserCancel(payError)
-  }, [client, paySub])
+    const response = data?.paySub
+    if (response?.id != null && (response?.moneroUri || response?.expectedPiconeros != null)) {
+      showModal(onClose => (
+        <TerritoryPendingFeeModal
+          moneroUri={response.moneroUri}
+          subName={sub.name}
+          payInId={response.id}
+          issuedSubUpdatedAt={response.payerPrivates?.result?.updatedAt ?? sub.updatedAt}
+          receivedPiconeros={response.receivedPiconeros}
+          expectedPiconeros={response.expectedPiconeros}
+          onClose={onClose}
+        />
+      ))
+    }
+  }, [client, paySub, showModal, sub?.name, sub?.updatedAt])
 
   if (!sub || sub.userId !== Number(me?.id)) return null
 
@@ -103,6 +119,7 @@ export default function TerritoryPaymentDue ({ sub }) {
 
 function PendingFeeRepay ({ sub }) {
   const showModal = useShowModal()
+  const toaster = useToast()
   const [paySub] = usePayInMutation(SUB_PAY)
   const [submitting, setSubmitting] = useState(false)
 
@@ -117,11 +134,13 @@ function PendingFeeRepay ({ sub }) {
       // response with a NULL URI — the fully-observed-but-not-flipped state
       // (the modal renders "waiting for confirmation", never a re-quote). The
       // bare ACTIVE early-return has neither, so it stays modal-free.
-      if (response?.moneroUri || response?.expectedPiconeros != null) {
+      if (response?.id != null && (response?.moneroUri || response?.expectedPiconeros != null)) {
         showModal(onClose => (
           <TerritoryPendingFeeModal
             moneroUri={response.moneroUri}
             subName={sub.name}
+            payInId={response.id}
+            issuedSubUpdatedAt={response.payerPrivates?.result?.updatedAt ?? sub.updatedAt}
             receivedPiconeros={response.receivedPiconeros}
             expectedPiconeros={response.expectedPiconeros}
             onClose={onClose}
@@ -130,10 +149,11 @@ function PendingFeeRepay ({ sub }) {
       }
     } catch (e) {
       console.error('failed to pay turf fee', e)
+      toaster.danger(e?.message || 'failed to pay turf fee')
     } finally {
       setSubmitting(false)
     }
-  }, [paySub, sub.name, showModal])
+  }, [paySub, sub.name, sub.updatedAt, showModal, toaster])
 
   return (
     <Alert key='warning' variant='warning'>

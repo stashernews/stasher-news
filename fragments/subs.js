@@ -70,6 +70,7 @@ export const SUB_EDIT = gql`
   query SubEdit($sub: String) {
     sub(name: $sub) {
       ...SubFields
+      updatedAt
       domain { ...DomainFullFields }
       branding { ...SubBrandingFields }
     }
@@ -81,6 +82,7 @@ export const SUB_FULL = gql`
   query Sub($sub: String) {
     sub(name: $sub) {
       ...SubFullFields
+      updatedAt
     }
   }`
 
@@ -109,6 +111,7 @@ export const SUB_ITEMS = gql`
   query SubItems($sub: String, $sort: String, $cursor: String, $type: String, $name: String, $when: String, $from: String, $to: String, $by: String, $limit: Limit, $includeComments: Boolean = false) {
     sub(name: $sub) {
       ...SubFullFields
+      updatedAt
     }
 
     items(sub: $sub, sort: $sort, cursor: $cursor, type: $type, name: $name, when: $when, from: $from, to: $to, by: $by, limit: $limit) {

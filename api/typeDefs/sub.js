@@ -73,8 +73,10 @@ export default gql`
     branding: SubBranding
 
     # owner only — pending-fee modal hint
+    billingPayInId: Int
     feeReceivedPiconeros: BigInt
     billingFeePiconeros: BigInt
+    pendingBillingExpiresAt: Date
 
     # owner only — confirmed owner-routed fee receipts
     earnedPiconeros: BigInt
