@@ -177,6 +177,7 @@
     "svgo": "^4.1.0",
     "@auth/core": "^0.41.3",
     "fast-xml-parser": "^5.12.1",
-    "css-what": "^8.1.0"
+    "css-what": "^8.1.0",
+    "parse5": "^8.1.1"
   }
 }

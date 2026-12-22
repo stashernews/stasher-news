@@ -28,7 +28,9 @@ test('server sanitizer strips hostile markup, keeps reader markup, stays stable'
     sanitizesUnderLexicalGlobals: true,
     singletonReused: true,
     idempotent: true,
-    keepsReaderMarkup: true
+    keepsReaderMarkup: true,
+    parsesLoneLowSurrogates: true,
+    keepsContentAroundLoneLowSurrogates: true
   })
   // the exact regression: script tags and event handlers gone, benign kept
   expect(out.sample).toBe('<img src="x"><p>safe</p>')

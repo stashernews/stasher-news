@@ -39,6 +39,20 @@ results.keepsReaderMarkup = [
   /loading="lazy"/, /data-lexical-user-mention-name="nym"/, /aria-label="back to reference 1"/
 ].every(re => re.test(cleanRich))
 
+// jsdom's HTML parser must accept two consecutive low surrogates: before
+// parse5 8.1.1 that input made new JSDOM() throw a RangeError.
+const { JSDOM } = await import('jsdom')
+let parsesLoneLowSurrogates = false
+try {
+  parsesLoneLowSurrogates = new JSDOM('<p>\uDC00\uDC00</p>').window.document.querySelector('p') !== null
+} catch {
+  parsesLoneLowSurrogates = false
+}
+results.parsesLoneLowSurrogates = parsesLoneLowSurrogates
+
+const around = sanitizeHTML('<p>\uDC00\uDC00</p><p>ok</p>')
+results.keepsContentAroundLoneLowSurrogates = around.includes('<p>ok</p>')
+
 // rough per-call cost on a representative item-sized document, reported for
 // the perf record (not asserted — informational)
 const itemSized = rich.repeat(120)
