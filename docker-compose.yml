@@ -161,6 +161,9 @@ services:
       test: [ "CMD", "imgproxy", "health" ]
     restart: unless-stopped
     env_file: *env_file_app
+    environment:
+      # Sanitization stays on in every environment, whatever the env files say.
+      IMGPROXY_SANITIZE_SVG: "true"
     ports:
       - "127.0.0.1:3001:8080"
     expose:
