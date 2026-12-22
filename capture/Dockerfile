@@ -29,15 +29,16 @@ RUN dpkg -i fonts-noto-color-emoji.deb
 # images >= v22 dropped the google-chrome-stable apt package; Chrome-for-Testing
 # lives in the pptruser cache. capture/index.js launches 'google-chrome-stable',
 # so bridge it with a symlink.
-# Chrome stable 159.0.8154.59 (CfT stable channel, 2026-12-08) is newer than
+# Chrome stable 159.0.8154.112 (CfT stable channel, 2026-12-17) is newer than
 # the build the base image ships (158.0.8127.88), so install the current
 # stable CfT build explicitly. Drop this block and bump FROM once a released
-# puppeteer image pins >= 159.0.8154.59. The build fails unless the archive
+# puppeteer image pins >= 159.0.8154.112. The build fails unless the archive
 # hashes to CHROME_SHA256 and the installed browser reports exactly
 # CHROME_VERSION. Only the defaults are known to include the CVE-2026-134401
-# fix: a matching pair of --build-arg overrides builds whatever they name.
-ARG CHROME_VERSION=159.0.8154.59
-ARG CHROME_SHA256=90a50ae501264dcba9ebacf3986475a8ca4fc42c455d06e431da85bea4cca423
+# and CVE-2026-155242 fixes: a matching pair of --build-arg overrides builds
+# whatever they name.
+ARG CHROME_VERSION=159.0.8154.112
+ARG CHROME_SHA256=6b10f4a9d82f26bff4c2ad4884f3ff955245de7cd8c9ec0745eee485fdd2f4eb
 RUN curl -fsSL -o /tmp/cft.zip "https://storage.googleapis.com/chrome-for-testing-public/${CHROME_VERSION}/linux64/chrome-linux64.zip" \
     && echo "${CHROME_SHA256}  /tmp/cft.zip" | sha256sum -c - \
     && rm -rf /home/pptruser/.cache/puppeteer/chrome \
