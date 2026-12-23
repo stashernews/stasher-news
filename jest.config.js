@@ -57,7 +57,15 @@ module.exports = createJestConfig({
     // dual builds via nested deps and are unaffected.
     '^@noble/hashes/sha2\\.js$': '<rootDir>/test/helpers/noble-hashes-shim.js',
     '^@noble/hashes/utils\\.js$': '<rootDir>/test/helpers/noble-hashes-shim.js',
-    '^css-what$': '<rootDir>/test/helpers/css-what.js'
+    '^css-what$': '<rootDir>/test/helpers/css-what.js',
+    // domutils 4 and the css-select 7 / htmlparser2 / cssomnom chain that
+    // linkedom 0.18.15 uses are ESM-only; jest 29's CJS sandbox cannot require
+    // them, so each specifier loads the installed module through Node, as
+    // production does.
+    '^domutils$': '<rootDir>/test/helpers/domutils.js',
+    '^css-select$': '<rootDir>/test/helpers/css-select.js',
+    '^htmlparser2$': '<rootDir>/test/helpers/htmlparser2.js',
+    '^cssomnom/parse$': '<rootDir>/test/helpers/cssomnom-parse.js'
   },
   // The real-DB integration suites (rewardsDistributor, curatorShares, paySub,
   // bountyFunding/Lifecycle, confirmFinalizer, ...) assume they are the SOLE
