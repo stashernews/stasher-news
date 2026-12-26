@@ -51,7 +51,8 @@ echo "$LABEL verified: secret key derives $base and matches the staged public ke
 
 # 2) stage into the volume; refuse a non-empty hs dir
 hs_count=$(docker run --rm -v "$VOLUME:/tordata" "$HELPER_IMAGE" \
-  sh -c 'ls -A /tordata/hs 2>/dev/null | wc -l' 2>/dev/null || echo 0)
+  sh -c 'if [ -d /tordata/hs ]; then ls -A /tordata/hs | wc -l; else echo 0; fi')
+hs_count=$(printf '%s' "$hs_count" | tr -d '[:space:]')
 [ "$hs_count" = "0" ] || { echo "$LABEL volume hs dir not empty — refusing; clear it deliberately (docs/onion-mirror.md)" >&2; exit 1; }
 docker run --rm \
   -v "$VOLUME:/tordata" -v "$src:/src:ro" "$HELPER_IMAGE" \

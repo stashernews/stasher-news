@@ -15,7 +15,7 @@ docker__compose() {
   if [ ! -x "$(command -v docker)" ]; then
     echo "docker compose is not installed"
     echo "installation instructions are here: https://docs.docker.com/desktop/"
-    exit 0
+    exit 1
   fi
 
   ENV_LOCAL=
@@ -30,7 +30,7 @@ docker__exec() {
   if [ ! -x "$(command -v docker)" ]; then
     echo "docker is not installed"
     echo "installation instructions are here: https://docs.docker.com/desktop/"
-    exit 0
+    exit 1
   fi
 
   DOCKER_CLI_HINTS=false command docker exec -i "$@"
