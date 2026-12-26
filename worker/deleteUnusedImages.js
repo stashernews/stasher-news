@@ -37,6 +37,12 @@ export async function deleteUnusedImages ({ models, boss }) {
         FROM "ItemUpload"
         JOIN "Item" ON "Item".id = "ItemUpload"."itemId"
         WHERE "ItemUpload"."uploadId" = "Upload".id AND "Item"."deletedAt" IS NULL)
+      AND NOT EXISTS (
+        SELECT 1 FROM "Item"
+        WHERE "Item"."deletedAt" IS NULL
+          AND "Item".url IS NOT NULL
+          AND ("Item".url ~ ('/uploads/' || "Upload".id || '([^0-9]|$)')
+            OR "Item".url ~ (${MEDIA_URL_REGEX_PREFIX} || '/' || "Upload".id || '([^0-9]|$)')))
       -- an addendum pins its reused media only when no upload fee is
       -- outstanding: paid uploads, and free-tier uploads (≤ UPLOAD_FREE_BYTES_MAX
       -- from a registered user — anonymous uploads always owe a fee). Unlike

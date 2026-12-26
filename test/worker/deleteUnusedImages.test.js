@@ -442,6 +442,35 @@ describe('a deferred edit’s job logo', () => {
   })
 })
 
+test('an old upload referenced only from a live Item.url survives the sweep, while prefix and soft-deleted urls are swept', async () => {
+  const userId = await createUser()
+  const pathUrl = await seedUpload({ userId, ageMs: 8 * DAY_MS })
+  const publicUrl = await seedUpload({ userId, ageMs: 8 * DAY_MS })
+  const prefixOnly = await seedUpload({ userId, ageMs: 8 * DAY_MS })
+  const deletedUrl = await seedUpload({ userId, ageMs: 8 * DAY_MS })
+
+  const livePathItem = await createItem(userId)
+  await prisma.item.update({ where: { id: livePathItem.id }, data: { url: `https://stasher.news/uploads/${pathUrl.id}` } })
+  const livePublicItem = await createItem(userId)
+  await prisma.item.update({ where: { id: livePublicItem.id }, data: { url: `${PUBLIC_MEDIA_URL}/${publicUrl.id}` } })
+  const prefixItem = await createItem(userId)
+  await prisma.item.update({ where: { id: prefixItem.id }, data: { url: `https://stasher.news/uploads/${prefixOnly.id}0` } })
+  const deletedItem = await createItem(userId)
+  await prisma.item.update({
+    where: { id: deletedItem.id },
+    data: { url: `https://stasher.news/uploads/${deletedUrl.id}`, deletedAt: new Date() }
+  })
+
+  const boss = { send: jest.fn() }
+  await deleteUnusedImages({ models: prisma, boss })
+
+  const remaining = await prisma.upload.findMany({
+    where: { id: { in: [pathUrl.id, publicUrl.id, prefixOnly.id, deletedUrl.id] } },
+    select: { id: true }
+  })
+  expect(remaining.map(({ id }) => id).sort()).toEqual([pathUrl.id, publicUrl.id].sort())
+})
+
 test('a failing deleteObjects rejects the run — no DB deletion, no requeue — so pg-boss retries and alerts instead of reporting completed', async () => {
   const userId = await createUser()
   const orphan = await seedUpload({ userId, ageMs: 25 * 60 * 60 * 1000 })

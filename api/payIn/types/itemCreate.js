@@ -327,6 +327,7 @@ export async function onBegin (tx, payInId, args) {
   // never persist signed imgproxy preview urls: decode them to their embedded
   // source url (canonical https://<host>/uploads/N) so text survives key rotations
   if (data.text) data.text = canonicalizeItemText(data.text)
+  if (data.url) data.url = canonicalizeItemText(data.url)
   const payIn = await tx.payIn.findUnique({ where: { id: payInId } })
 
   // StasherNews posting-fee gate: a PayIn carrying a fee invoice — an

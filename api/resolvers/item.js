@@ -1982,7 +1982,9 @@ export const updateItem = async (parent, { hash, hmac, sendProtocolId, ...item }
     item = { id: Number(item.id), text: item.text }
   }
   // note for the future: could also check MediaNodes directly via Lexical
-  item.uploadIds = uploadIdsFromText(item.text)
+  if (item.text) item.text = canonicalizeItemText(item.text)
+  if (item.url) item.url = canonicalizeItemText(item.url)
+  item.uploadIds = [...new Set([...uploadIdsFromText(item.text), ...uploadIdsFromText(item.url)])]
 
   // never change author of item
   item.userId = old.userId
@@ -2125,14 +2127,16 @@ export const createItem = async (parent, { sendProtocolId, ...item }, { me, mode
 
   item.userId = me ? Number(me.id) : USER_ID.anon
 
-  item.uploadIds = uploadIdsFromText(item.text)
-
   if (item.url && !isJob(item)) {
     item.url = ensureProtocol(item.url)
     item.url = removeTracking(item.url)
   } else if (item.url && !string().email().isValidSync(item.url)) {
     item.url = ensureProtocol(item.url)
   }
+
+  if (item.text) item.text = canonicalizeItemText(item.text)
+  if (item.url) item.url = canonicalizeItemText(item.url)
+  item.uploadIds = [...new Set([...uploadIdsFromText(item.text), ...uploadIdsFromText(item.url)])]
 
   if (item.parentId) {
     await assertCommentableParent({ models, me, parentId: item.parentId })

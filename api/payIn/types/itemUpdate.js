@@ -3,7 +3,7 @@ import { Prisma } from '@prisma/client'
 import { GqlInputError } from '@/lib/error'
 import { alert } from '@/lib/alert'
 import { logWarn } from '@/lib/logger'
-import { uploadFees, ownedAvatarUploadWhere, parseUploadId } from '../../resolvers/upload'
+import { uploadFees, uploadIdsFromText, ownedAvatarUploadWhere, parseUploadId } from '../../resolvers/upload'
 import { getItemMentions, withQuotedItemId, getMentions, performBotBehavior, getSubs } from '../lib/item'
 import { extractMentions } from '@/lib/lexical/server/mentions'
 import { canonicalizeItemText } from '@/lib/url'
@@ -163,6 +163,7 @@ export async function applyItemUpdate (tx, payIn, args) {
   // never persist signed imgproxy preview urls: decode them to their embedded
   // source url (canonical https://<host>/uploads/N) so text survives key rotations
   if (data.text) data.text = canonicalizeItemText(data.text)
+  if (data.url) data.url = canonicalizeItemText(data.url)
 
   // Serialize against the turf-pin writers before reading the row: they hold
   // the Item lock first, then affected turf rows, so this lock order matches.
@@ -183,6 +184,8 @@ export async function applyItemUpdate (tx, payIn, args) {
   // uploadIds from the same text, so uploads follow the same gate; an explicit
   // uploadIds list only ever travels WITH text.)
   const textUnchanged = data.text === undefined
+  const urlUnchanged = data.url === undefined
+  const uploadsUnchanged = textUnchanged && urlUnchanged
 
   const old = await tx.item.findUnique({
     where: { id: parseInt(id) },
@@ -218,9 +221,16 @@ export async function applyItemUpdate (tx, payIn, args) {
   const itemMentions = referencesUnchanged
     ? []
     : await getItemMentions(tx, { itemIds: withQuotedItemId(referencedItemIds, quoteTarget), userId: args.userId })
-  const itemUploads = textUnchanged ? [] : uploadIds.map(id => ({ uploadId: id }))
+  const effectiveUploadIds = uploadsUnchanged
+    ? []
+    : [...new Set([
+        ...uploadIds,
+        ...(textUnchanged ? uploadIdsFromText(canonicalizeItemText(old.text)) : []),
+        ...(urlUnchanged ? uploadIdsFromText(canonicalizeItemText(old.url)) : [])
+      ])]
+  const itemUploads = effectiveUploadIds.map(id => ({ uploadId: id }))
 
-  const newUploadIds = textUnchanged ? [] : difference(itemUploads, old.itemUploads, 'uploadId').map(({ uploadId }) => uploadId)
+  const newUploadIds = uploadsUnchanged ? [] : difference(itemUploads, old.itemUploads, 'uploadId').map(({ uploadId }) => uploadId)
   const imgproxyUrls = await getTempImgproxyUrls(tx, newUploadIds, old.imgproxyUrls)
 
   // if it has changed concurrently
@@ -314,7 +324,7 @@ export async function applyItemUpdate (tx, payIn, args) {
             }
           }
         : undefined,
-      itemUploads: textUnchanged
+      itemUploads: uploadsUnchanged
         ? undefined
         : {
             create: difference(itemUploads, old.itemUploads, 'uploadId').map(({ uploadId }) => ({ uploadId })),
