@@ -1,6 +1,7 @@
 /* eslint-env jest */
 import { NextRequest } from 'next/server'
 import { isAdminRequest, assertAdminMutationOrigin, isAdminPath } from '@/lib/admin/guard'
+import { safeEqual } from '@/lib/domains/auth'
 import { proxy, config } from '@/proxy'
 
 jest.mock('../../lib/auth', () => ({ secureCookie: name => name, cookieOptions: () => ({}) }))
@@ -34,6 +35,14 @@ test('only a matching single header is accepted, with timing-safe Unicode length
   expect(isAdminRequest({ headers: { 'x-admin-gate': [secret, secret] } })).toBe(false)
   expect(isAdminRequest({ headers: { 'x-admin-gate': secret } })).toBe(true)
   expect(isAdminRequest(new NextRequest('http://localhost/admin', { headers: { 'x-admin-gate': secret } }))).toBe(true)
+})
+
+test('safeEqual compares UTF-8 byte lengths without throwing on multibyte strings', () => {
+  expect(safeEqual('é'.repeat(secret.length), secret)).toBe(false)
+  expect(safeEqual(secret, secret)).toBe(true)
+  expect(safeEqual('éé', 'éé')).toBe(true)
+  expect(safeEqual(null, secret)).toBe(false)
+  expect(safeEqual(secret, undefined)).toBe(false)
 })
 
 test('mutations require the explicit client header', () => {
