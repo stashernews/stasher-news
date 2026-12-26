@@ -408,6 +408,48 @@ test('abandonment counts only chain-verified receipts: a provisional (height-nul
   expect(bounty.state).toBe('EXPIRED')
 })
 
+test('underpaid abandonment locks ObservedBounty and skips a concurrently CONFIRMED/FUNDED row', async () => {
+  const txQueryRaw = jest.fn().mockResolvedValue([{ id: 77n }])
+  const bountyUpdateMany = jest.fn().mockResolvedValue({ count: 0 })
+  const itemUpdateMany = jest.fn().mockResolvedValue({ count: 0 })
+  const tx = {
+    $queryRaw: txQueryRaw,
+    observedBounty: {
+      findUnique: jest.fn().mockResolvedValue({
+        id: 77n,
+        postId: 55,
+        state: 'CONFIRMED',
+        post: { bountyPiconeros: 1_000_000_000_000n, bountyStatus: 'FUNDED' }
+      }),
+      updateMany: bountyUpdateMany
+    },
+    observedBountyReceipt: { aggregate: jest.fn().mockResolvedValue({ _sum: { piconeros: 0n } }) },
+    item: { updateMany: itemUpdateMany }
+  }
+  const models = {
+    platformFeeConfig: { findUnique: jest.fn().mockResolvedValue(FEE_CONFIG) },
+    item: { updateMany: jest.fn().mockResolvedValue({ count: 0 }) },
+    observedBounty: {
+      findMany: jest.fn().mockResolvedValue([{
+        id: 77n,
+        postId: 55,
+        state: 'DETECTED',
+        post: { bountyPiconeros: 1_000_000_000_000n }
+      }])
+    },
+    observedBountyReceipt: { aggregate: jest.fn().mockResolvedValue({ _sum: { piconeros: 0n } }) },
+    bountyPayment: { findMany: jest.fn().mockResolvedValue([]) },
+    $transaction: jest.fn(async (fn, opts) => {
+      expect(opts).toEqual({ isolationLevel: 'Serializable' })
+      return fn(tx)
+    })
+  }
+  await runBountiesOnce({ models, sendBountyPayments: jest.fn(), getHeight: async () => 1000 })
+  expect(txQueryRaw).toHaveBeenCalledTimes(1)
+  expect(bountyUpdateMany).not.toHaveBeenCalled()
+  expect(itemUpdateMany).not.toHaveBeenCalled()
+})
+
 test('SENT payouts with a deferred fee are offered to the signer for fee settlement', async () => {
   const authorId = await createUser()
   const winnerId = await createUser()

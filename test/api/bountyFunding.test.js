@@ -239,6 +239,7 @@ test('driveBountyFunding confirms the funding with the ACTUAL on-chain amount an
   const observed = 1_010_000_000_000n
   const feePiconeros = bountyFeePiconeros(item.bountyPiconeros, FEE_CONFIG)
   expect(feePiconeros).toBe(10_000_000_000n)
+  await prisma.observedBounty.update({ where: { id: bounty.id }, data: { state: 'DETECTED' } })
   const txHash = 'ab'.repeat(32)
   await prisma.$transaction(async (tx) => {
     await recordBountyReceipt(tx, bounty, { txHash, piconeros: observed, height: 123456 })
@@ -285,6 +286,7 @@ test('driveBountyFunding freezes the DECLARED fee on an OVERPAYMENT: the booked 
   // f(observed)); the excess rides into the booked prize
   // (bountyPiconeros = counted − fee).
   const observed = 1_020_000_000_000n
+  await prisma.observedBounty.update({ where: { id: bounty.id }, data: { state: 'DETECTED' } })
   const txHash = 'ac'.repeat(32)
   await prisma.$transaction(async (tx) => {
     await recordBountyReceipt(tx, bounty, { txHash, piconeros: observed, height: 123458 })
@@ -298,6 +300,54 @@ test('driveBountyFunding freezes the DECLARED fee on an OVERPAYMENT: the booked 
   expect(afterItem.bountyFeePiconeros).toBe(10_000_000_000n)
   // …and still no hot-wallet cash row.
   expect(await prisma.feeObservation.count({ where: { postId: item.id, feeType: 'BOUNTY_FEE' } })).toBe(0)
+})
+
+test('driveBountyFunding is a no-op on repeat calls for an overpaid bounty and refuses EXPIRED rows', async () => {
+  await ensureFeeConfig()
+  const userId = await createUser()
+  const item = await createPost(userId)
+  await seedEscrow()
+  await seedPayer(userId)
+
+  const out = await initiateBountyFundingCore({ postId: item.id, models: prisma, monero: makeMockLws(), me: { id: userId } })
+  const bounty = await prisma.observedBounty.findFirst({ where: { paymentId: out.paymentId } })
+  created.bounties.push(bounty.id)
+  await prisma.observedBounty.update({ where: { id: bounty.id }, data: { state: 'DETECTED' } })
+
+  const observed = 1_020_000_000_000n
+  const txHash = 'ad'.repeat(32)
+  let first
+  let second
+  await prisma.$transaction(async (tx) => {
+    await recordBountyReceipt(tx, bounty, { txHash, piconeros: observed, height: 123458 })
+    first = await driveBountyFunding(tx, bounty, { txHash, height: 123458, confirmations: 10 })
+  })
+  await prisma.$transaction(async (tx) => {
+    second = await driveBountyFunding(tx, bounty, { txHash, height: 123458, confirmations: 11 })
+  })
+  expect(first).toBe(true)
+  expect(second).toBe(false)
+  const afterItem = await prisma.item.findUnique({ where: { id: item.id } })
+  expect(afterItem.bountyPiconeros).toBe(1_010_000_000_000n)
+  expect(afterItem.bountyFeePiconeros).toBe(10_000_000_000n)
+
+  // An EXPIRED bounty must never be flipped back to CONFIRMED/FUNDED.
+  const expiredItem = await createPost(userId)
+  const out2 = await initiateBountyFundingCore({ postId: expiredItem.id, models: prisma, monero: makeMockLws(), me: { id: userId } })
+  const expiredBounty = await prisma.observedBounty.findFirst({ where: { paymentId: out2.paymentId } })
+  created.bounties.push(expiredBounty.id)
+  await prisma.$transaction(async (tx) => {
+    await recordBountyReceipt(tx, expiredBounty, { txHash: 'ae'.repeat(32), piconeros: observed, height: 123459 })
+  })
+  await prisma.observedBounty.update({ where: { id: expiredBounty.id }, data: { state: 'EXPIRED' } })
+  await prisma.item.update({ where: { id: expiredItem.id }, data: { bountyStatus: 'EXPIRED', bountyPiconeros: 0n, bountyFeePiconeros: 0n } })
+  let expiredResult
+  await prisma.$transaction(async (tx) => {
+    expiredResult = await driveBountyFunding(tx, expiredBounty, { txHash: 'ae'.repeat(32), height: 123459, confirmations: 10 })
+  })
+  expect(expiredResult).toBe(false)
+  expect((await prisma.observedBounty.findUnique({ where: { id: expiredBounty.id } })).state).toBe('EXPIRED')
+  expect((await prisma.item.findUnique({ where: { id: expiredItem.id } })).bountyStatus).toBe('EXPIRED')
 })
 
 // Regression (2026-08-11 live, items/5227): a minimum bounty (0.01 XMR) paid at
@@ -320,6 +370,7 @@ test('driveBountyFunding books the fee from the DECLARED bounty: a minimum bount
   // max(1e8, 1e10) capped at 20% of 1e10 = 2e9). The payer sends exactly it.
   expect(out.feePiconeros).toBe(2_000_000_000n)
   const observed = 12_000_000_000n
+  await prisma.observedBounty.update({ where: { id: bounty.id }, data: { state: 'DETECTED' } })
   const txHash = '52'.repeat(32)
   await prisma.$transaction(async (tx) => {
     await recordBountyReceipt(tx, bounty, { txHash, piconeros: observed, height: 123457 })
@@ -625,6 +676,7 @@ test('receipts accumulate: a top-up crosses the quote and funds with the cumulat
   expect(receipt.counted).toBe(1_010_000_000_000n)
   expect(await bountyExpectedPiconeros(prisma, bounty)).toBe(1_010_000_000_000n)
 
+  await prisma.observedBounty.update({ where: { id: bounty.id }, data: { state: 'DETECTED' } })
   await prisma.bountyPidMap.update({ where: { paymentId: out.paymentId }, data: { consumedAt: new Date() } })
   let funded
   await prisma.$transaction(async (tx) => {
@@ -732,6 +784,7 @@ test('backfilling height makes the receipt count-eligible; the funding flips FUN
   expect(replay.transitioned).toBe(false)
   expect(replay.counted).toBe(observed)
 
+  await prisma.observedBounty.update({ where: { id: bounty.id }, data: { state: 'DETECTED' } })
   let funded
   await prisma.$transaction(async (tx) => {
     funded = await driveBountyFunding(tx, bounty, { txHash, height: 100, confirmations: 10 })

@@ -959,7 +959,7 @@ async function createBountyRoot (userId, title, bountyPiconeros) {
   const postId = await createRoot(userId, title)
   await prisma.item.update({
     where: { id: postId },
-    data: { bountyPiconeros }
+    data: { bountyPiconeros, bountyStatus: 'PENDING_FUNDING' }
   })
   created.items.push(postId)
   return postId
@@ -1014,7 +1014,7 @@ test('a DETECTED ObservedBounty stays DETECTED below 10 confirmations', async ()
   expect(after.confirmedAt).toBeNull()
   // No funding side effects below the threshold.
   const item = await prisma.item.findUnique({ where: { id: postId } })
-  expect(item.bountyStatus).toBe('UNFUNDED')
+  expect(item.bountyStatus).toBe('PENDING_FUNDING')
   const fee = await prisma.feeObservation.findFirst({ where: { postId, feeType: 'BOUNTY_FEE' } })
   expect(fee).toBeNull()
 })
@@ -1077,7 +1077,7 @@ test('a NULL-height DETECTED bounty whose tx is still in mempool (lws reports he
   expect(after.state).toBe('DETECTED')
   expect(after.height).toBeNull()
   const item = await prisma.item.findUnique({ where: { id: postId } })
-  expect(item.bountyStatus).toBe('UNFUNDED')
+  expect(item.bountyStatus).toBe('PENDING_FUNDING')
 })
 
 // Underpayment support: a funding paid in TWO txs whose webhook callbacks were

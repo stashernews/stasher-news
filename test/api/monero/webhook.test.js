@@ -151,6 +151,7 @@ function mockModels (overrides = {}) {
     observedBounty: {
       findFirst: jest.fn().mockResolvedValue(null),
       update: jest.fn().mockResolvedValue({}),
+      updateMany: jest.fn().mockResolvedValue({ count: 1 }),
       ...overrides.observedBounty
     },
     // Downvote branch models: dv:-namespace pids fall through tip+bounty.
@@ -192,7 +193,17 @@ function mockModels (overrides = {}) {
     $transaction: jest.fn(async (fn) => fn({
       observedTip: { update: txUpdate },
       user: { update: userUpdate },
-      observedBounty: { update: overrides.txBountyUpdate || jest.fn().mockResolvedValue({}) },
+      observedBounty: {
+        findUnique: overrides.txBountyFindUnique || jest.fn(async ({ where }) => {
+          const first = overrides.observedBounty?.findFirst?.mock?.results?.[0]?.value
+          const row = await first
+          return row ? { state: row.state, postId: row.postId } : { state: 'DETECTED', postId: where?.id }
+        }),
+        update: overrides.txBountyUpdate || jest.fn().mockResolvedValue({}),
+        updateMany: overrides.txBountyUpdateMany || (overrides.txBountyUpdate
+          ? jest.fn(async (args) => { await overrides.txBountyUpdate(args); return { count: 1 } })
+          : jest.fn().mockResolvedValue({ count: 1 }))
+      },
       // Receipt fold (underpayment support): recordBountyReceipt sums
       // ObservedBountyReceipt rows on the tx. Default _sum null -> cumulative
       // 0n (underfunded, funding held); the funding-path tests override
@@ -203,11 +214,14 @@ function mockModels (overrides = {}) {
       bountyPidMap: { update: overrides.txPidMapUpdate || jest.fn().mockResolvedValue({}) },
       item: {
         update: overrides.txItemUpdate || jest.fn().mockResolvedValue({}),
+        updateMany: overrides.txItemUpdateMany || (overrides.txItemUpdate
+          ? jest.fn(async (args) => { await overrides.txItemUpdate(args); return { count: 1 } })
+          : jest.fn().mockResolvedValue({ count: 1 })),
         // driveBountyFunding computes the fee from the DECLARED bounty
         // (item.bountyPiconeros), not the observed amount. 1e11 declared → fee
         // 1e10 (floor regime), matching the 1.1e11 observed → 1e11 frozen
         // assertions below.
-        findUnique: overrides.txItemFind || jest.fn().mockResolvedValue({ bountyPiconeros: 100_000_000_000n })
+        findUnique: overrides.txItemFind || jest.fn().mockResolvedValue({ bountyPiconeros: 100_000_000_000n, bountyStatus: 'PENDING_FUNDING' })
       },
       platformFeeConfig: {
         findUnique: overrides.txConfigFind || jest.fn().mockResolvedValue({
@@ -1229,7 +1243,7 @@ test('bounty branch: the N-conf funding path binds the lws height, never the cal
   expect(res.status).toHaveBeenCalledWith(200)
   // The funding row takes the lws height...
   expect(txBountyUpdate).toHaveBeenCalledWith(expect.objectContaining({
-    where: { id: 7 },
+    where: { id: 7, state: 'DETECTED' },
     data: expect.objectContaining({ state: 'CONFIRMED', height: LWS_HEIGHT, confirmations: 10 })
   }))
   // ...and the receipt CAS binds the same lws height, never the callback block.
@@ -1246,10 +1260,10 @@ test('bounty branch: the DETECTED sub-conf height backfill takes the lws height,
   const LWS_HEIGHT = 2172600
   const TX_HASH = 'f00d1234'
   const bounty = { id: 11, postId: 8, state: 'DETECTED', paymentId: 'bnsub', txHash: TX_HASH, webhookEventId: 'evt-d', recipientAccount: scannableAccount() }
-  const bountyUpdate = jest.fn().mockResolvedValue({})
+  const bountyUpdate = jest.fn().mockResolvedValue({ count: 1 })
   const queryRaw = jest.fn().mockResolvedValue([])
   const models = mockModels({
-    observedBounty: { findFirst: jest.fn().mockResolvedValue(bounty), update: bountyUpdate },
+    observedBounty: { findFirst: jest.fn().mockResolvedValue(bounty), updateMany: bountyUpdate },
     txReceiptAggregate: jest.fn().mockResolvedValue({ _sum: { piconeros: null } }),
     queryRaw
   })
@@ -1263,7 +1277,7 @@ test('bounty branch: the DETECTED sub-conf height backfill takes the lws height,
   // (tip - height + 1 = 4 for a tip 3 blocks above the tx), never the stale
   // callback count (3) or the callback block.
   expect(bountyUpdate).toHaveBeenCalledWith(expect.objectContaining({
-    where: { id: 11 },
+    where: { id: 11, state: 'DETECTED' },
     data: expect.objectContaining({ height: LWS_HEIGHT, txHash: TX_HASH, confirmations: 4 })
   }))
   const sqlOf = call => Array.isArray(call[0]) ? call[0].join('') : call[0].text
@@ -1282,12 +1296,12 @@ test('bounty branch: a FORGED callback confirmation count does not fund — matu
   const LWS_HEIGHT = 2172600
   const TX_HASH = 'cafe0001'
   const bounty = { id: 21, postId: 9, state: 'DETECTED', paymentId: 'bnforged', txHash: TX_HASH, height: null, webhookEventId: 'evt-f', recipientAccount: scannableAccount() }
-  const bountyUpdate = jest.fn().mockResolvedValue({})
+  const bountyUpdate = jest.fn().mockResolvedValue({ count: 1 })
   const txBountyUpdate = jest.fn().mockResolvedValue({})
   const txItemUpdate = jest.fn().mockResolvedValue({})
   const queryRaw = jest.fn().mockResolvedValue([])
   const models = mockModels({
-    observedBounty: { findFirst: jest.fn().mockResolvedValue(bounty), update: bountyUpdate },
+    observedBounty: { findFirst: jest.fn().mockResolvedValue(bounty), updateMany: bountyUpdate },
     txReceiptAggregate: jest.fn().mockResolvedValue({ _sum: { piconeros: 110_000_000_000n } }),
     txBountyUpdate,
     txItemUpdate,
@@ -1307,7 +1321,7 @@ test('bounty branch: a FORGED callback confirmation count does not fund — matu
   expect(monero.deleteWebhook).not.toHaveBeenCalled()
   // the row keeps the DERIVED count (6) and backfills the lws height (NULL -> 2172600)
   expect(bountyUpdate).toHaveBeenCalledWith(expect.objectContaining({
-    where: { id: 21 },
+    where: { id: 21, state: 'DETECTED' },
     data: expect.objectContaining({ confirmations: 6, height: LWS_HEIGHT })
   }))
 })
@@ -1320,9 +1334,9 @@ test('bounty branch: a replayed older callback cannot LOWER the ObservedBounty.h
   const OLD_HEIGHT = 2172600
   const TX_HASH = 'cafe0002'
   const bounty = { id: 22, postId: 9, state: 'DETECTED', paymentId: 'bnolder', txHash: 'ff'.repeat(32), height: STORED_HEIGHT, webhookEventId: 'evt-o', recipientAccount: scannableAccount() }
-  const bountyUpdate = jest.fn().mockResolvedValue({})
+  const bountyUpdate = jest.fn().mockResolvedValue({ count: 1 })
   const models = mockModels({
-    observedBounty: { findFirst: jest.fn().mockResolvedValue(bounty), update: bountyUpdate },
+    observedBounty: { findFirst: jest.fn().mockResolvedValue(bounty), updateMany: bountyUpdate },
     txReceiptAggregate: jest.fn().mockResolvedValue({ _sum: { piconeros: null } }),
     queryRaw: jest.fn().mockResolvedValue([])
   })
@@ -1357,7 +1371,7 @@ test('bounty branch: an unscannable escrow account keeps the callback-confirmati
   }, res, models, mockMonero())
   expect(res.status).toHaveBeenCalledWith(200)
   expect(txBountyUpdate).toHaveBeenCalledWith(expect.objectContaining({
-    where: { id: 23 },
+    where: { id: 23, state: 'DETECTED' },
     data: expect.objectContaining({ state: 'CONFIRMED', confirmations: 10 })
   }))
   expect(txItemUpdate).toHaveBeenCalled()
@@ -1367,7 +1381,7 @@ test('bounty credit (sub-conf receipt) rejects a daemon-level verdict through th
   const bounty = { id: 11, postId: 8, state: 'DETECTED', paymentId: 'bngate1', txHash: DAEMON_HASH, webhookEventId: 'evt-g1', recipientAccount: scannableAccount() }
   const bountyUpdate = jest.fn().mockResolvedValue({})
   const models = mockModels({
-    observedBounty: { findFirst: jest.fn().mockResolvedValue(bounty), update: bountyUpdate }
+    observedBounty: { findFirst: jest.fn().mockResolvedValue(bounty), updateMany: bountyUpdate }
   })
   // Force the daemon level at the verifier boundary: the gate is the only
   // thing between a daemon (amount-unverified) verdict and the receipt write.
@@ -1480,14 +1494,14 @@ test('bounty branch: a DETECTED bounty at REQUIRED_CONFIRMATIONS runs the fundin
   expect(res.status).toHaveBeenCalledWith(200)
   // ObservedBounty -> CONFIRMED with the callback's height/confirmations.
   expect(txBountyUpdate).toHaveBeenCalledWith(expect.objectContaining({
-    where: { id: 7 },
+    where: { id: 7, state: 'DETECTED' },
     data: expect.objectContaining({ state: 'CONFIRMED', confirmations: 10, height: 2172610 })
   }))
   // Item -> FUNDED with the observed amount NET of the platform fee (1.1e11
   // observed − 1e10 floor fee = 1e11) and the fee terms FROZEN on the Item, so
   // dispositions can zero the escrow exactly.
   expect(txItemUpdate).toHaveBeenCalledWith(expect.objectContaining({
-    where: { id: 5 },
+    where: { id: 5, bountyStatus: 'PENDING_FUNDING' },
     data: expect.objectContaining({ bountyStatus: 'FUNDED', bountyPiconeros: 100000000000n, bountyFeePiconeros: 10000000000n, bountyConfirmedAt: expect.any(Date) })
   }))
   // No hot-wallet cash row: the money is still in escrow, so no BOUNTY_FEE
@@ -1529,12 +1543,12 @@ test('bounty branch: the N-conf CONFIRMED callback still funds when the BountyPi
   expect(res.status).toHaveBeenCalledWith(200)
   // driveBountyFunding ran: ObservedBounty -> CONFIRMED.
   expect(txBountyUpdate).toHaveBeenCalledWith(expect.objectContaining({
-    where: { id: 9 },
+    where: { id: 9, state: 'DETECTED' },
     data: expect.objectContaining({ state: 'CONFIRMED', confirmations: 10, height: 2172700 })
   }))
   // Item -> FUNDED net of fee, with the fee terms frozen on the Item.
   expect(txItemUpdate).toHaveBeenCalledWith(expect.objectContaining({
-    where: { id: 6 },
+    where: { id: 6, bountyStatus: 'PENDING_FUNDING' },
     data: expect.objectContaining({ bountyStatus: 'FUNDED', bountyPiconeros: 100000000000n, bountyFeePiconeros: 10000000000n })
   }))
   // Webhook torn down.
@@ -1546,10 +1560,10 @@ test('bounty branch: a DETECTED sub-conf callback (pid map consumed) still recor
   // branch to backfill height (NULL at 0-conf) and confirmations — otherwise the
   // finalizer's height-not-null filter can never pick up a missed N-conf callback.
   const bounty = { id: 11, postId: 8, state: 'DETECTED', paymentId: 'bn789', txHash: 'f00d1234', webhookEventId: 'evt-d' }
-  const bountyUpdate = jest.fn().mockResolvedValue({})
+  const bountyUpdate = jest.fn().mockResolvedValue({ count: 1 })
   const models = mockModels({
     bountyPidMap: { findFirst: jest.fn().mockResolvedValue(null) },
-    observedBounty: { findFirst: jest.fn().mockResolvedValue(bounty), update: bountyUpdate }
+    observedBounty: { findFirst: jest.fn().mockResolvedValue(bounty), updateMany: bountyUpdate }
   })
   const res = mockRes()
   await handleWebhook({
@@ -1558,7 +1572,7 @@ test('bounty branch: a DETECTED sub-conf callback (pid map consumed) still recor
   expect(res.status).toHaveBeenCalledWith(200)
   // The height/confirmations backfill ran on the DETECTED row.
   expect(bountyUpdate).toHaveBeenCalledWith(expect.objectContaining({
-    where: { id: 11 },
+    where: { id: 11, state: 'DETECTED' },
     data: expect.objectContaining({ confirmations: 3, height: 2172800, txHash: 'f00d1234' })
   }))
 })
@@ -2084,7 +2098,7 @@ test('bounty sub-conf branch: rejects a callback whose amount does not match the
   const txReceiptAggregate = jest.fn().mockResolvedValue({ _sum: { piconeros: null } })
   const models = mockModels({
     bountyPidMap: { findFirst: jest.fn().mockResolvedValue(null) },
-    observedBounty: { findFirst: jest.fn().mockResolvedValue(bounty), update: bountyUpdate },
+    observedBounty: { findFirst: jest.fn().mockResolvedValue(bounty), updateMany: bountyUpdate },
     txReceiptAggregate
   })
   const monero = mockMonero({

@@ -112,11 +112,20 @@ export async function recordBountyReceipt (tx, bounty, { txHash, piconeros, heig
 // escrow zeroes exactly. Funding books no hot-wallet cash: the coins are still
 // in escrow, so no FeeObservation receipt is created here.
 export async function driveBountyFunding (tx, bounty, { txHash, height, confirmations }) {
+  // Serialize funding against concurrent webhook/finalizer calls and the
+  // underpaid abandonment sweep before reading state or Item.bountyPiconeros.
+  await tx.$queryRaw`SELECT id FROM "ObservedBounty" WHERE id = ${bounty.id} FOR UPDATE`
+  const fresh = await tx.observedBounty.findUnique({
+    where: { id: bounty.id },
+    select: { state: true, postId: true }
+  })
+  if (!fresh || fresh.state !== 'DETECTED') return false
   const config = await tx.platformFeeConfig.findUnique({ where: { id: 1 } })
   const item = await tx.item.findUnique({
-    where: { id: bounty.postId },
-    select: { bountyPiconeros: true }
+    where: { id: fresh.postId },
+    select: { bountyPiconeros: true, bountyStatus: true }
   })
+  if (!item || item.bountyStatus !== 'PENDING_FUNDING') return false
   const feePiconeros = bountyFeePiconeros(item.bountyPiconeros, config)
   const expected = item.bountyPiconeros + feePiconeros
   const agg = await tx.observedBountyReceipt.aggregate({
@@ -126,18 +135,22 @@ export async function driveBountyFunding (tx, bounty, { txHash, height, confirma
   const counted = agg._sum.piconeros ?? 0n
   if (counted < expected) {
     alert('warn', 'bounty underfunded at confirmation attempt',
-      `bounty item ${bounty.postId}: received ${counted} of ${expected} piconeros (count-eligible); funding held at DETECTED awaiting top-up (7-day abandonment window applies)`,
+      `bounty item ${fresh.postId}: received ${counted} of ${expected} piconeros (count-eligible); funding held at DETECTED awaiting top-up (7-day abandonment window applies)`,
       // day-bucketed so the 60s finalizer tick pages at most once per bounty
       // per day (lib/alert's own dedupe window is only 5 minutes)
-      { dedupeKey: `bounty-underfunded-${bounty.postId}-${new Date().toISOString().slice(0, 10)}` })
+      { dedupeKey: `bounty-underfunded-${fresh.postId}-${new Date().toISOString().slice(0, 10)}` })
     return false
   }
   const data = { state: 'CONFIRMED', confirmations, confirmedAt: new Date() }
   if (height != null) data.height = height
   if (txHash) data.txHash = txHash
-  await tx.observedBounty.update({ where: { id: bounty.id }, data })
-  await tx.item.update({
-    where: { id: bounty.postId },
+  const claimed = await tx.observedBounty.updateMany({
+    where: { id: bounty.id, state: 'DETECTED' },
+    data
+  })
+  if (claimed.count !== 1) return false
+  const updatedItem = await tx.item.updateMany({
+    where: { id: fresh.postId, bountyStatus: 'PENDING_FUNDING' },
     data: {
       bountyStatus: 'FUNDED',
       bountyPiconeros: counted - feePiconeros,
@@ -145,5 +158,8 @@ export async function driveBountyFunding (tx, bounty, { txHash, height, confirma
       bountyConfirmedAt: new Date()
     }
   })
+  if (updatedItem.count !== 1) {
+    throw new Error(`driveBountyFunding: item ${fresh.postId} left PENDING_FUNDING during funding`)
+  }
   return true
 }

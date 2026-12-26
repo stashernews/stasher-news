@@ -1,3 +1,4 @@
+import { Prisma } from '@prisma/client'
 import { daemonClient } from '@/api/monero/daemonClient'
 import { sendBountyPayments as defaultSendBountyPayments, bountyFeePiconeros, getBountyEscrowTxHeight } from '@/api/monero/bounties'
 import { errorLabel } from '@/api/monero/rewardsTransactions'
@@ -62,11 +63,12 @@ export async function runBountiesOnce ({ models, sendBountyPayments = defaultSen
     // silently (a funded bounty belongs to the webhook/finalizer path).
     let abandoned = null // { received, expected } once the flip commits
     await models.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM "ObservedBounty" WHERE id = ${bounty.id} FOR UPDATE`
       const fresh = await tx.observedBounty.findUnique({
         where: { id: bounty.id },
-        include: { post: { select: { bountyPiconeros: true } } }
+        include: { post: { select: { bountyPiconeros: true, bountyStatus: true } } }
       })
-      if (!fresh || fresh.state !== 'DETECTED') return
+      if (!fresh || fresh.state !== 'DETECTED' || fresh.post?.bountyStatus !== 'PENDING_FUNDING') return
       const agg = await tx.observedBountyReceipt.aggregate({
         _sum: { piconeros: true },
         where: { bountyId: bounty.id, height: { not: null } }
@@ -74,13 +76,20 @@ export async function runBountiesOnce ({ models, sendBountyPayments = defaultSen
       const received = agg._sum.piconeros ?? 0n
       const freshExpected = fresh.post.bountyPiconeros + bountyFeePiconeros(fresh.post.bountyPiconeros, config)
       if (received >= freshExpected) return
-      abandoned = { received, expected: freshExpected }
-      await tx.observedBounty.update({ where: { id: bounty.id }, data: { state: 'EXPIRED' } })
-      await tx.item.update({
-        where: { id: bounty.postId },
+      const claimed = await tx.observedBounty.updateMany({
+        where: { id: bounty.id, state: 'DETECTED' },
+        data: { state: 'EXPIRED' }
+      })
+      if (claimed.count !== 1) return
+      const updatedItem = await tx.item.updateMany({
+        where: { id: bounty.postId, bountyStatus: 'PENDING_FUNDING' },
         data: { bountyStatus: 'EXPIRED', bountyPiconeros: received, bountyFeePiconeros: 0n }
       })
-    })
+      if (updatedItem.count !== 1) {
+        throw new Error(`bounties: item ${bounty.postId} left PENDING_FUNDING during abandonment`)
+      }
+      abandoned = { received, expected: freshExpected }
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable })
     if (!abandoned) continue
     alert('warn', 'bounty funding abandoned (underpaid)',
       `bounty item ${bounty.postId}: received ${abandoned.received} of ${abandoned.expected} piconeros (count-eligible) within ${BOUNTY_UNDERPAY_ABANDON_DAYS} days; flipped to EXPIRED — the author can now reclaim what they sent (fee waived)`,

@@ -755,7 +755,10 @@ export async function handleWebhook (req, res, models = prisma, monero = lwsClie
         } else {
           // short or still-provisional: keep DETECTED (top-up-able), just
           // advance confirmations to the chain-derived count
-          await tx.observedBounty.update({ where: { id: bounty.id }, data: { confirmations: derivedConfirmations } })
+          await tx.observedBounty.updateMany({
+            where: { id: bounty.id, state: 'DETECTED' },
+            data: { confirmations: derivedConfirmations }
+          })
         }
       }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable })
       if (funded && bounty.webhookEventId) {
@@ -780,8 +783,8 @@ export async function handleWebhook (req, res, models = prisma, monero = lwsClie
     const data = { confirmations: derivedConfirmations }
     if (verifiedHeight != null && (bounty.height == null || verifiedHeight > bounty.height)) data.height = verifiedHeight
     if (verifiedHash) data.txHash = verifiedHash
-    await models.observedBounty.update({
-      where: { id: bounty.id },
+    await models.observedBounty.updateMany({
+      where: { id: bounty.id, state: 'DETECTED' },
       data
     })
     return res.status(200).end()
