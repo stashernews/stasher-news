@@ -123,6 +123,24 @@ jobs:
           npx prisma db seed
           npm test -- --runInBand --runTestsByPath test/api/monero/applyRewardsReconciliation.test.js test/api/monero/bounties.send.test.js test/api/monero/escrowTransactions.test.js test/api/monero/paymentProofLifecycle.test.js test/api/monero/paymentProofStore.test.js test/api/monero/paymentVerification.test.js test/api/monero/rewardsInflow.test.js test/api/monero/rewardsLedger.test.js test/api/monero/rewardsReconciliation.test.js test/api/monero/rewardsRelayProof.test.js test/api/monero/rewardsTransactions.test.js test/isolated/rewards-accounting-repair.test.js test/prisma/payment-proof-constraints.test.js test/prisma/rewards-accounting-constraints.test.js test/worker/rewardsDistributor.cap.test.js test/worker/rewardsDistributor.test.js test/worker/rewardsWalletObserver.bounty.test.js
 
+      - name: Test receipt-expiry concurrency in isolation
+        env:
+          DATABASE_URL: "postgres://stasher:stasher@localhost:5432/stasher_receipt_expiry_test"
+        run: |
+          docker exec db createdb -U stasher stasher_receipt_expiry_test
+          npx prisma migrate deploy
+          npx prisma db seed
+          npm test -- --runInBand --runTestsByPath test/isolated/receipt-expiry-concurrency.test.js
+
+      - name: Test reconcile tip exclusion in isolation
+        env:
+          DATABASE_URL: "postgres://stasher:stasher@localhost:5432/stasher_reconcile_exclusion_test"
+        run: |
+          docker exec db createdb -U stasher stasher_reconcile_exclusion_test
+          npx prisma migrate deploy
+          npx prisma db seed
+          npm test -- --runInBand --runTestsByPath test/isolated/reconcile-tip-exclusion.test.js
+
       - name: Run tests
         # --runInBand: the DB-backed suites share one database and assume they
         # are the sole inflow source; parallel jest
