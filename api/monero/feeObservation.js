@@ -16,7 +16,7 @@ import { applyBoostDetected, flipPendingToLive } from '@/worker/rewardsWalletObs
 // late payment): cash is still recorded with payInId NULL and no gate runs.
 export async function applyFeeReceipt (models, { feeMap, feePayIn, txHash, piconeros, height, confirmations }) {
   if (feeMap.feeType == null) {
-    return await applySubFeeReceipt(models, { feePayIn, paymentId: feeMap.paymentId, txHash, piconeros, height, confirmations })
+    return await applySubFeeReceipt(models, { feeMap, feePayIn, paymentId: feeMap.paymentId, txHash, piconeros, height, confirmations })
   }
   return await applyPlatformFeeReceipt(models, { feeMap, feePayIn, txHash, piconeros, height, confirmations })
 }

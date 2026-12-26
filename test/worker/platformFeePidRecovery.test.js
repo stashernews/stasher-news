@@ -45,7 +45,20 @@ function fixture (items, { intents = [FEE_MAP], bookedFees = [], bookedDownvotes
     })
   }
   const models = {
-    feeObservation: { findMany: jest.fn(async ({ where }) => bookedFees.filter(h => where.txHash.in.includes(h)).map(txHash => ({ txHash }))) },
+    feeObservation: {
+      findMany: jest.fn(async ({ where }) => {
+        const rows = bookedFees.map(entry => typeof entry === 'string'
+          ? { txHash: entry, height: 100, state: 'CONFIRMED' }
+          : entry)
+        return rows.filter(r =>
+          where.txHash.in.includes(r.txHash) &&
+          (!where.OR || where.OR.some(clause =>
+            (clause.height?.not === null && r.height != null) ||
+            (clause.state?.in && clause.state.in.includes(r.state))
+          ))
+        ).map(r => ({ txHash: r.txHash }))
+      })
+    },
     observedDownvote: { findMany: jest.fn(async ({ where }) => bookedDownvotes.filter(h => where.txHash.in.includes(h)).map(txHash => ({ txHash }))) },
     subFeePidMap: { findMany: jest.fn(async ({ where }) => intents.filter(m => where.paymentId.in.includes(m.paymentId))) },
     subaddressIndex: { findMany: jest.fn().mockResolvedValue([]) },
@@ -87,6 +100,22 @@ test('only mined, unbooked primary-address rows are candidates', async () => {
   await recoverPlatformFeePids({ models: fx.models, account: ACCOUNT, transactions: fx.transactions, rawReader: fx.rawReader })
   expect(fx.rawReader.read).toHaveBeenCalledWith(['05'.repeat(32)])
   expect(applyFeeReceipt).toHaveBeenCalledTimes(1)
+})
+
+test('a provisional (height null, DETECTED) FeeObservation is not skipped or memoized as booked', async () => {
+  const hash = '06'.repeat(32)
+  const fx = fixture([evidence({ hash })], {
+    bookedFees: [{ txHash: hash, height: null, state: 'DETECTED' }]
+  })
+  const out = await recoverPlatformFeePids({ models: fx.models, account: ACCOUNT, transactions: fx.transactions, rawReader: fx.rawReader })
+  expect(out.recovered).toBe(1)
+  expect(fx.rawReader.read).toHaveBeenCalledWith([hash])
+  expect(applyFeeReceipt).toHaveBeenCalledTimes(1)
+  expect(fx.models.feeObservation.findMany).toHaveBeenCalledWith(expect.objectContaining({
+    where: expect.objectContaining({
+      OR: [{ height: { not: null } }, { state: { in: ['EXCLUDED', 'REORGED'] } }]
+    })
+  }))
 })
 
 test('settled decisions are memoized: a steady-state tick reads nothing new', async () => {

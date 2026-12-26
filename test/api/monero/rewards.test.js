@@ -2925,3 +2925,77 @@ test('boundary 3: a credential-shaped transaction-size exception logs only the f
   expectNoCredentialLeak([sizeLog])
   expectNoCredentialLeak([...logError.mock.calls, ...logWarn.mock.calls])
 })
+
+test('sweepOpsEarmark balance-read failure logs only the fixed errorClass label', async () => {
+  const savedCold = process.env.REWARDS_COLD_STORAGE_ADDRESS
+  const savedEnabled = process.env.REWARDS_OPS_SWEEP_ENABLED
+  process.env.REWARDS_COLD_STORAGE_ADDRESS = payoutAddress('5COLDSWEEP')
+  process.env.REWARDS_OPS_SWEEP_ENABLED = 'true'
+  try {
+    let isolatedSweep
+    jest.isolateModules(() => {
+      jest.doMock('../../../lib/siteSettings', () => ({
+        __esModule: true,
+        getSiteSettings: async () => ({ opsSweepEnabled: true }),
+        effectiveFlag: () => ({ value: true }),
+        ENV_FLAG_PARSERS: { opsSweepEnabled: () => true }
+      }))
+      jest.doMock('../../../lib/rewardsPool', () => ({
+        __esModule: true,
+        readNextRewardsPool: async () => ({ poolPiconeros: 0n })
+      }))
+      jest.doMock('../../../api/monero/rewardsInflow', () => ({
+        __esModule: true,
+        readRewardsInflow: async () => ({ totalPiconeros: 1_000_000_000_000n })
+      }))
+      jest.doMock('../../../api/monero/rewardsLedger', () => ({
+        __esModule: true,
+        readRewardsWalletLedger: async () => ({
+          accountingUncertain: false,
+          positiveDriftPiconeros: 0n,
+          totalSentPiconeros: 0n,
+          totalNetworkFeesPiconeros: 0n,
+          outstandingRewardsPiconeros: 0n,
+          payoutSentPiconeros: 0n,
+          sweepSentPiconeros: 0n,
+          sweptByDistribution: new Map(),
+          fingerprint: 'fp'
+        })
+      }))
+      isolatedSweep = require('../../../api/monero/rewards').sweepOpsEarmark
+    })
+    const models = makeFakeModels([])
+    models.platformFeeConfig = { upsert: async () => ({}) }
+    models.rewardDistribution = { update: jest.fn().mockResolvedValue({}) }
+    const wallet = makeFakeWallet({ unlockedByAccount: { 0: 500_000_000_000n } })
+    const readUnlocked = wallet.getUnlockedBalance.bind(wallet)
+    let reads = 0
+    wallet.getUnlockedBalance = async (idx) => {
+      reads += 1
+      if (reads > 6) throw credentialShapedError()
+      return readUnlocked(idx)
+    }
+    logError.mockClear()
+    logWarn.mockClear()
+    const result = await isolatedSweep({
+      distribution: { id: 9, opsSweepState: 'PENDING', opsSweptPiconeros: 0n, opsAvailablePiconeros: 100_000_000_000n },
+      models,
+      wallet
+    })
+    expect(result).toEqual({ state: 'SKIPPED_LOCKED' })
+    const warnLog = logWarn.mock.calls.find(args => String(args[1]).includes('wallet balance read failed before any relay'))
+    expect(warnLog[0]).toMatchObject({ distributionId: 9, errorClass: 'unknown' })
+    expect(warnLog[0].err).toBeUndefined()
+    expectNoCredentialLeak([warnLog])
+    expectNoCredentialLeak([...logError.mock.calls, ...logWarn.mock.calls])
+  } finally {
+    jest.dontMock('../../../lib/siteSettings')
+    jest.dontMock('../../../lib/rewardsPool')
+    jest.dontMock('../../../api/monero/rewardsInflow')
+    jest.dontMock('../../../api/monero/rewardsLedger')
+    if (savedCold === undefined) delete process.env.REWARDS_COLD_STORAGE_ADDRESS
+    else process.env.REWARDS_COLD_STORAGE_ADDRESS = savedCold
+    if (savedEnabled === undefined) delete process.env.REWARDS_OPS_SWEEP_ENABLED
+    else process.env.REWARDS_OPS_SWEEP_ENABLED = savedEnabled
+  }
+})

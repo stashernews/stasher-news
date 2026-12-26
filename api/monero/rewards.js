@@ -2130,7 +2130,7 @@ export async function sweepOpsEarmark ({ distribution, models, wallet } = {}) {
     }
     if (balanceReadError) {
       if (hashes.length > 0) {
-        logError({ distributionId: distribution.id, accountIndex: acc.accountIndex, err: balanceReadError },
+        logError({ distributionId: distribution.id, accountIndex: acc.accountIndex, errorClass: errorLabel(balanceReadError) },
           'sweepOpsEarmark: CRITICAL — wallet balance read failed after a relayed sweep; finalizing the known partial facts')
         return await persistPartialSweepFailure({
           distribution,
@@ -2142,7 +2142,7 @@ export async function sweepOpsEarmark ({ distribution, models, wallet } = {}) {
           alertBody: `distribution ${distribution.id}: ${hashes.length} sweep tx(s) already relayed (${hashes.join(',')}); the wallet balance read for account ${acc.accountIndex} failed before any further relay. Partial sweep persisted; the remainder rolls into the next period. Manual reconciliation required.`
         })
       }
-      logWarn({ distributionId: distribution.id, err: balanceReadError },
+      logWarn({ distributionId: distribution.id, errorClass: errorLabel(balanceReadError) },
         'sweepOpsEarmark: wallet balance read failed before any relay; deferring (rolls into next period)')
       await models.rewardDistribution.update({
         where: { id: distribution.id },

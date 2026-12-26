@@ -51,7 +51,15 @@ async function bookedHashes (models, hashes) {
   for (let i = 0; i < hashes.length; i += HASH_QUERY_CHUNK) {
     const chunk = hashes.slice(i, i + HASH_QUERY_CHUNK)
     const [fees, downvotes] = await Promise.all([
-      models.feeObservation.findMany({ where: { txHash: { in: chunk }, recipientMajor: 0, recipientMinor: 0 }, select: { txHash: true } }),
+      models.feeObservation.findMany({
+        where: {
+          txHash: { in: chunk },
+          recipientMajor: 0,
+          recipientMinor: 0,
+          OR: [{ height: { not: null } }, { state: { in: ['EXCLUDED', 'REORGED'] } }]
+        },
+        select: { txHash: true }
+      }),
       models.observedDownvote.findMany({ where: { txHash: { in: chunk } }, select: { txHash: true } })
     ])
     for (const r of [...fees, ...downvotes]) booked.add(String(r.txHash).toLowerCase())

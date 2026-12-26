@@ -18,7 +18,7 @@ import { alert } from '@/lib/alert'
 // RingCT amount) is DISPLAY-ONLY. feePayIn may be null (late-payment callers):
 // the receipt is still inserted with a null payInId, the gate/flip is skipped,
 // and N-conf maturity still applies.
-export async function applySubFeeReceipt (models, { feePayIn, paymentId, txHash, piconeros, height, confirmations }) {
+export async function applySubFeeReceipt (models, { feeMap = null, feePayIn, paymentId, txHash, piconeros, height, confirmations }) {
   // Provisional insert (height NULL): a daemon-verified 0-conf receipt is
   // display-only until the CAS below claims the block height. The bare
   // ON CONFLICT DO NOTHING covers the (txHash, paymentId) unique AND the global
@@ -66,15 +66,23 @@ export async function applySubFeeReceipt (models, { feePayIn, paymentId, txHash,
   }
 
   // Cumulative amount gate (underpayment top-up support) over COUNT-ELIGIBLE
-  // receipts only — a provisional claim must never open the live flip.
-  const expected = feePayIn?.moneroUri ? moneroUriAmountPiconeros(feePayIn.moneroUri) : null
+  // receipts only — a provisional claim must never open the live flip. Gated
+  // invoices require a positive URI quote matching the intent when present.
   const counted = await models.observedSubFee.aggregate({
     _sum: { piconeros: true },
     where: { payInId: feePayIn?.id ?? -1, height: { not: null }, state: { in: ['DETECTED', 'CONFIRMED'] } }
   })
   const cumulative = counted._sum.piconeros ?? 0n
-  if (feePayIn && cumulative > 0n && (expected === null || cumulative >= expected)) {
-    await flipPendingToLive(models, feePayIn, cumulative)
+  if (feePayIn && feePayIn.payInType !== 'BOOST') {
+    const expected = feePayIn.moneroUri ? moneroUriAmountPiconeros(feePayIn.moneroUri) : null
+    const intentAmount = feeMap?.amountPiconeros ?? null
+    if (expected == null || expected <= 0n || (intentAmount != null && expected !== intentAmount)) {
+      alert('critical', 'owner fee quote unreadable — settlement refused',
+        `payIn ${feePayIn.id} (paymentId ${paymentId}): URI quote ${expected} vs intent ${intentAmount}; receipt recorded, gate not opened`,
+        { dedupeKey: `subfee-quote-mismatch-${feePayIn.id}` })
+    } else if (cumulative >= expected) {
+      await flipPendingToLive(models, feePayIn, cumulative)
+    }
   }
 
   // N-conf maturity of THIS receipt (atomic conditional; replays no-op).
@@ -82,7 +90,7 @@ export async function applySubFeeReceipt (models, { feePayIn, paymentId, txHash,
     await models.$executeRaw`
       UPDATE "ObservedSubFee"
       SET state = 'CONFIRMED', confirmations = ${confirmations}, "confirmed_at" = NOW()
-      WHERE "tx_hash" = ${txHash} AND "payment_id" = ${paymentId} AND state = 'DETECTED'`
+      WHERE "tx_hash" = ${txHash} AND "payment_id" = ${paymentId} AND height IS NOT NULL AND state = 'DETECTED'`
   }
   return { transitioned, cumulative }
 }

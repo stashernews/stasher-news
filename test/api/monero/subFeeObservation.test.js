@@ -55,7 +55,7 @@ function sqlModels ({ claimed = true, priorPiconeros = null, counted = 0n } = {}
   }
 }
 
-const payIn = (payInType) => ({ id: 7, payInType, moneroUri: null })
+const payIn = (payInType, moneroUri = 'monero:9?tx_amount=0.000000000001') => ({ id: 7, payInType, moneroUri })
 
 beforeEach(() => {
   jest.clearAllMocks()
@@ -128,7 +128,7 @@ test('a diverging provisional amount is corrected at the height transition and a
   )
 })
 
-test('N-conf maturity of THIS receipt is an atomic state-guarded update (replays no-op)', async () => {
+test('N-conf maturity of THIS receipt is an atomic state-guarded update requiring height (replays no-op)', async () => {
   const models = feeModels({ fresh: true, height: 100 })
   await applySubFeeReceipt(models, { feePayIn: payIn('ITEM_CREATE'), paymentId: 'p', txHash: 'h', piconeros: 1n, height: 100, confirmations: 12 })
   expect(models.$executeRaw).toHaveBeenCalledTimes(1)
@@ -136,11 +136,33 @@ test('N-conf maturity of THIS receipt is an atomic state-guarded update (replays
   expect(sql).toContain('UPDATE "ObservedSubFee"')
   expect(sql).toContain("state = 'CONFIRMED'")
   expect(sql).toContain("state = 'DETECTED'")
+  expect(sql).toContain('height IS NOT NULL')
 
   // Below the threshold: no maturity write at all.
   models.$executeRaw.mockClear()
   await applySubFeeReceipt(models, { feePayIn: payIn('ITEM_CREATE'), paymentId: 'p', txHash: 'h', piconeros: 1n, height: 100, confirmations: 3 })
   expect(models.$executeRaw).not.toHaveBeenCalled()
+})
+
+test('unreadable or mismatched owner-fee quote refuses the live flip and alerts critically', async () => {
+  const missingUri = sqlModels({ claimed: true, counted: 1_000_000_000n })
+  await applySubFeeReceipt(missingUri, { feePayIn: payIn('ITEM_CREATE', null), paymentId: 'p', txHash: 'h', piconeros: 1_000_000_000n, height: 100, confirmations: 0 })
+  expect(flipPendingToLive).not.toHaveBeenCalled()
+  expect(alert).toHaveBeenCalledWith('critical', 'owner fee quote unreadable — settlement refused', expect.stringContaining('payIn 7'), { dedupeKey: 'subfee-quote-mismatch-7' })
+
+  jest.clearAllMocks()
+  const mismatch = sqlModels({ claimed: true, counted: 1_000_000_000n })
+  await applySubFeeReceipt(mismatch, {
+    feeMap: { amountPiconeros: 2_000_000_000n },
+    feePayIn: payIn('ITEM_CREATE', 'monero:9?tx_amount=0.001'),
+    paymentId: 'p',
+    txHash: 'h',
+    piconeros: 1_000_000_000n,
+    height: 100,
+    confirmations: 0
+  })
+  expect(flipPendingToLive).not.toHaveBeenCalled()
+  expect(alert).toHaveBeenCalledWith('critical', 'owner fee quote unreadable — settlement refused', expect.stringContaining('2000000000'), { dedupeKey: 'subfee-quote-mismatch-7' })
 })
 
 test('the height CAS is state-gated to DETECTED — a refused self-send row (EXCLUDED) can never be claimed', async () => {
