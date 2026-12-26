@@ -414,13 +414,13 @@ test('a failed boost reversal (platform fee leg) still commits the REORGED flip 
     { dedupeKey: 'stale-boost-reversal-failed-10' })
 })
 
-test('a failed boost reversal (owner subFee leg) still commits the REORGED flip and pages the operator', async () => {
+test('a stale provisional owner subFee flips REORGED without reversing boost weight or abandoning items', async () => {
   const payIn = { id: 10, payInType: 'BOOST' }
   const tx = {
-    $executeRaw: async () => 1,
-    $queryRaw: async () => [],
-    observedSubFee: { count: async () => 0 },
-    payIn: { findUnique: async () => payIn }
+    $executeRaw: jest.fn(async () => 1),
+    $queryRaw: jest.fn(async () => []),
+    observedSubFee: { count: jest.fn(async () => 0) },
+    payIn: { findUnique: jest.fn(async () => payIn) }
   }
   const models = {
     observedTip: { findMany: async () => [], findFirst: async () => null },
@@ -429,9 +429,12 @@ test('a failed boost reversal (owner subFee leg) still commits the REORGED flip 
     observedSubFee: { findMany: async () => [{ id: 1n, payInId: 10, piconeros: 2500000000n, height: null, detectedAt: STALE, state: 'DETECTED' }] },
     $transaction: async (fn) => { await fn(tx) }
   }
-  reverseBoostDetected.mockRejectedValueOnce(new Error('CTE boom'))
   const out = await runReverseStaleDetectionsOnce({ models, monero: {}, reverse: async () => {} })
-  expect(out.subFees).toBe(1) // the claim committed despite the reversal failure
-  expect(alert).toHaveBeenCalledWith('critical', expect.any(String), expect.stringContaining('payIn 10'),
-    { dedupeKey: 'stale-subfee-boost-reversal-failed-10' })
+  expect(out.subFees).toBe(1)
+  expect(out.itemsAbandoned).toBe(0)
+  expect(reverseBoostDetected).not.toHaveBeenCalled()
+  expect(tx.$queryRaw).not.toHaveBeenCalled()
+  expect(tx.observedSubFee.count).not.toHaveBeenCalled()
+  expect(tx.payIn.findUnique).not.toHaveBeenCalled()
+  expect(alert).not.toHaveBeenCalledWith('critical', expect.any(String), expect.any(String), expect.anything())
 })

@@ -38,8 +38,9 @@ import { scheduleTerritoryBilling } from '@/api/payIn/lib/scheduleTerritoryBilli
 //                        CONFIRMED receipt, soft-delete the item with
 //                        abandonFeeItems semantics + CRITICAL alert (content
 //                        removal is operator-visible)
-//   ObservedSubFee    -> same, plus reverseBoostDetected for owner-routed BOOST
-//                        legs
+//   ObservedSubFee    -> ledger row to REORGED (height-NULL provisional rows
+//                        never applied boost weight or live flips — those fire
+//                        only at the verified NULL->height transition)
 //
 // Money-safety: every claim is a conditional UPDATE (... WHERE state='DETECTED'
 // and the branch's height predicate) inside a Serializable transaction; only
@@ -211,36 +212,19 @@ export async function runReverseStaleDetectionsOnce ({
   }
 
   // --- ObservedSubFee (owner-leg fees + boosts) ---
+  // Provisional (height-NULL) owner-fee receipts are display-only; boost
+  // weight and live flips fire only at the verified NULL->height transition,
+  // so reversing a stale height-NULL row is ledger-only.
   const subFees = await models.observedSubFee.findMany({ where: stale, take: SCAN_BATCH_SIZE })
   for (const sf of subFees) {
+    let claimed = false
     await models.$transaction(async (tx) => {
       const n = await tx.$executeRaw`
         UPDATE "ObservedSubFee" SET state = 'REORGED'
         WHERE id = ${sf.id} AND state = 'DETECTED' AND height IS NULL`
-      if (n === 0) return
-      out.subFees += 1
-      if (sf.payInId == null) return
-      const confirmed = await tx.observedSubFee.count({ where: { payInId: sf.payInId, state: 'CONFIRMED' } })
-      if (confirmed > 0) return
-      const payIn = await tx.payIn.findUnique({ where: { id: sf.payInId } })
-      if (payIn?.payInType === 'BOOST') {
-        try { await reverseBoostDetected(tx, payIn, sf.piconeros) } catch (err) {
-          console.error(`reverseStaleDetections: boost reversal failed for payIn ${sf.payInId}:`, err?.message || err)
-          try {
-            alert('critical', 'boost reversal failed — stale fee flipped REORGED anyway',
-              `payIn ${sf.payInId} was flipped REORGED by reverseStaleDetections but its boost-weight reversal threw (${err?.message || err}); the boost this receipt granted is still live. Repair Item.boost/commentBoost manually.`,
-              { dedupeKey: `stale-subfee-boost-reversal-failed-${sf.payInId}` })
-          } catch { /* never mask the reversal-failure handler */ }
-        }
-      }
-      const abandoned = await abandonUnconfirmedFeeItem(tx, sf.payInId)
-      if (abandoned) {
-        out.itemsAbandoned += 1
-        alert('critical', 'live item reversed — owner fee never confirmed',
-          `item ${abandoned} went live on an owner-routed fee that was never mined (payIn ${sf.payInId}); soft-deleted by reverseStaleDetections.`,
-          { dedupeKey: `stale-subfee-item-${abandoned}` })
-      }
+      if (n > 0) claimed = true
     }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable })
+    if (claimed) out.subFees += 1
   }
 
   if (out.tips + out.downvotes + out.fees + out.subFees > 0) {
