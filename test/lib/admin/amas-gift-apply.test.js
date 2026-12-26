@@ -71,5 +71,5 @@ test.each(CASES)('%s logs alert delivery failures and returns alertDelivered: fa
   const out = await invoke()
   expect(out.applied).toBe(true)
   expect(out.alertDelivered).toBe(false)
-  expect(logError).toHaveBeenCalledWith(expect.objectContaining({ applyId: out.applyId, err: expect.any(Error) }), expect.stringContaining('alert failed'))
+  expect(logError).toHaveBeenCalledWith(expect.objectContaining({ applyId: out.applyId, errorClass: 'Error' }), expect.stringContaining('alert failed'))
 })
