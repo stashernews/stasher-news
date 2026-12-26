@@ -2,7 +2,7 @@ import { daemonClient, MAX_TX_HASHES_PER_REQUEST } from '@/api/monero/daemonClie
 import { assertWalletScope } from '@/api/monero/rewardsTransactions'
 import { ensureFeeAccounts } from '@/api/monero/rewards'
 import { walletScope } from '@/lib/rewardsAccounting'
-import { collectPaymentChainEvidence } from '@/api/monero/paymentChainEvidence'
+import { collectPaymentChainEvidence, splitTxHashes } from '@/api/monero/paymentChainEvidence'
 import {
   validatePaymentVerification,
   verifyLegacyPaymentTransaction,
@@ -872,7 +872,7 @@ export async function collectRewardsWalletEvidence (options = {}) {
       const rewardsAuditedHashes = [
         ...rewardJournalRows.map(row => row?.txHash),
         ...payoutRows.map(row => row?.txHash),
-        ...distributionRows.map(row => row?.opsSweepTxHash),
+        ...distributionRows.flatMap(row => splitTxHashes(row?.opsSweepTxHash)),
         ...rewardsOutgoingHashes
       ].filter(hash => typeof hash === 'string' && TX_HASH_RE.test(hash.toLowerCase()) && hash === hash.toLowerCase() && !rewardsPendingHashes.includes(hash))
       let rewardsSessionPromise = null
@@ -895,7 +895,7 @@ export async function collectRewardsWalletEvidence (options = {}) {
         journalRows: rewardJournalRows,
         extraHashes: [
           ...payoutRows.map(row => normalizeHash(row?.txHash)),
-          ...distributionRows.map(row => normalizeHash(row?.opsSweepTxHash))
+          ...distributionRows.flatMap(row => splitTxHashes(row?.opsSweepTxHash).map(normalizeHash))
         ],
         outgoingHashes: rewardsOutgoingHashes,
         pendingHashes: rewardsPendingHashes,

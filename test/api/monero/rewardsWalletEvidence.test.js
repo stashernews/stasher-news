@@ -975,4 +975,27 @@ describe('collectRewardsWalletEvidence', () => {
       daemon: never.daemon
     })).rejects.toThrow(/sync|scan|boundary/i)
   })
+
+  test('splits comma-joined opsSweepTxHash values into audited payment verification hashes', async () => {
+    const h1 = 'a1'.repeat(32)
+    const h2 = 'b2'.repeat(32)
+    const fixture = v2Fixture({
+      fixture: {
+        models: {
+          distributionRows: [{ opsSweepTxHash: `${h1.toUpperCase()}, ${h2}` }]
+        }
+      }
+    })
+    const evidence = await collectRewardsWalletEvidence({
+      models: fixture.models,
+      scope: SCOPE,
+      wallet: fixture.wallet,
+      escrowWallet: fixture.escrowWallet,
+      daemon: fixture.daemon
+    })
+    const seen = evidence.paymentVerifications.map(entry => entry.txHash)
+    expect(seen).toContain(h1)
+    expect(seen).toContain(h2)
+    expect(fixture.models.rewardDistribution.findMany).toHaveBeenCalled()
+  })
 })

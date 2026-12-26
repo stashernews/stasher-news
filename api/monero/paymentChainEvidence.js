@@ -265,6 +265,12 @@ export async function prepareRecordedPaymentAddresses ({ models, wallet, scope }
   return rows
 }
 
+export function splitTxHashes (value) {
+  return typeof value === 'string'
+    ? value.split(',').map(s => s.trim().toLowerCase()).filter(Boolean)
+    : []
+}
+
 export async function readPaymentAuditHashes ({ models, scope, journalRole }) {
   const journal = journalRole === 'REWARDS' ? models.rewardsWalletTransaction : models.escrowWalletTransaction
   const rows = await journal.findMany({
@@ -277,7 +283,7 @@ export async function readPaymentAuditHashes ({ models, scope, journalRole }) {
       models.rewardPayout.findMany({ where: { txHash: { not: null } }, select: { txHash: true } }),
       models.rewardDistribution.findMany({ where: { opsSweepTxHash: { not: null } }, select: { opsSweepTxHash: true } })
     ])
-    hashes.push(...payouts.map(row => row.txHash), ...distributions.map(row => row.opsSweepTxHash))
+    hashes.push(...payouts.map(row => row.txHash), ...distributions.flatMap(row => splitTxHashes(row.opsSweepTxHash)))
   } else {
     const payouts = await models.bountyPayment.findMany({
       where: { OR: [{ txHash: { not: null } }, { feeTxHash: { not: null } }] },

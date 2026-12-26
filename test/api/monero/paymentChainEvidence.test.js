@@ -8,7 +8,7 @@
 // independent view-only wallet. Every refusal below pins a fixed error code so
 // the verifier can branch on exact failure classes.
 
-import { collectPaymentChainEvidence } from '@/api/monero/paymentChainEvidence'
+import { collectPaymentChainEvidence, readPaymentAuditHashes } from '@/api/monero/paymentChainEvidence'
 import { paymentChainFixture } from '../../fixtures/payment-proof'
 
 // Test-local SDK-shaped row wrapper (the fixture keeps its own private one).
@@ -411,4 +411,16 @@ describe('collectPaymentChainEvidence — raw record refusals', () => {
     ])
     await expectReject(collectPaymentChainEvidence(f.collectOptions), 'OWNED_SCAN_DISAGREEMENT')
   })
+})
+
+test('readPaymentAuditHashes splits comma-joined opsSweepTxHash values', async () => {
+  const h1 = '11'.repeat(32)
+  const h2 = '22'.repeat(32)
+  const models = {
+    rewardsWalletTransaction: { findMany: async () => [] },
+    rewardPayout: { findMany: async () => [] },
+    rewardDistribution: { findMany: async () => [{ opsSweepTxHash: `${h1.toUpperCase()}, ${h2}` }] }
+  }
+  const hashes = await readPaymentAuditHashes({ models, scope: { network: 'STAGENET', walletAddress: 'addr' }, journalRole: 'REWARDS' })
+  expect(hashes).toEqual([h1, h2])
 })
