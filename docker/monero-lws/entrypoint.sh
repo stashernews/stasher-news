@@ -15,7 +15,7 @@ case "$NETWORK" in
     DEFAULT_ZMQ_PUB_PORT=38083
     ;;
   testnet)
-    LWS_NETWORK=test
+    LWS_NETWORK='test'
     DEFAULT_ZMQ_RPC_PORT=28082
     DEFAULT_ZMQ_PUB_PORT=28083
     ;;

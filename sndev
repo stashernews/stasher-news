@@ -402,13 +402,11 @@ USAGE
 
 sndev__test() {
   shift
-
-  args=""
   if [ $# -gt 0 ]; then
-    args="-- $@"
+    docker__exec -t -u apprunner app npm run test -- "$@"
+  else
+    docker__exec -t -u apprunner app npm run test
   fi
-
-  docker__exec -t -u apprunner app npm run test $args
 }
 
 sndev__help_test() {
@@ -998,6 +996,7 @@ they fail fast with guidance instead of starting containers implicitly.
   echo "$help"
 }
 
+# shellcheck disable=SC2120
 sndev__help() {
     if [ $# -eq 3 ]; then
       call "sndev__$1_$2_$3" "$@"
