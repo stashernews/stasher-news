@@ -37,14 +37,16 @@ function Ots ({ item }) {
       {item.deletedAt
         ? <div>item was deleted by author - original preimage is lost</div>
         : (
-          <pre
-            className='mb-2 p-2 rounded'
-            style={{ whiteSpace: 'pre-wrap', wordWrap: 'break-word', border: '1px solid var(--theme-borderColor)', color: 'var(--bs-body-color)' }}
-          >{itemString}
-          </pre>)}
-      <Button href={`/api/ots/preimage/${item.id}`} className='mt-1' variant='grey-medium'>download preimage</Button>
-      <div className='form-label mt-2'>merkle proof</div>
-      <Button href={`/api/ots/proof/${item.id}`} className='mt-1' variant='grey-medium'>download ots file</Button>
+          <>
+            <pre
+              className='mb-2 p-2 rounded'
+              style={{ whiteSpace: 'pre-wrap', wordWrap: 'break-word', border: '1px solid var(--theme-borderColor)', color: 'var(--bs-body-color)' }}
+            >{itemString}
+            </pre>
+            <Button href={`/api/ots/preimage/${item.id}`} className='mt-1' variant='grey-medium'>download preimage</Button>
+            <div className='form-label mt-2'>merkle proof</div>
+            <Button href={`/api/ots/proof/${item.id}`} className='mt-1' variant='grey-medium'>download ots file</Button>
+          </>)}
     </>
   )
 }
