@@ -966,21 +966,41 @@ export async function handleWebhook (req, res, models = prisma, monero = lwsClie
   if (dv) {
     if (dv.state === 'CONFIRMED') return res.status(200).end()
 
-    // The CONFIRMED flip is safe metadata ONLY for a row whose verified
-    // transition already ran: height is written exclusively by
-    // applyDownvoteTransition's CAS, which also owns the penalty. Flipping a
-    // height-NULL row here on the callback's confirmations would pre-empt that
-    // transition (the DETECTED branch below is skipped) and leave the penalty
-    // unapplied forever — the finalizer only matures height-set rows. A
-    // height-NULL row therefore stays DETECTED and waits for the verified
-    // transition (observer / webhook-DETECTED / finalizer backfill); the flip
-    // happens on a later N-conf callback once the height is set.
+    // CONFIRMED rows feed rewards inflow accounting, so maturity is derived
+    // from chain-verified height rather than the callback's confirmations
+    // count. A height-NULL row stays DETECTED and waits for the verified
+    // transition (observer / webhook-DETECTED / finalizer backfill); if the
+    // rewards account or chain height is unavailable, leave maturity to
+    // confirmFinalizer.
     if (dv.state === 'DETECTED' && dv.height != null && confirmations >= REQUIRED_CONFIRMATIONS) {
+      if (!rewardsAccount) return res.status(200).end()
+      const piconeros = parseOrReject()
+      if (piconeros == null) return
+      const verdict = await verifyOrReject({
+        account: rewardsAccount,
+        paymentId,
+        piconeros,
+        txHash,
+        context: `downvote ${dv.id} confirmation`,
+        daemon,
+        daemonFallback: false,
+        allowProvisional: false
+      })
+      if (!verdict) return
+      if (verdict.skipped || verdict.chainHeight == null) return res.status(200).end()
+      if (dv.txHash != null && String(verdict.tx?.hash ?? '').toLowerCase() !== String(dv.txHash).toLowerCase()) {
+        return res.status(200).end()
+      }
+      const verifiedHeight = verdict.tx?.height ?? null
+      if (verifiedHeight == null) return res.status(200).end()
+      const effectiveHeight = Math.max(dv.height, verifiedHeight)
+      const derivedConfirmations = verdict.chainHeight - effectiveHeight + 1
+      if (derivedConfirmations < REQUIRED_CONFIRMATIONS) return res.status(200).end()
       // Atomic conditional claim: race-safe vs confirmFinalizer's flip — a
       // loser (either side) sees rowCount 0 and is a no-op.
       const claimed = await models.$executeRaw`
         UPDATE "ObservedDownvote"
-        SET state = 'CONFIRMED', confirmations = ${confirmations}, "confirmedAt" = NOW()
+        SET state = 'CONFIRMED', confirmations = ${derivedConfirmations}, "confirmedAt" = NOW()
         WHERE id = ${dv.id} AND state = 'DETECTED'`
       if (claimed > 0 && dvMap.webhookEventId) {
         try {

@@ -333,8 +333,8 @@ export async function runConfirmFinalizerOnce ({ models, daemonClient: client = 
   for (const downvote of downvotes) {
     const confirmations = chainHeight - downvote.height + 1
     if (confirmations < REQUIRED_CONFIRMATIONS) continue
-    await models.observedDownvote.update({
-      where: { id: downvote.id },
+    await models.observedDownvote.updateMany({
+      where: { id: downvote.id, state: 'DETECTED' },
       data: { state: 'CONFIRMED', confirmations, confirmedAt: new Date() }
     })
   }

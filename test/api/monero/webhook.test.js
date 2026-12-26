@@ -2236,26 +2236,83 @@ test('sub-N DETECTED callback transitions using ONLY the lws-verified height —
   expect(casCall.slice(1)).not.toContain(CALLBACK_BLOCK)
 })
 
-test('N>=REQUIRED callback flips DETECTED -> CONFIRMED and deletes the webhook', async () => {
+test('N>=REQUIRED callback flips DETECTED -> CONFIRMED only when chain-derived depth qualifies and deletes the webhook', async () => {
+  const TX_HASH = 'd7553c1400000000000000000000000000000000000000000000000000000000'
+  const rewards = { id: 9, label: 'platform_rewards', status: 'ACTIVE', address: 'R', viewKey: { ciphertext: Buffer.alloc(0) }, lastTxId: null, subaddresses: [] }
   const models = mockModels({
     downvotePidMap: { findUnique: jest.fn().mockResolvedValue(dvMap) },
-    observedDownvote: { findFirst: jest.fn().mockResolvedValue({ id: 1n, state: 'DETECTED', height: 2186635, postId: 572, downvoterId: 860 }), update: jest.fn() }
+    observedDownvote: { findFirst: jest.fn().mockResolvedValue({ id: 1n, state: 'DETECTED', txHash: TX_HASH, height: 2186635, postId: 572, downvoterId: 860 }), update: jest.fn() },
+    moneroAccount: { findFirst: jest.fn().mockResolvedValue(rewards), updateMany: jest.fn().mockResolvedValue({ count: 1 }) }
   })
   models.$executeRaw = jest.fn().mockResolvedValue(1) // CONFIRMED claim wins
-  const monero = mockMonero()
+  const monero = verifiedMonero(dvMap.paymentId, 1000000000n, TX_HASH, { height: 2186635, chainHeight: 2186635 + 9 })
   const res = mockRes()
 
   await handleWebhook({ body: dvBody({ extra: { confirmations: 10 } }) }, res, models, monero)
 
-  // A height-set row has already had its penalty applied by the NULL->height
-  // transition, so this flip is safe metadata: guarded UPDATE, then delete.
   const sqlOf = call => Array.isArray(call[0]) ? call[0].join(' ') : call[0].text
-  const flip = models.$executeRaw.mock.calls.map(sqlOf).find(sql => sql.includes('UPDATE "ObservedDownvote"'))
-  expect(flip).toContain("SET state = 'CONFIRMED'")
-  expect(flip).toContain("state = 'DETECTED'")
+  const flip = models.$executeRaw.mock.calls.find(c => sqlOf(c).includes('UPDATE "ObservedDownvote"'))
+  expect(flip).toBeTruthy()
+  expect(sqlOf(flip)).toContain("SET state = 'CONFIRMED'")
+  expect(sqlOf(flip)).toContain("state = 'DETECTED'")
+  expect(flip.slice(1)).toContain(10)
   expect(monero.deleteWebhook).toHaveBeenCalledWith('evt-1')
   expect(models.$queryRaw).not.toHaveBeenCalled()
   expect(res.status).toHaveBeenCalledWith(200)
+})
+
+test('N>=REQUIRED callback with shallow chain-derived depth does NOT flip CONFIRMED', async () => {
+  const TX_HASH = 'd7553c1400000000000000000000000000000000000000000000000000000000'
+  const rewards = { id: 9, label: 'platform_rewards', status: 'ACTIVE', address: 'R', viewKey: { ciphertext: Buffer.alloc(0) }, lastTxId: null, subaddresses: [] }
+  const models = mockModels({
+    downvotePidMap: { findUnique: jest.fn().mockResolvedValue(dvMap) },
+    observedDownvote: { findFirst: jest.fn().mockResolvedValue({ id: 1n, state: 'DETECTED', txHash: TX_HASH, height: 2186635, postId: 572, downvoterId: 860 }), update: jest.fn() },
+    moneroAccount: { findFirst: jest.fn().mockResolvedValue(rewards), updateMany: jest.fn().mockResolvedValue({ count: 1 }) }
+  })
+  models.$executeRaw = jest.fn().mockResolvedValue(1)
+  const monero = verifiedMonero(dvMap.paymentId, 1000000000n, TX_HASH, { height: 2186635, chainHeight: 2186635 + 4 })
+  const res = mockRes()
+
+  await handleWebhook({ body: dvBody({ extra: { confirmations: 10 } }) }, res, models, monero)
+
+  expect(res.status).toHaveBeenCalledWith(200)
+  const sqlOf = call => Array.isArray(call[0]) ? call[0].join(' ') : call[0].text
+  expect(models.$executeRaw.mock.calls.map(sqlOf).some(sql => sql.includes("SET state = 'CONFIRMED'"))).toBe(false)
+  expect(monero.deleteWebhook).not.toHaveBeenCalled()
+})
+
+test('N>=REQUIRED downvote callback fails closed when rewardsAccount or chainHeight is unavailable', async () => {
+  const TX_HASH = 'd7553c1400000000000000000000000000000000000000000000000000000000'
+  const sqlOf = call => Array.isArray(call[0]) ? call[0].join(' ') : call[0].text
+
+  // Missing rewardsAccount
+  const noAcctModels = mockModels({
+    downvotePidMap: { findUnique: jest.fn().mockResolvedValue(dvMap) },
+    observedDownvote: { findFirst: jest.fn().mockResolvedValue({ id: 1n, state: 'DETECTED', txHash: TX_HASH, height: 2186635, postId: 572, downvoterId: 860 }), update: jest.fn() },
+    moneroAccount: { findFirst: jest.fn().mockResolvedValue(null), updateMany: jest.fn().mockResolvedValue({ count: 1 }) }
+  })
+  noAcctModels.$executeRaw = jest.fn().mockResolvedValue(1)
+  const monero1 = mockMonero()
+  const res1 = mockRes()
+  await handleWebhook({ body: dvBody({ extra: { confirmations: 10 } }) }, res1, noAcctModels, monero1)
+  expect(res1.status).toHaveBeenCalledWith(200)
+  expect(noAcctModels.$executeRaw.mock.calls.map(sqlOf).some(sql => sql.includes("SET state = 'CONFIRMED'"))).toBe(false)
+  expect(monero1.deleteWebhook).not.toHaveBeenCalled()
+
+  // Missing chainHeight
+  const rewards = { id: 9, label: 'platform_rewards', status: 'ACTIVE', address: 'R', viewKey: { ciphertext: Buffer.alloc(0) }, lastTxId: null, subaddresses: [] }
+  const noTipModels = mockModels({
+    downvotePidMap: { findUnique: jest.fn().mockResolvedValue(dvMap) },
+    observedDownvote: { findFirst: jest.fn().mockResolvedValue({ id: 1n, state: 'DETECTED', txHash: TX_HASH, height: 2186635, postId: 572, downvoterId: 860 }), update: jest.fn() },
+    moneroAccount: { findFirst: jest.fn().mockResolvedValue(rewards), updateMany: jest.fn().mockResolvedValue({ count: 1 }) }
+  })
+  noTipModels.$executeRaw = jest.fn().mockResolvedValue(1)
+  const monero2 = verifiedMonero(dvMap.paymentId, 1000000000n, TX_HASH, { height: 2186635, chainHeight: null })
+  const res2 = mockRes()
+  await handleWebhook({ body: dvBody({ extra: { confirmations: 10 } }) }, res2, noTipModels, monero2)
+  expect(res2.status).toHaveBeenCalledWith(200)
+  expect(noTipModels.$executeRaw.mock.calls.map(sqlOf).some(sql => sql.includes("SET state = 'CONFIRMED'"))).toBe(false)
+  expect(monero2.deleteWebhook).not.toHaveBeenCalled()
 })
 
 test('N-conf callback for a height-NULL DETECTED downvote does NOT flip CONFIRMED (waits for the verified transition)', async () => {

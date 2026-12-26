@@ -785,6 +785,30 @@ test('a DETECTED ObservedDownvote stays DETECTED below 10 confirmations', async 
   expect(after.confirmedAt).toBeNull()
 })
 
+test('ObservedDownvote maturity uses state=DETECTED guard so a concurrent REORGED row is not overwritten', async () => {
+  const updateMany = jest.fn().mockResolvedValue({ count: 0 })
+  const update = jest.fn()
+  const models = {
+    chainState: { upsert: jest.fn().mockResolvedValue({}) },
+    observedDownvote: {
+      findMany: jest.fn(async ({ where }) => where.height === null ? [] : [{ id: 42n, height: 500 }]),
+      updateMany,
+      update
+    },
+    feeObservation: { findMany: async () => [] },
+    observedTip: { findMany: async () => [] },
+    observedSubFee: { findMany: async () => [] },
+    observedBounty: { findMany: async () => [] },
+    sub: { findMany: async () => [] }
+  }
+  await runConfirmFinalizerOnce({ models, daemonClient: mockClient(510), lwsClient: emptyLws() })
+  expect(update).not.toHaveBeenCalled()
+  expect(updateMany).toHaveBeenCalledWith({
+    where: { id: 42n, state: 'DETECTED' },
+    data: { state: 'CONFIRMED', confirmations: 11, confirmedAt: expect.any(Date) }
+  })
+})
+
 // A NULL-height downvote (observer/webhook detected the mempool tx
 // before it was mined) is transitioned by the lws backfill through the shared
 // applyDownvoteTransition — height AND the ranking penalty are applied exactly
