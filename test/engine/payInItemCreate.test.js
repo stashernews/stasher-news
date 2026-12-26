@@ -356,6 +356,7 @@ test('pay("ITEM_CREATE", { uploadIds }) completes without flipping the upload; t
   await ensureFeeConfig()
   await prisma.$executeRaw`UPDATE users SET "freePostCount" = 1 WHERE id = ${userId}::int` // past the 1-post low-rep quota
   const uploadId = await createUpload(userId, { size: 11 * 1024 * 1024 }) // >10MB -> upload fee
+  const sharedId = await createUpload(await createUser(), { size: 11 * 1024 * 1024 })
 
   const result = await pay(
     'ITEM_CREATE',
@@ -364,7 +365,7 @@ test('pay("ITEM_CREATE", { uploadIds }) completes without flipping the upload; t
       title: 'e2e upload fee post ' + Date.now(),
       url: 'https://example.com/' + Date.now(),
       text: '',
-      uploadIds: [uploadId],
+      uploadIds: [uploadId, sharedId],
       subNames: []
     },
     { me: { id: userId } }
@@ -415,6 +416,8 @@ test('pay("ITEM_CREATE", { uploadIds }) completes without flipping the upload; t
   await flipPendingToLive(prisma, result, 2_000_000_000n)
   const flippedUpload = await prisma.upload.findUnique({ where: { id: uploadId } })
   expect(flippedUpload.paid).toBe(true)
+  expect((await prisma.upload.findUnique({ where: { id: sharedId } })).paid).toBe(false)
+  expect(await prisma.itemUpload.count({ where: { itemId: item.id, uploadId: sharedId } })).toBe(1)
   const liveItem = await prisma.item.findUnique({ where: { id: item.id } })
   expect(liveItem.feeStatus).toBe('FEE_PAID')
 })

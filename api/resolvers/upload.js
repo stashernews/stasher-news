@@ -188,6 +188,7 @@ export async function uploadFees (s3Keys, { models, me }) {
   if (!s3Keys || s3Keys.length === 0) {
     return {
       bytes24h: 0n,
+      chargedUploadIds: [],
       bytesUnpaid: 0n,
       nUnpaid: 0n,
       uploadFees: 0n,
@@ -197,8 +198,9 @@ export async function uploadFees (s3Keys, { models, me }) {
     }
   }
 
-  const [{ bytesUnpaid, nUnpaid, totalFeesPiconeros }] = await models.$queryRaw`
+  const [{ bytesUnpaid, nUnpaid, totalFeesPiconeros, chargedUploadIds }] = await models.$queryRaw`
     SELECT
+      ARRAY_AGG(id) FILTER (WHERE NOT paid AND (size > ${UPLOAD_FREE_BYTES_MAX}::INTEGER OR ${userId} = ${USER_ID.anon})) AS "chargedUploadIds",
       COALESCE(SUM(GREATEST(size, 0)) FILTER (WHERE paid = 'f' AND id IN (${Prisma.join(s3Keys)})), 0)::BIGINT AS "bytesUnpaid",
       COALESCE(COUNT(id) FILTER (WHERE paid = 'f' AND id IN (${Prisma.join(s3Keys)}) AND (size > ${UPLOAD_FREE_BYTES_MAX}::INTEGER OR ${userId} = ${USER_ID.anon})), 0)::BIGINT AS "nUnpaid",
       COALESCE(SUM(
@@ -219,6 +221,7 @@ export async function uploadFees (s3Keys, { models, me }) {
 
   return {
     bytes24h: 0n,
+    chargedUploadIds: chargedUploadIds ?? [],
     bytesUnpaid,
     nUnpaid,
     uploadFees,

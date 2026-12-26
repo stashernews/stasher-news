@@ -18,14 +18,14 @@ export const paymentMethods = [
   PAID_ACTION_PAYMENT_METHODS.PESSIMISTIC
 ]
 
-export async function getInitial (models, { uploadIds }, { me }) {
+export async function getInitial (models, { uploadIds, chargedUploadIds }, { me }) {
   await throwOnExpiredUploads(uploadIds, { tx: models })
   return {
     payInType: 'MEDIA_UPLOAD',
     userId: me?.id,
     piconeros: 0n,
     payOutCustodialTokens: [],
-    uploadPayIns: uploadIds.map(id => ({ uploadId: id }))
+    uploadPayIns: chargedUploadIds.map(id => ({ uploadId: id }))
   }
 }
 

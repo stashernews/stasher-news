@@ -4,7 +4,7 @@ import { denormalizeComment, runItemLiveSideEffects } from '@/lib/itemLiveEffect
 import { quotedItemId } from '@/lib/item'
 import { getItemMentions, withQuotedItemId, getMentions, performBotBehavior, getSubs, getRootPrimarySub, countNonOwnedSubs } from '../lib/item'
 import { extractMentions } from '@/lib/lexical/server/mentions'
-import { canonicalizeItemText } from '@/lib/url'
+import { canonicalizeItemText, canonicalizeItemUrl } from '@/lib/url'
 import { GqlInputError } from '@/lib/error'
 import { moneroUriAmountPiconeros } from '@/lib/format'
 import { getItem } from '@/api/resolvers/item'
@@ -127,7 +127,7 @@ export async function getInitial (models, args, { me }) {
   if (args.uploadIds?.length) {
     const fees = await uploadFees(args.uploadIds, { models, me })
     uploadFeesPiconeros = fees.totalFeesPiconeros
-    beneficiaries.push(await MEDIA_UPLOAD.getInitial(models, { uploadIds: args.uploadIds }, { me }))
+    beneficiaries.push(await MEDIA_UPLOAD.getInitial(models, { uploadIds: args.uploadIds, chargedUploadIds: fees.chargedUploadIds }, { me }))
   }
 
   // Bios are always free to create — the posting/comment fee gate targets spam
@@ -327,7 +327,7 @@ export async function onBegin (tx, payInId, args) {
   // never persist signed imgproxy preview urls: decode them to their embedded
   // source url (canonical https://<host>/uploads/N) so text survives key rotations
   if (data.text) data.text = canonicalizeItemText(data.text)
-  if (data.url) data.url = canonicalizeItemText(data.url)
+  if (data.url) data.url = canonicalizeItemUrl(data.url)
   const payIn = await tx.payIn.findUnique({ where: { id: payInId } })
 
   // StasherNews posting-fee gate: a PayIn carrying a fee invoice — an

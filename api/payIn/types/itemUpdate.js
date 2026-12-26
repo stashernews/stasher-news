@@ -6,7 +6,7 @@ import { logWarn } from '@/lib/logger'
 import { uploadFees, uploadIdsFromText, ownedAvatarUploadWhere, parseUploadId } from '../../resolvers/upload'
 import { getItemMentions, withQuotedItemId, getMentions, performBotBehavior, getSubs } from '../lib/item'
 import { extractMentions } from '@/lib/lexical/server/mentions'
-import { canonicalizeItemText } from '@/lib/url'
+import { canonicalizeItemText, canonicalizeItemUrl } from '@/lib/url'
 import { quotedItemId } from '@/lib/item'
 import { notifyItemMention, notifyMention } from '@/lib/webPush'
 import * as MEDIA_UPLOAD from './mediaUpload'
@@ -33,7 +33,7 @@ export async function getInitial (models, { id, uploadIds = [], bio, subNames },
   if (uploadIds.length > 0) {
     const fees = await uploadFees(uploadIds, { models, me })
     uploadFeesPiconeros = fees.totalFeesPiconeros
-    beneficiaries.push(await MEDIA_UPLOAD.getInitial(models, { uploadIds }, { me }))
+    beneficiaries.push(await MEDIA_UPLOAD.getInitial(models, { uploadIds, chargedUploadIds: fees.chargedUploadIds }, { me }))
     // the only reason updating an item costs anything is new uploads; refuse if
     // the item has no paid ITEM_CREATE payIn to attach the upload fee to
     if (uploadFeesPiconeros > 0n) {
@@ -163,7 +163,7 @@ export async function applyItemUpdate (tx, payIn, args) {
   // never persist signed imgproxy preview urls: decode them to their embedded
   // source url (canonical https://<host>/uploads/N) so text survives key rotations
   if (data.text) data.text = canonicalizeItemText(data.text)
-  if (data.url) data.url = canonicalizeItemText(data.url)
+  if (data.url) data.url = canonicalizeItemUrl(data.url)
 
   // Serialize against the turf-pin writers before reading the row: they hold
   // the Item lock first, then affected turf rows, so this lock order matches.
@@ -221,13 +221,14 @@ export async function applyItemUpdate (tx, payIn, args) {
   const itemMentions = referencesUnchanged
     ? []
     : await getItemMentions(tx, { itemIds: withQuotedItemId(referencedItemIds, quoteTarget), userId: args.userId })
-  const effectiveUploadIds = uploadsUnchanged
+  const existingUploadIds = new Set(old.itemUploads.map(u => u.uploadId))
+  const preservedUploadIds = uploadsUnchanged
     ? []
-    : [...new Set([
-        ...uploadIds,
+    : [
         ...(textUnchanged ? uploadIdsFromText(canonicalizeItemText(old.text)) : []),
-        ...(urlUnchanged ? uploadIdsFromText(canonicalizeItemText(old.url)) : [])
-      ])]
+        ...(urlUnchanged ? uploadIdsFromText(canonicalizeItemUrl(old.url)) : [])
+      ].filter(id => existingUploadIds.has(id))
+  const effectiveUploadIds = uploadsUnchanged ? [] : [...new Set([...uploadIds, ...preservedUploadIds])]
   const itemUploads = effectiveUploadIds.map(id => ({ uploadId: id }))
 
   const newUploadIds = uploadsUnchanged ? [] : difference(itemUploads, old.itemUploads, 'uploadId').map(({ uploadId }) => uploadId)
@@ -435,7 +436,8 @@ export async function applyPendingItemUpdate (models, payIn) {
         FROM "UploadPayIn"
         WHERE ("UploadPayIn"."payInId" = ${payIn.id}
           OR "UploadPayIn"."payInId" IN (SELECT id FROM "PayIn" WHERE "benefactorId" = ${payIn.id}))
-          AND "Upload"."id" = "UploadPayIn"."uploadId"`
+          AND "Upload"."id" = "UploadPayIn"."uploadId"
+          AND "Upload"."userId" = (SELECT "userId" FROM "PayIn" WHERE id = ${payIn.id})`
       await tx.payIn.deleteMany({ where: { id: payIn.id } })
       return false
     }

@@ -520,7 +520,8 @@ export async function flipPendingToLive (models, payIn, feePiconeros) {
         FROM "UploadPayIn"
         WHERE ("UploadPayIn"."payInId" = ${payIn.id}
           OR "UploadPayIn"."payInId" IN (SELECT id FROM "PayIn" WHERE "benefactorId" = ${payIn.id}))
-          AND "Upload"."id" = "UploadPayIn"."uploadId"`
+          AND "Upload"."id" = "UploadPayIn"."uploadId"
+          AND "Upload"."userId" = (SELECT "userId" FROM "PayIn" WHERE id = ${payIn.id})`
     } catch (err) {
       // Consequence is only that an upload stays chargeable on re-attach
       // (the documented re-attachment path) — never a wedge.

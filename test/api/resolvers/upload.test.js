@@ -33,19 +33,29 @@ async function createUser () {
 }
 
 async function createUploads (userId, specs) {
-  await prisma.upload.createMany({
-    data: specs.map(({ size, paid = false }) => ({ userId, size, type: 'image/png', paid }))
-  })
-  // userId is fresh per test, so all of its uploads are ours
-  const rows = await prisma.upload.findMany({ where: { userId }, select: { id: true } })
-  created.uploads.push(...rows.map(r => r.id))
-  return rows.map(r => r.id)
+  // Anonymous uploads share a user across suites. Track only this test's rows.
+  const ids = []
+  for (const { size, paid = false } of specs) {
+    const { id } = await prisma.upload.create({ data: { userId, size, type: 'image/png', paid } })
+    created.uploads.push(id)
+    ids.push(id)
+  }
+  return ids
 }
 
 describe('uploadFees — proportional fee schedule', () => {
+  test('the quote identifies only chargeable uploads belonging to the payer', async () => {
+    const userId = await createUser()
+    const [charged] = await createUploads(userId, [{ size: 11 * MB }])
+    const other = await createUploads(await createUser(), [{ size: 11 * MB }])
+    const fees = await uploadFees([charged, ...other], { models: prisma, me: { id: userId } })
+    expect(fees.chargedUploadIds).toEqual([charged])
+    expect(fees.totalFeesPiconeros).toBe(UPLOAD_FEE_PICONEROS)
+  })
   test('empty s3Keys returns zeroed fees', async () => {
     const fees = await uploadFees([], { models: prisma, me: { id: 27 } })
     expect(fees).toEqual({
+      chargedUploadIds: [],
       bytes24h: 0n,
       bytesUnpaid: 0n,
       nUnpaid: 0n,

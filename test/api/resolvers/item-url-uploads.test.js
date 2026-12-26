@@ -124,4 +124,56 @@ test('applyItemUpdate preserves existing url uploads on text-only edits and reco
     create: [{ uploadId: 30 }],
     deleteMany: { uploadId: { in: [20] } }
   })
+
+  // Text-only edit does not try to attach an unattached id sitting in old.url.
+  const unattachedUrl = txBase({
+    id: 3,
+    userId: 7,
+    text: `old ![](${MEDIA_BASE}/10)`,
+    url: `${MEDIA_BASE}/999999`,
+    subNames: [],
+    deletedAt: null,
+    itemUploads: [{ uploadId: 10 }],
+    mentions: [],
+    itemReferrers: [],
+    threadSubscriptions: []
+  })
+  await applyItemUpdate(unattachedUrl.tx, { piconeros: 0n }, { id: 3, userId: 7, text: `new ![](${MEDIA_BASE}/11)`, uploadIds: [11] })
+  expect(unattachedUrl.update.mock.calls[0][0].data.itemUploads).toEqual({
+    create: [{ uploadId: 11 }],
+    deleteMany: { uploadId: { in: [10] } }
+  })
+})
+
+test('canonicalizeItemUrl only decodes anchored http(s) proxy urls and strips tracking after decoding', async () => {
+  const me = { id: 7 }
+  const models = {
+    item: { findUnique: async () => null },
+    user: { findUnique: async () => ({ id: 7, name: 'alice', bioId: null }) },
+    siteSettings: { findUnique: async () => ({ itemEditSeconds: 600 }) },
+    ama: { findFirst: async () => null }
+  }
+  const urlUpload = `${MEDIA_BASE}/44`
+
+  // Embedded imgproxy url in query param stays untouched.
+  const embedded = `https://example.com/?ref=${signedProxyUrl(urlUpload)}`
+  const embeddedRes = await createItem(null, { title: 't', url: embedded }, { me, models, headers: {} })
+  expect(embeddedRes.url).toBe(embedded)
+
+  // Non-http(s) payloads stay encoded (not decoded into Item.url).
+  for (const bad of ['data:text/html,hi', 'file:///etc/passwd']) {
+    const wrapped = signedProxyUrl(bad)
+    const res = await createItem(null, { title: 't', url: wrapped }, { me, models, headers: {} })
+    expect(res.url).toBe(wrapped)
+  }
+
+  // Valid wrapped http(s) URLs decode before tracking removal and upload extraction.
+  const wrappedUpload = signedProxyUrl(urlUpload)
+  const uploadRes = await createItem(null, { title: 't', url: wrappedUpload }, { me, models, headers: {} })
+  expect(uploadRes.url).toBe(urlUpload)
+  expect(uploadRes.uploadIds).toEqual([44])
+
+  const tracked = signedProxyUrl('https://youtu.be/dQw4w9WgXcQ?si=abc')
+  const trackedRes = await createItem(null, { title: 't', url: tracked }, { me, models, headers: {} })
+  expect(trackedRes.url).toBe('https://youtu.be/dQw4w9WgXcQ')
 })

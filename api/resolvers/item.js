@@ -1,5 +1,5 @@
 import { Prisma } from '@prisma/client'
-import { ensureProtocol, removeTracking, stripTrailingSlash, parseQuoteUrl, quoteUrl, canonicalizeItemText } from '@/lib/url'
+import { ensureProtocol, removeTracking, stripTrailingSlash, parseQuoteUrl, quoteUrl, canonicalizeItemText, canonicalizeItemUrl } from '@/lib/url'
 import { snFetch } from '@/lib/fetch'
 import { decodeCursor, nextCursorEncoded } from '@/lib/cursor'
 import { getMetadata, metadataRuleSets } from 'page-metadata-parser'
@@ -1980,9 +1980,11 @@ export const updateItem = async (parent, { hash, hmac, sendProtocolId, ...item }
 
   if (item.url && !isJob(item)) {
     item.url = ensureProtocol(item.url)
+    item.url = canonicalizeItemUrl(item.url)
     item.url = removeTracking(item.url)
   } else if (item.url && !string().email().isValidSync(item.url)) {
     item.url = ensureProtocol(item.url)
+    item.url = canonicalizeItemUrl(item.url)
   }
 
   if (old.bio) {
@@ -1994,7 +1996,6 @@ export const updateItem = async (parent, { hash, hmac, sendProtocolId, ...item }
   }
   // note for the future: could also check MediaNodes directly via Lexical
   if (item.text) item.text = canonicalizeItemText(item.text)
-  if (item.url) item.url = canonicalizeItemText(item.url)
   item.uploadIds = [...new Set([...uploadIdsFromText(item.text), ...uploadIdsFromText(item.url)])]
 
   // never change author of item
@@ -2140,13 +2141,14 @@ export const createItem = async (parent, { sendProtocolId, ...item }, { me, mode
 
   if (item.url && !isJob(item)) {
     item.url = ensureProtocol(item.url)
+    item.url = canonicalizeItemUrl(item.url)
     item.url = removeTracking(item.url)
   } else if (item.url && !string().email().isValidSync(item.url)) {
     item.url = ensureProtocol(item.url)
+    item.url = canonicalizeItemUrl(item.url)
   }
 
   if (item.text) item.text = canonicalizeItemText(item.text)
-  if (item.url) item.url = canonicalizeItemText(item.url)
   item.uploadIds = [...new Set([...uploadIdsFromText(item.text), ...uploadIdsFromText(item.url)])]
 
   if (item.parentId) {

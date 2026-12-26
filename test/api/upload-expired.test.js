@@ -53,3 +53,9 @@ test('a fully existing id list resolves without throwing', async () => {
   const { throwOnExpiredUploads } = await import('@/api/resolvers/upload')
   await expect(throwOnExpiredUploads([1], { tx: modelsWithExisting([1]) })).resolves.toBeUndefined()
 })
+
+test('media payment links contain only uploads included in the quote', async () => {
+  const { getInitial } = await import('@/api/payIn/types/mediaUpload')
+  const result = await getInitial(modelsWithExisting([1, 2]), { uploadIds: [1, 2], chargedUploadIds: [2] }, { me: { id: 7 } })
+  expect(result.uploadPayIns).toEqual([{ uploadId: 2 }])
+})
