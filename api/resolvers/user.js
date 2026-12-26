@@ -32,6 +32,21 @@ import { logWarn } from '@/lib/logger'
 import { hasClaimableGift, hasNewGiftNotice } from '@/lib/turfGift/gifts'
 import { hasNewAmaNotice } from '@/lib/ama/read'
 
+function assertValidCropData (cropData) {
+  if (!cropData || typeof cropData !== 'object') {
+    throw new GqlInputError('invalid crop data')
+  }
+  const { x, y, width, height, originalWidth, originalHeight } = cropData
+  const validCoord = v => typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 1
+  const validSpan = v => typeof v === 'number' && Number.isFinite(v) && v > 0 && v <= 1
+  const validDim = v => Number.isInteger(v) && v >= 1 && v <= 32768
+  if (!validCoord(x) || !validCoord(y) || !validSpan(width) || !validSpan(height) ||
+      !validDim(originalWidth) || !validDim(originalHeight) ||
+      Math.round(originalWidth * width) < 1 || Math.round(originalHeight * height) < 1) {
+    throw new GqlInputError('invalid crop data')
+  }
+}
+
 // The local newsletterOptIn flag is the source of truth; this best-effort push
 // keeps Resend in step immediately (the daily newsletterSync reconcile
 // backstops any miss). Never throws into the settings save. It applies the
@@ -742,6 +757,9 @@ export default {
       if (!me) {
         throw new GqlAuthenticationError()
       }
+
+      await assertOwnedAvatarUpload(photoId, { models, me })
+      assertValidCropData(cropData)
 
       const croppedUrl = await processCrop({ photoId: Number(photoId), cropData })
       if (!croppedUrl) {

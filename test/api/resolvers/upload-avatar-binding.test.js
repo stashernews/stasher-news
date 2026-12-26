@@ -117,3 +117,65 @@ describe('an avatar id that cannot name an upload', () => {
     expect(models.upload.findFirst).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ id: 0x7fffffff }) }))
   })
 })
+
+describe('cropPhoto ownership and cropData validation', () => {
+  const validCrop = { x: 0.1, y: 0.1, width: 0.5, height: 0.5, originalWidth: 400, originalHeight: 400, scale: 1 }
+
+  test('refuses unauthenticated callers', async () => {
+    const models = prismaLike()
+    await expect(userResolvers.Mutation.cropPhoto(null, { photoId: 556, cropData: validCrop }, { me: null, models }))
+      .rejects.toThrow(/must be logged in/i)
+  })
+
+  test('refuses an upload that is not owned by the caller', async () => {
+    const models = { upload: { findFirst: jest.fn(async () => null) } }
+    await expect(userResolvers.Mutation.cropPhoto(null, { photoId: 556, cropData: validCrop }, { me: { id: 7 }, models }))
+      .rejects.toThrow(GqlInputError)
+    expect(models.upload.findFirst).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ id: 556, userId: 7, paid: true })
+    }))
+  })
+
+  test.each([
+    null,
+    undefined,
+    { ...validCrop, x: -0.01 },
+    { ...validCrop, y: 1.01 },
+    { ...validCrop, width: 0 },
+    { ...validCrop, height: 1.1 },
+    { ...validCrop, x: Number.NaN },
+    { ...validCrop, originalWidth: 0 },
+    { ...validCrop, originalHeight: 100.5 },
+    { ...validCrop, originalWidth: 40000 },
+    { ...validCrop, width: 0.001, originalWidth: 100 }
+  ])('refuses invalid cropData %j', async (cropData) => {
+    const models = prismaLike()
+    await expect(userResolvers.Mutation.cropPhoto(null, { photoId: 556, cropData }, { me: { id: 7 }, models }))
+      .rejects.toThrow(GqlInputError)
+  })
+
+  test('accepts an owned avatar upload with valid cropData', async () => {
+    const prevUrl = process.env.NEXT_PUBLIC_IMGPROXY_URL
+    const prevKey = process.env.IMGPROXY_KEY
+    const prevSalt = process.env.IMGPROXY_SALT
+    process.env.NEXT_PUBLIC_IMGPROXY_URL = 'https://imgproxy.example'
+    process.env.IMGPROXY_KEY = '00'.repeat(32)
+    process.env.IMGPROXY_SALT = '11'.repeat(32)
+    try {
+      let isolatedCrop
+      jest.isolateModules(() => {
+        isolatedCrop = require('../../../api/resolvers/user').default.Mutation.cropPhoto
+      })
+      const models = prismaLike()
+      const url = await isolatedCrop(null, { photoId: 556, cropData: validCrop }, { me: { id: 7 }, models })
+      expect(url).toContain('https://imgproxy.example/')
+    } finally {
+      if (prevUrl === undefined) delete process.env.NEXT_PUBLIC_IMGPROXY_URL
+      else process.env.NEXT_PUBLIC_IMGPROXY_URL = prevUrl
+      if (prevKey === undefined) delete process.env.IMGPROXY_KEY
+      else process.env.IMGPROXY_KEY = prevKey
+      if (prevSalt === undefined) delete process.env.IMGPROXY_SALT
+      else process.env.IMGPROXY_SALT = prevSalt
+    }
+  })
+})
