@@ -101,3 +101,28 @@ describe('Item.dupes visibility gate', () => {
     expect(result.map(i => i.id)).toContain(mine.id)
   })
 })
+
+describe('Item.dupes regex safety', () => {
+  test('escapes regex metacharacters and handles bare YouTube/yewtu.be URLs', async () => {
+    const author = await createUser()
+    const parens = await createDupedPost(author, { url: 'https://example.com/wiki/Foo_(bar)' })
+    const literalUndefined = await createDupedPost(author, { url: 'https://www.youtube.com/watch?v=undefined' })
+    const ytVideo = await createDupedPost(author, { url: 'https://youtu.be/dQw4w9WgXcQ' })
+
+    const parenRes = await resolvers.Query.dupes(null, { url: 'https://example.com/wiki/Foo_(bar)' }, { models: prisma })
+    expect(parenRes.map(i => i.id)).toContain(parens.id)
+
+    await expect(resolvers.Query.dupes(null, { url: 'https://example.com/unclosed[bracket(paren' }, { models: prisma })).resolves.toEqual([])
+    await expect(resolvers.Query.dupes(null, { url: 'https://news.ycombinator.com/item' }, { models: prisma })).resolves.toEqual([])
+    await expect(resolvers.Query.dupes(null, { url: 'https://news.ycombinator.com/item?id=(1)' }, { models: prisma })).resolves.toEqual([])
+
+    const bareYt = await resolvers.Query.dupes(null, { url: 'https://www.youtube.com/' }, { models: prisma })
+    expect(bareYt.map(i => i.id)).not.toContain(literalUndefined.id)
+
+    const bareYewtu = await resolvers.Query.dupes(null, { url: 'https://yewtu.be/' }, { models: prisma })
+    expect(bareYewtu.map(i => i.id)).not.toContain(literalUndefined.id)
+
+    const realYt = await resolvers.Query.dupes(null, { url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ' }, { models: prisma })
+    expect(realYt.map(i => i.id)).toContain(ytVideo.id)
+  })
+})

@@ -626,7 +626,7 @@ export default {
         // additionally check if the user ids are not the same since if the nym changed
         // since the last session update we would hide bookmarks from their owners
         // see https://github.com/stackernews/stacker.news/issues/586
-        if (user?.hideBookmarks && user.id !== me.id) {
+        if (user?.hideBookmarks && user.id !== me?.id) {
           // early return with no results if bookmarks are hidden
           return {
             cursor: null,
@@ -871,10 +871,11 @@ export default {
       if (parseResult?.subdomain?.length > 0) {
         hostname = hostname.replace(`${parseResult.subdomain}.`, '')
       }
+      const escapeRegex = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
       // hostname with optional protocol, subdomain, and port
-      const hostnameRegex = `^(http(s)?:\\/\\/)?(\\w+\\.)?${(hostname + '(:[0-9]+)?').replace(/\./g, '\\.')}`
+      const hostnameRegex = `^(http(s)?://)?(\\w+\\.)?${escapeRegex(hostname)}(:[0-9]+)?`
       // pathname with trailing slash and escaped special characters
-      const pathnameRegex = stripTrailingSlash(pathname).replace(/(\+|\.|\/)/g, '\\$1') + '\\/?'
+      const pathnameRegex = `${escapeRegex(stripTrailingSlash(pathname))}/?`
       // url with optional trailing slash
       let similar = hostnameRegex + pathnameRegex
 
@@ -884,14 +885,24 @@ export default {
       const hostAndPath = stripTrailingSlash(urlObj.hostname + urlObj.pathname)
       if (whitelist.includes(hostAndPath)) {
         // make query string match for whitelist domains
-        similar += `\\${urlObj.search}`
+        similar += escapeRegex(urlObj.search)
       } else if (youtube.includes(urlObj.hostname)) {
         // extract id and create both links
         const matches = url.match(/(https?:\/\/)?((www\.)?(youtube(-nocookie)?|youtube.googleapis)\.com.*(v\/|v=|vi=|vi\/|e\/|embed\/|user\/.*\/u\/\d+\/)|youtu\.be\/)(?<id>[_0-9a-z-]+)/i)
-        similar = `^(http(s)?:\\/\\/)?((www\\.|m\\.)?youtube.com\\/(watch\\?v\\=|v\\/|live\\/)${matches?.groups?.id}|youtu\\.be\\/${matches?.groups?.id})&?`
+        const ytId = matches?.groups?.id
+        if (ytId) {
+          similar = `^(http(s)?://)?((www\\.|m\\.)?youtube\\.com/(watch\\?v=|v/|live/)${escapeRegex(ytId)}|youtu\\.be/${escapeRegex(ytId)})&?`
+        } else {
+          similar += '(?:\\?.*)?$'
+        }
       } else if (urlObj.hostname === 'yewtu.be') {
         const matches = url.match(/(https?:\/\/)?yewtu\.be.*(v=|embed\/)(?<id>[_0-9a-z-]+)/i)
-        similar = `^(http(s)?:\\/\\/)?yewtu\\.be\\/(watch\\?v\\=|embed\\/)${matches?.groups?.id}&?`
+        const ytId = matches?.groups?.id
+        if (ytId) {
+          similar = `^(http(s)?://)?yewtu\\.be/(watch\\?v=|embed/)${escapeRegex(ytId)}&?`
+        } else {
+          similar += '(?:\\?.*)?$'
+        }
       } else {
         // only allow ending of mismatching search params
         similar += '(?:\\?.*)?$'
