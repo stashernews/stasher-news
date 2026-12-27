@@ -1707,6 +1707,7 @@ async function createIsolatedAccountingScenario ({ withHistoricalRepair = true }
         const bounty = await db.observedBounty.findFirst({ where: { postId: bountyItemId }, orderBy: { id: 'desc' } })
         created.bounties.push(bounty.id)
         await db.$transaction(async tx => {
+          await tx.observedBounty.update({ where: { id: bounty.id }, data: { state: 'DETECTED' } })
           await recordBountyReceipt(tx, bounty, { txHash: HASH.CURRENT_FUNDING, piconeros: FUNDING_TOTAL, height: HEIGHT.CURRENT_FUNDING })
           await driveBountyFunding(tx, bounty, { txHash: HASH.CURRENT_FUNDING, height: HEIGHT.CURRENT_FUNDING, confirmations: 10 })
         }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable })
