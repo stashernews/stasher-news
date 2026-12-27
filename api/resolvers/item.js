@@ -885,7 +885,7 @@ export default {
       const hostAndPath = stripTrailingSlash(urlObj.hostname + urlObj.pathname)
       if (whitelist.includes(hostAndPath)) {
         // make query string match for whitelist domains
-        similar += escapeRegex(urlObj.search)
+        similar += urlObj.search ? escapeRegex(urlObj.search) : '$'
       } else if (youtube.includes(urlObj.hostname)) {
         // extract id and create both links
         const matches = url.match(/(https?:\/\/)?((www\.)?(youtube(-nocookie)?|youtube.googleapis)\.com.*(v\/|v=|vi=|vi\/|e\/|embed\/|user\/.*\/u\/\d+\/)|youtu\.be\/)(?<id>[_0-9a-z-]+)/i)

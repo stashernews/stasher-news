@@ -109,11 +109,15 @@ describe('Item.dupes regex safety', () => {
     const literalUndefined = await createDupedPost(author, { url: 'https://www.youtube.com/watch?v=undefined' })
     const ytVideo = await createDupedPost(author, { url: 'https://youtu.be/dQw4w9WgXcQ' })
 
+    const hnPost = await createDupedPost(author, { url: 'https://news.ycombinator.com/item?id=12345' })
+
     const parenRes = await resolvers.Query.dupes(null, { url: 'https://example.com/wiki/Foo_(bar)' }, { models: prisma })
     expect(parenRes.map(i => i.id)).toContain(parens.id)
 
     await expect(resolvers.Query.dupes(null, { url: 'https://example.com/unclosed[bracket(paren' }, { models: prisma })).resolves.toEqual([])
-    await expect(resolvers.Query.dupes(null, { url: 'https://news.ycombinator.com/item' }, { models: prisma })).resolves.toEqual([])
+    const bareHn = await resolvers.Query.dupes(null, { url: 'https://news.ycombinator.com/item' }, { models: prisma })
+    expect(bareHn.map(i => i.id)).not.toContain(hnPost.id)
+    expect(bareHn).toEqual([])
     await expect(resolvers.Query.dupes(null, { url: 'https://news.ycombinator.com/item?id=(1)' }, { models: prisma })).resolves.toEqual([])
 
     const bareYt = await resolvers.Query.dupes(null, { url: 'https://www.youtube.com/' }, { models: prisma })
