@@ -162,7 +162,7 @@ export async function driveBountyFunding (tx, bounty, { txHash, height, confirma
   }
   const data = { state: 'CONFIRMED', confirmations: effectiveConfirmations, confirmedAt: new Date() }
   if (anchorHeight != null) data.height = anchorHeight
-  if (txHash && (!fresh.txHash || height == null || anchorHeight == null || height >= anchorHeight)) {
+  if (txHash && (!fresh.txHash || anchorHeight == null || (height != null && height >= anchorHeight))) {
     data.txHash = txHash
   }
   const claimed = await tx.observedBounty.updateMany({
