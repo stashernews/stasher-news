@@ -30,6 +30,9 @@ fi
 base_failed=0
 if [ "$needs_base" -eq 1 ]; then
   echo "$(date -u +%FT%TZ) taking base backup"
+  if [ ! -d "$WAL_ARCHIVE_DIR/base" ] && [ -d "$WAL_ARCHIVE_DIR/base.old" ]; then
+    mv "$WAL_ARCHIVE_DIR/base.old" "$WAL_ARCHIVE_DIR/base"
+  fi
   rm -rf "$WAL_ARCHIVE_DIR/base.tmp" "$WAL_ARCHIVE_DIR/base.old"
   if docker exec "$DB_CONTAINER" pg_basebackup -D "$DB_WAL_DIR/base.tmp" -Ft -z -P -U "$POSTGRES_USER"; then
     if [ -d "$WAL_ARCHIVE_DIR/base" ]; then
