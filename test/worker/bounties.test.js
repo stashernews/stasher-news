@@ -450,6 +450,34 @@ test('underpaid abandonment locks ObservedBounty and skips a concurrently CONFIR
   expect(itemUpdateMany).not.toHaveBeenCalled()
 })
 
+test('underpaid abandonment serialization conflict logs and lets queued payouts dispatch', async () => {
+  const conflict = Object.assign(new Error('write conflict'), { code: 'P2034' })
+  const queued = [{ id: 12, state: 'QUEUED' }]
+  const send = jest.fn().mockResolvedValue({ sent: 1, failed: 0, skipped: 0 })
+  const models = {
+    platformFeeConfig: { findUnique: jest.fn().mockResolvedValue(FEE_CONFIG) },
+    item: { updateMany: jest.fn().mockResolvedValue({ count: 0 }) },
+    observedBounty: {
+      findMany: jest.fn().mockResolvedValue([{
+        id: 78n,
+        postId: 56,
+        state: 'DETECTED',
+        post: { bountyPiconeros: 1_000_000_000_000n }
+      }])
+    },
+    observedBountyReceipt: { aggregate: jest.fn().mockResolvedValue({ _sum: { piconeros: 0n } }) },
+    bountyPayment: {
+      findMany: jest.fn()
+        .mockResolvedValueOnce(queued)
+        .mockResolvedValueOnce([])
+        .mockResolvedValueOnce([])
+    },
+    $transaction: jest.fn().mockRejectedValue(conflict)
+  }
+  await runBountiesOnce({ models, sendBountyPayments: send, getHeight: async () => 1000 })
+  expect(send).toHaveBeenCalledWith(queued, { models })
+})
+
 test('SENT payouts with a deferred fee are offered to the signer for fee settlement', async () => {
   const authorId = await createUser()
   const winnerId = await createUser()
