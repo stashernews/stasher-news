@@ -1001,6 +1001,35 @@ test('a DETECTED ObservedBounty becomes CONFIRMED at 10 confirmations AND runs d
   expect(await prisma.feeObservation.count({ where: { postId, feeType: 'BOUNTY_FEE' } })).toBe(0)
 })
 
+test('a DETECTED bounty waits for its latest counted receipt height even when ObservedBounty.height is stale', async () => {
+  const authorId = await createUser(); created.users.push(authorId)
+  const postId = await createBountyRoot(authorId, 'bounty-stale-height-topup', 1_000_000_000_000n)
+  const account = await seedAccount()
+  const config = await prisma.platformFeeConfig.findUnique({ where: { id: 1 } })
+  const feePiconeros = bountyFeePiconeros(1_000_000_000_000n, config)
+  const bounty = await seedBounty({ postId, piconeros: 1_000_000_000_000n + feePiconeros, height: 700, recipientAccountId: account.id })
+  await prisma.observedBountyReceipt.create({
+    data: { bountyId: bounty.id, txHash: 'stale1-' + bounty.id, piconeros: 600_000_000_000n, height: 700 }
+  })
+  await prisma.observedBountyReceipt.create({
+    data: { bountyId: bounty.id, txHash: 'stale2-' + bounty.id, piconeros: 400_000_000_000n + feePiconeros, height: 708 }
+  })
+
+  await runConfirmFinalizerOnce({ models: prisma, daemonClient: mockClient(709), lwsClient: emptyLws() })
+  const held = await prisma.observedBounty.findUnique({ where: { id: bounty.id } })
+  expect(held.state).toBe('DETECTED')
+  expect(held.height).toBe(708)
+  expect(held.confirmations).toBe(2)
+  expect((await prisma.item.findUnique({ where: { id: postId } })).bountyStatus).toBe('PENDING_FUNDING')
+
+  await runConfirmFinalizerOnce({ models: prisma, daemonClient: mockClient(717), lwsClient: emptyLws() })
+  const confirmed = await prisma.observedBounty.findUnique({ where: { id: bounty.id } })
+  expect(confirmed.state).toBe('CONFIRMED')
+  expect(confirmed.height).toBe(708)
+  expect(confirmed.confirmations).toBe(10)
+  expect((await prisma.item.findUnique({ where: { id: postId } })).bountyStatus).toBe('FUNDED')
+})
+
 test('a DETECTED ObservedBounty stays DETECTED below 10 confirmations', async () => {
   const authorId = await createUser(); created.users.push(authorId)
   const postId = await createBountyRoot(authorId, 'bounty-not-yet', 5_000_000_000n)

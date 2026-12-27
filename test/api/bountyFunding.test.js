@@ -691,6 +691,54 @@ test('receipts accumulate: a top-up crosses the quote and funds with the cumulat
   expect(await prisma.feeObservation.count({ where: { postId: item.id, feeType: 'BOUNTY_FEE' } })).toBe(0)
 })
 
+test('driveBountyFunding holds DETECTED until the latest counted receipt reaches maturity and preserves advance-only height and txHash', async () => {
+  await ensureFeeConfig()
+  const userId = await createUser()
+  const item = await createPost(userId)
+  await seedEscrow()
+  await seedPayer(userId)
+
+  const out = await initiateBountyFundingCore({ postId: item.id, models: prisma, monero: makeMockLws(), me: { id: userId } })
+  const bounty = await prisma.observedBounty.findFirst({ where: { paymentId: out.paymentId } })
+  created.bounties.push(bounty.id)
+
+  const tx1 = 'd1'.repeat(32)
+  const tx2 = 'd2'.repeat(32)
+  await prisma.$transaction(async (tx) => {
+    await recordBountyReceipt(tx, bounty, { txHash: tx1, piconeros: 600_000_000_000n, height: 100 })
+    await recordBountyReceipt(tx, bounty, { txHash: tx2, piconeros: 410_000_000_000n, height: 108 })
+  })
+  await prisma.observedBounty.update({
+    where: { id: bounty.id },
+    data: { state: 'DETECTED', txHash: tx2, height: 108 }
+  })
+  await prisma.bountyPidMap.update({ where: { paymentId: out.paymentId }, data: { consumedAt: new Date() } })
+
+  let fundedEarly
+  await prisma.$transaction(async (tx) => {
+    fundedEarly = await driveBountyFunding(tx, bounty, { txHash: tx1, height: 100, confirmations: 10, chainHeight: 109 })
+  })
+  expect(fundedEarly).toBe(false)
+  const held = await prisma.observedBounty.findUnique({ where: { id: bounty.id } })
+  expect(held.state).toBe('DETECTED')
+  expect(held.height).toBe(108)
+  expect(held.confirmations).toBe(2)
+  expect(held.txHash).toBe(tx2)
+  expect((await prisma.item.findUnique({ where: { id: item.id } })).bountyStatus).toBe('PENDING_FUNDING')
+
+  let fundedMature
+  await prisma.$transaction(async (tx) => {
+    fundedMature = await driveBountyFunding(tx, bounty, { txHash: tx1, height: 100, confirmations: 18, chainHeight: 117 })
+  })
+  expect(fundedMature).toBe(true)
+  const confirmed = await prisma.observedBounty.findUnique({ where: { id: bounty.id } })
+  expect(confirmed.state).toBe('CONFIRMED')
+  expect(confirmed.height).toBe(108)
+  expect(confirmed.confirmations).toBe(10)
+  expect(confirmed.txHash).toBe(tx2)
+  expect((await prisma.item.findUnique({ where: { id: item.id } })).bountyStatus).toBe('FUNDED')
+})
+
 // --- zero-conf count-eligibility ---
 //
 // A receipt recorded from a daemon-level (0-conf) verdict is provisional: the

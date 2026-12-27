@@ -751,7 +751,7 @@ export async function handleWebhook (req, res, models = prisma, monero = lwsClie
         // provisional daemon-level claim is display-only (driveBountyFunding
         // re-computes the same gate inside).
         if (receipt.counted != null && receipt.counted >= expected) {
-          funded = await driveBountyFunding(tx, bounty, { txHash: verifiedHash, height: verifiedHeight, confirmations: derivedConfirmations })
+          funded = await driveBountyFunding(tx, bounty, { txHash: verifiedHash, height: verifiedHeight, confirmations: derivedConfirmations, chainHeight: verdict.chainHeight })
         } else {
           // short or still-provisional: keep DETECTED (top-up-able), just
           // advance confirmations to the chain-derived count

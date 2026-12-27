@@ -197,7 +197,9 @@ function mockModels (overrides = {}) {
         findUnique: overrides.txBountyFindUnique || jest.fn(async ({ where }) => {
           const first = overrides.observedBounty?.findFirst?.mock?.results?.[0]?.value
           const row = await first
-          return row ? { state: row.state, postId: row.postId } : { state: 'DETECTED', postId: where?.id }
+          return row
+            ? { state: row.state, postId: row.postId, height: row.height ?? null, txHash: row.txHash ?? null }
+            : { state: 'DETECTED', postId: where?.id, height: null, txHash: null }
         }),
         update: overrides.txBountyUpdate || jest.fn().mockResolvedValue({}),
         updateMany: overrides.txBountyUpdateMany || (overrides.txBountyUpdate
@@ -1375,6 +1377,35 @@ test('bounty branch: an unscannable escrow account keeps the callback-confirmati
     data: expect.objectContaining({ state: 'CONFIRMED', confirmations: 10 })
   }))
   expect(txItemUpdate).toHaveBeenCalled()
+})
+
+test('bounty branch: an earlier mature receipt callback holds DETECTED while a newer counted top-up receipt is immature', async () => {
+  const bounty = { id: 24, postId: 10, state: 'DETECTED', paymentId: 'bntopup', txHash: 'tx2', height: 108, webhookEventId: 'evt-topup', recipientAccount: scannableAccount() }
+  const txBountyUpdate = jest.fn().mockResolvedValue({ count: 1 })
+  const txItemUpdate = jest.fn().mockResolvedValue({ count: 1 })
+  const models = mockModels({
+    observedBounty: { findFirst: jest.fn().mockResolvedValue(bounty) },
+    txReceiptAggregate: jest.fn().mockResolvedValue({ _sum: { piconeros: 110_000_000_000n }, _max: { height: 108 } }),
+    txBountyUpdateMany: txBountyUpdate,
+    txItemUpdate
+  })
+  const monero = mockMonero({
+    getAddressTxs: jest.fn().mockResolvedValue({
+      transactions: [{ id: 1, hash: 'tx1', payment_id: 'bntopup', piconeros: 60_000_000_000n, height: 100, spent_outputs: [] }],
+      blockchain_height: 109
+    })
+  })
+  const res = mockRes()
+  await handleWebhook({
+    body: { payment_id: 'bntopup', event: 'tx-confirmation', confirmations: 10, tx_info: { tx_hash: 'tx1', block: 100, amount: 60000000000 } }
+  }, res, models, monero)
+  expect(res.status).toHaveBeenCalledWith(200)
+  expect(txBountyUpdate).toHaveBeenCalledWith({
+    where: { id: 24, state: 'DETECTED' },
+    data: { confirmations: 2 }
+  })
+  expect(txItemUpdate).not.toHaveBeenCalled()
+  expect(monero.deleteWebhook).not.toHaveBeenCalled()
 })
 
 test('bounty credit (sub-conf receipt) rejects a daemon-level verdict through the allowProvisional gate: no receipt, no row write', async () => {

@@ -398,7 +398,7 @@ export async function runConfirmFinalizerOnce ({ models, daemonClient: client = 
       // (daemon-level, amount-unverified) stays DETECTED until an lws sight
       // claims their height via the atomic CAS.
       await driveBountyFunding(tx, bounty, {
-        txHash: bounty.txHash, height: bounty.height, confirmations
+        txHash: bounty.txHash, height: bounty.height, confirmations, chainHeight
       })
     }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable })
   }

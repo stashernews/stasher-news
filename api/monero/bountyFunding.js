@@ -1,5 +1,6 @@
 import { bountyFeePiconeros } from './bounties'
 import { alert } from '@/lib/alert'
+import { REQUIRED_CONFIRMATIONS } from '@/lib/constants'
 
 // Bounty funding CONFIRMED path. Shared by the lws webhook receiver
 // (pages/api/monero/webhook.js) and the confirmFinalizer backstop
@@ -111,13 +112,13 @@ export async function recordBountyReceipt (tx, bounty, { txHash, piconeros, heig
 // fee term on the Item (bountyFeePiconeros) for dispositions to settle, so the
 // escrow zeroes exactly. Funding books no hot-wallet cash: the coins are still
 // in escrow, so no FeeObservation receipt is created here.
-export async function driveBountyFunding (tx, bounty, { txHash, height, confirmations }) {
+export async function driveBountyFunding (tx, bounty, { txHash, height, confirmations, chainHeight }) {
   // Serialize funding against concurrent webhook/finalizer calls and the
   // underpaid abandonment sweep before reading state or Item.bountyPiconeros.
   await tx.$queryRaw`SELECT id FROM "ObservedBounty" WHERE id = ${bounty.id} FOR UPDATE`
   const fresh = await tx.observedBounty.findUnique({
     where: { id: bounty.id },
-    select: { state: true, postId: true }
+    select: { state: true, postId: true, height: true, txHash: true }
   })
   if (!fresh || fresh.state !== 'DETECTED') return false
   const config = await tx.platformFeeConfig.findUnique({ where: { id: 1 } })
@@ -130,6 +131,7 @@ export async function driveBountyFunding (tx, bounty, { txHash, height, confirma
   const expected = item.bountyPiconeros + feePiconeros
   const agg = await tx.observedBountyReceipt.aggregate({
     _sum: { piconeros: true },
+    _max: { height: true },
     where: { bountyId: bounty.id, height: { not: null } }
   })
   const counted = agg._sum.piconeros ?? 0n
@@ -141,9 +143,28 @@ export async function driveBountyFunding (tx, bounty, { txHash, height, confirma
       { dedupeKey: `bounty-underfunded-${fresh.postId}-${new Date().toISOString().slice(0, 10)}` })
     return false
   }
-  const data = { state: 'CONFIRMED', confirmations, confirmedAt: new Date() }
-  if (height != null) data.height = height
-  if (txHash) data.txHash = txHash
+  const anchorHeights = [fresh.height, agg._max?.height, height].filter(h => h != null)
+  const anchorHeight = anchorHeights.length ? Math.max(...anchorHeights) : null
+  let effectiveConfirmations = confirmations
+  if (chainHeight != null) {
+    effectiveConfirmations = anchorHeight != null ? chainHeight - anchorHeight + 1 : 0
+    if (effectiveConfirmations < REQUIRED_CONFIRMATIONS) {
+      const holdData = { confirmations: Math.max(0, effectiveConfirmations) }
+      if (anchorHeight != null && (fresh.height == null || anchorHeight > fresh.height)) {
+        holdData.height = anchorHeight
+      }
+      await tx.observedBounty.updateMany({
+        where: { id: bounty.id, state: 'DETECTED' },
+        data: holdData
+      })
+      return false
+    }
+  }
+  const data = { state: 'CONFIRMED', confirmations: effectiveConfirmations, confirmedAt: new Date() }
+  if (anchorHeight != null) data.height = anchorHeight
+  if (txHash && (!fresh.txHash || height == null || anchorHeight == null || height >= anchorHeight)) {
+    data.txHash = txHash
+  }
   const claimed = await tx.observedBounty.updateMany({
     where: { id: bounty.id, state: 'DETECTED' },
     data
