@@ -137,11 +137,13 @@ function feeEvidence (overrides = {}) {
 
 function feeCase (evidence) {
   const pi = payIn({ moneroPaymentId: ISSUED_PID, payInState: 'PAID', moneroUri: 'monero:ADDR?tx_amount=0.001' })
+  const l = leg({ paymentId: ISSUED_PID })
   const acc = account({ viewKey: encryptViewKey(TEST_VIEW_KEY), subaddresses: [] })
   return {
     pi,
+    leg: l,
     acc,
-    models: makeModels({ maps: [leg({ paymentId: ISSUED_PID })], payIns: [pi], accounts: [acc] }),
+    models: makeModels({ maps: [l], payIns: [pi], accounts: [acc] }),
     monero: { getAddressTxs: jest.fn(async () => ({ transactions: evidence.map(e => e.row) })) },
     // monerod answers each requested hash at most once — never duplicate the
     // same record when an lws scan repeats a row (the reader refuses
@@ -185,6 +187,7 @@ test('replays an lws-observed receipt for an active owner leg (missed webhook) w
   // pass, never fabricated here.
   expect(applySubFeeReceipt).toHaveBeenCalledTimes(1)
   expect(applySubFeeReceipt).toHaveBeenCalledWith(models, {
+    feeMap: l,
     feePayIn: pi,
     paymentId: 'a1b2c3d4e5f6a7b8',
     txHash: 'deadbeef',
@@ -422,6 +425,7 @@ test('recovers a mined owner fee under the issued PID, not the served PID', asyn
   const out = await runReconcileOwnerFeeLegsOnce({ models: fx.models, monero: fx.monero, daemonClient: fx.daemon })
   expect(fx.daemon.getTransactions).toHaveBeenCalledWith([evidence.row.hash])
   expect(applySubFeeReceipt).toHaveBeenCalledWith(fx.models, {
+    feeMap: fx.leg,
     feePayIn: fx.pi,
     paymentId: ISSUED_PID,
     txHash: evidence.row.hash,
