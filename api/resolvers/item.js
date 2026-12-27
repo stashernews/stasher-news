@@ -1080,6 +1080,11 @@ export default {
     },
     upsertLink: async (parent, { id, ...item }, ctx) => {
       const { me, models } = ctx
+      if (item.url) {
+        const withProtocol = ensureProtocol(item.url)
+        const canonicalUrl = canonicalizeItemUrl(withProtocol)
+        if (canonicalUrl !== withProtocol) item.url = canonicalUrl
+      }
       // quotes are stored in one url form, whichever link was pasted
       const quotedId = parseQuoteUrl(ensureProtocol(item.url))
       let keepLegacyUrl = false
@@ -1233,6 +1238,11 @@ export default {
       }
 
       item.location = item.location?.toLowerCase() === 'remote' ? undefined : item.location
+      if (item.url && !string().email().isValidSync(item.url)) {
+        const withProtocol = ensureProtocol(item.url)
+        const canonicalUrl = canonicalizeItemUrl(withProtocol)
+        if (canonicalUrl !== withProtocol) item.url = canonicalUrl
+      }
       await validateSchema(jobSchema, item, { models })
       if (item.logo !== undefined) {
         // null clears the logo (no validation lookup); only a non-null id is

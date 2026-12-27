@@ -101,6 +101,24 @@ describe('upsertLink quotes', () => {
       { id: '9', subNames: ['tech'], title: 't', url: 'https://stasher.news/items/5' }, c))
       .rejects.toThrow(NOT_QUOTABLE)
   })
+
+  test('validates single- and double-wrapped imgproxy quote urls against quote rules', async () => {
+    const previousImgproxy = process.env.NEXT_PUBLIC_IMGPROXY_URL
+    process.env.NEXT_PUBLIC_IMGPROXY_URL = 'https://imgproxy.example'
+    const wrap = (src) => `https://imgproxy.example/sig/plain/${Buffer.from(src, 'utf8').toString('base64url')}`
+    try {
+      const target = 'https://stasher.news/items/8'
+      for (const url of [wrap(target), wrap(wrap(target))]) {
+        const c = ctx({ quotedRows: [{ id: 8, deletedAt: new Date() }] })
+        await expect(resolvers.Mutation.upsertLink(null,
+          { subNames: ['tech'], title: 't', url }, c))
+          .rejects.toThrow(NOT_QUOTABLE)
+      }
+    } finally {
+      if (previousImgproxy == null) delete process.env.NEXT_PUBLIC_IMGPROXY_URL
+      else process.env.NEXT_PUBLIC_IMGPROXY_URL = previousImgproxy
+    }
+  })
 })
 
 test('a noncanonical legacy link does not render a quote card', async () => {

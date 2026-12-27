@@ -10,8 +10,7 @@ import {
   $createRangeSelection,
   $setSelection,
   COMMAND_PRIORITY_CRITICAL,
-  COMMAND_PRIORITY_HIGH,
-  $nodesOfType
+  COMMAND_PRIORITY_HIGH
 } from 'lexical'
 import { mergeRegister } from '@lexical/utils'
 import { useLexicalComposerContext } from '@lexical/react/LexicalComposerContext'
@@ -21,13 +20,14 @@ import { useFeeButton } from '@/components/fee-button'
 import { FileUpload } from '@/components/file-upload'
 import useDebounceCallback from '@/components/use-debounce-callback'
 import { piconerosToSats, piconerosToMXmr } from '@/lib/format'
-import { AWS_S3_URL_REGEXP } from '@/lib/constants'
+import { useFormikContext } from 'formik'
+import { uploadQuoteIds } from '@/lib/url'
 import { getDragSelection } from '@/lib/lexical/utils/dom'
 import styles from '@/lib/lexical/theme/editor.module.css'
-import { $insertTextAtSelection } from '@/lib/lexical/utils'
+import { $getMarkdown, $insertTextAtSelection } from '@/lib/lexical/utils'
 import { isMarkdownMode } from '@/lib/lexical/commands/utils'
 import { SN_UPLOAD_FILES_COMMAND } from '@/lib/lexical/commands/upload'
-import { $createMediaNode, MediaNode } from '@/lib/lexical/nodes/content/media'
+import { $createMediaNode } from '@/lib/lexical/nodes/content/media'
 import { isAbortError } from '@/lib/error'
 
 // submit disabled reason for upload
@@ -272,6 +272,7 @@ export default function FileUploadPlugin ({ editorRef }) {
  */
 function useLexicalUploadFees (editor) {
   const { merge } = useFeeButton()
+  const url = useFormikContext()?.values?.url
 
   const [updateUploadFees] = useLazyQuery(UPLOAD_FEES_QUERY, {
     fetchPolicy: 'no-cache'
@@ -292,25 +293,13 @@ function useLexicalUploadFees (editor) {
     })
   }, [merge])
 
-  // extracts S3 keys from text and updates upload fees
+  // Quote the union of editor media and the link field in one request.
   const $refreshUploadFees = useCallback(() => {
-    const isMarkdown = isMarkdownMode(editor)
-    if (isMarkdown) {
-      const text = $getRoot().getTextContent() || ''
-      const s3Keys = [...text.matchAll(AWS_S3_URL_REGEXP)].map(m => Number(m[1]))
-      updateUploadFees({ variables: { s3Keys } })
-        .then(handleUploadFeesData)
-        .catch(err => !isAbortError(err) && console.error(err))
-    } else {
-      const mediaNodes = $nodesOfType(MediaNode)
-      const s3Keys = mediaNodes
-        .flatMap(node => [...node.getSrc().matchAll(AWS_S3_URL_REGEXP)])
-        .map(m => Number(m[1]))
-      updateUploadFees({ variables: { s3Keys } })
-        .then(handleUploadFeesData)
-        .catch(err => !isAbortError(err) && console.error(err))
-    }
-  }, [updateUploadFees, handleUploadFeesData])
+    const s3Keys = uploadQuoteIds($getMarkdown(editor), url)
+    updateUploadFees({ variables: { s3Keys } })
+      .then(handleUploadFeesData)
+      .catch(err => !isAbortError(err) && console.error(err))
+  }, [editor, url, updateUploadFees, handleUploadFeesData])
 
   // debounced version for update listener
   const refreshUploadFeesDebounced = useDebounceCallback(() => {
@@ -318,6 +307,10 @@ function useLexicalUploadFees (editor) {
       $refreshUploadFees()
     })
   }, 1000, [$refreshUploadFees])
+
+  useEffect(() => {
+    if (url !== undefined) refreshUploadFeesDebounced()
+  }, [url, refreshUploadFeesDebounced])
 
   // update upload fees when the editor state changes
   useEffect(() => {

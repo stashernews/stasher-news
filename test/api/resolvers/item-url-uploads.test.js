@@ -23,6 +23,13 @@ beforeEach(() => {
   pay.mockClear()
 })
 
+test('upload estimates include a wrapped link once alongside editor media', () => {
+  const { uploadQuoteIds } = require('../../../lib/url')
+  const link = signedProxyUrl(`${MEDIA_BASE}/22`)
+  expect(uploadQuoteIds('', link)).toEqual([22])
+  expect(uploadQuoteIds(`[file](${MEDIA_BASE}/11) ![](${MEDIA_BASE}/22)`, link)).toEqual([11, 22])
+})
+
 test('createItem and updateItem canonicalize imgproxy urls and extract uploadIds from both text and url', async () => {
   const textUpload = `${MEDIA_BASE}/11`
   const urlUpload = `${MEDIA_BASE}/22`
@@ -172,6 +179,12 @@ test('canonicalizeItemUrl only decodes anchored http(s) proxy urls and strips tr
   const uploadRes = await createItem(null, { title: 't', url: wrappedUpload }, { me, models, headers: {} })
   expect(uploadRes.url).toBe(urlUpload)
   expect(uploadRes.uploadIds).toEqual([44])
+
+  // Nested proxy URLs unwrap to the inner upload URL in one pass.
+  const doubleWrappedUpload = signedProxyUrl(wrappedUpload)
+  const doubleRes = await createItem(null, { title: 't', url: doubleWrappedUpload }, { me, models, headers: {} })
+  expect(doubleRes.url).toBe(urlUpload)
+  expect(doubleRes.uploadIds).toEqual([44])
 
   const tracked = signedProxyUrl('https://youtu.be/dQw4w9WgXcQ?si=abc')
   const trackedRes = await createItem(null, { title: 't', url: tracked }, { me, models, headers: {} })
