@@ -27,7 +27,7 @@ beforeEach(() => {
   jest.clearAllMocks()
 })
 
-const INVALID_IDS = ['abc', '0', '-1', '1\r\nX-Injected: 1', '2147483648', '1.5', '', ['1', '2']]
+const INVALID_IDS = ['abc', '0', '-1', '1\r\n2', '2147483648', '1.5', '', ['1', '2']]
 
 test.each(INVALID_IDS)('both OTS endpoints return 404 for invalid id %j without querying', async (id) => {
   const res1 = mockRes()
@@ -74,12 +74,20 @@ test('missing, invisible, and deleted items return 404 cleanly without writing h
 
   // Missing otsFile on proof endpoint
   query.mockResolvedValue({ data: { item: { id: 42, otsHash: 'abc', deletedAt: null } } })
-  models.item.findUnique.mockResolvedValue({ otsFile: null })
+  models.item.findUnique.mockResolvedValue({ otsFile: null, deletedAt: null })
   const proofRes = mockRes()
   await proofHandler({ query: { id: '42' } }, proofRes)
   expect(proofRes.status).toHaveBeenCalledWith(404)
   expect(proofRes.setHeader).not.toHaveBeenCalled()
   expect(proofRes.write).not.toHaveBeenCalled()
+
+  // Item deleted between visibility query and otsFile load
+  models.item.findUnique.mockResolvedValue({ otsFile: Buffer.from('proof'), deletedAt: new Date() })
+  const deletedRes = mockRes()
+  await proofHandler({ query: { id: '42' } }, deletedRes)
+  expect(deletedRes.status).toHaveBeenCalledWith(404)
+  expect(deletedRes.setHeader).not.toHaveBeenCalled()
+  expect(deletedRes.write).not.toHaveBeenCalled()
 })
 
 test('visible stamped items return 200 with sanitized Content-Disposition headers', async () => {

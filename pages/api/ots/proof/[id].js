@@ -21,8 +21,8 @@ export default async function handler (req, res) {
     return res.status(404).end()
   }
 
-  const item = await models.item.findUnique({ where: { id: itemId }, select: { otsFile: true } })
-  if (!item?.otsFile) {
+  const item = await models.item.findUnique({ where: { id: itemId }, select: { otsFile: true, deletedAt: true } })
+  if (!item?.otsFile || item.deletedAt) {
     return res.status(404).end()
   }
 
