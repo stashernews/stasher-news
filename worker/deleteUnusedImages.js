@@ -37,12 +37,17 @@ export async function deleteUnusedImages ({ models, boss }) {
         FROM "ItemUpload"
         JOIN "Item" ON "Item".id = "ItemUpload"."itemId"
         WHERE "ItemUpload"."uploadId" = "Upload".id AND "Item"."deletedAt" IS NULL)
-      AND NOT EXISTS (
-        SELECT 1 FROM "Item"
-        WHERE "Item"."deletedAt" IS NULL
-          AND "Item".url IS NOT NULL
-          AND ("Item".url ~ ('/uploads/' || "Upload".id || '([^0-9]|$)')
-            OR "Item".url ~ (${MEDIA_URL_REGEX_PREFIX} || '/' || "Upload".id || '([^0-9]|$)')))
+      AND NOT (
+        ("Upload"."paid" = true
+          OR ("Upload".size <= ${UPLOAD_FREE_BYTES_MAX}::INTEGER
+            AND "Upload"."userId" <> ${USER_ID.anon}::INTEGER))
+        AND EXISTS (
+          SELECT 1 FROM "Item"
+          WHERE "Item"."deletedAt" IS NULL
+            AND COALESCE("Item"."feeStatus", 'FEE_NOT_REQUIRED') <> 'PENDING_FEE'
+            AND "Item".url IS NOT NULL
+            AND ("Item".url ~ ('/uploads/' || "Upload".id || '([^0-9]|$)')
+              OR "Item".url ~ (${MEDIA_URL_REGEX_PREFIX} || '/' || "Upload".id || '([^0-9]|$)'))))
       -- an addendum pins its reused media only when no upload fee is
       -- outstanding: paid uploads, and free-tier uploads (≤ UPLOAD_FREE_BYTES_MAX
       -- from a registered user — anonymous uploads always owe a fee). Unlike
@@ -88,17 +93,12 @@ export async function deleteUnusedImages ({ models, boss }) {
           JOIN "PayIn" ON "PayIn"."id" = "UploadPayIn"."payInId"
           JOIN "PendingItemUpdate" ON "PendingItemUpdate"."payInId" = COALESCE("PayIn"."benefactorId", "PayIn"."id")
           WHERE "UploadPayIn"."uploadId" = "Upload"."id"))
-      -- a job logo waiting in a deferred edit's stored arguments
-      -- (PendingItemUpdate.args ->> 'uploadId') is attached nowhere until the
-      -- edit applies: the item still carries its old logo, so no pin above
-      -- covers the upload, and reaping it at 24h would strip the paid edit of
-      -- its logo when the fee lands. The stored id is compared as text with
-      -- the upload id, never cast: a malformed, zero-padded or oversized value
-      -- simply matches nothing, so it can never fail the sweep. The exemption
-      -- lapses by itself when the pending edit is purged.
+      -- A pending edit needs its logo and all referenced attachments,
+      -- including shared files that aren't part of the payment.
       AND NOT EXISTS (
         SELECT 1 FROM "PendingItemUpdate"
-        WHERE ("PendingItemUpdate"."args"->>'uploadId') = "Upload"."id"::text)
+        WHERE ("PendingItemUpdate"."args"->>'uploadId') = "Upload"."id"::text
+           OR ("PendingItemUpdate"."args"->'uploadIds') @> to_jsonb("Upload"."id"))
       AND created_at < date_trunc('hour', now() - interval '24 hours')`
 
   const s3Keys = unpaidImages.map(({ id }) => id)

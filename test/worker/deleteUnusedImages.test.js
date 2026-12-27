@@ -20,7 +20,7 @@
 // test/worker/rewardsWalletObserver.fee.test.js.
 
 import { PrismaClient } from '@prisma/client'
-import { USER_ID, BOSS_RETRY, PUBLIC_MEDIA_URL } from '@/lib/constants'
+import { USER_ID, BOSS_RETRY, PUBLIC_MEDIA_URL, UPLOAD_FREE_BYTES_MAX } from '@/lib/constants'
 import { deleteObjects } from '../../api/s3'
 import { deleteUnusedImages, mediaUrlRegexPrefix } from '@/worker/deleteUnusedImages'
 
@@ -287,6 +287,7 @@ test('an old unpaid fee-due upload linked to a live deferred edit is not swept, 
 
   const pinned = await seedUpload({ userId, ageMs: 8 * DAY_MS, size: 11 * 1024 * 1024 })
   const directPinned = await seedUpload({ userId, ageMs: 8 * DAY_MS, size: 11 * 1024 * 1024 })
+  const shared = await seedUpload({ userId: await createUser(), ageMs: 8 * DAY_MS, size: 11 * 1024 * 1024 })
   const paidWithPayIn = await seedUpload({ userId, ageMs: 8 * DAY_MS, size: 11 * 1024 * 1024, paid: true })
   const unpinned = await seedUpload({ userId, ageMs: 8 * DAY_MS, size: 11 * 1024 * 1024 })
   const noPendingEdit = await seedUpload({ userId, ageMs: 8 * DAY_MS, size: 11 * 1024 * 1024 })
@@ -317,7 +318,7 @@ test('an old unpaid fee-due upload linked to a live deferred edit is not swept, 
       itemId: item.id,
       payInId: feePayIn.id,
       oldText: null,
-      args: { id: String(item.id), text: 'deferred', uploadIds: [pinned.id] }
+      args: { id: String(item.id), text: 'deferred', uploadIds: [pinned.id, shared.id] }
     }
   })
 
@@ -368,6 +369,10 @@ test('an old unpaid fee-due upload linked to a live deferred edit is not swept, 
     select: { id: true }
   })
   expect(remaining.map(({ id }) => id).sort()).toEqual([pinned.id, directPinned.id].sort())
+  expect(await prisma.upload.findUnique({ where: { id: shared.id } })).toMatchObject({ paid: false })
+  await prisma.pendingItemUpdate.delete({ where: { payInId: feePayIn.id } })
+  await deleteUnusedImages({ models: prisma, boss })
+  expect(await prisma.upload.findUnique({ where: { id: shared.id } })).toBeNull()
 })
 
 // A job logo rides along in a deferred edit's stored arguments (args.uploadId)
@@ -469,6 +474,34 @@ test('an old upload referenced only from a live Item.url survives the sweep, whi
     select: { id: true }
   })
   expect(remaining.map(({ id }) => id).sort()).toEqual([pathUrl.id, publicUrl.id].sort())
+})
+
+test('Item.url only pins paid or registered free-tier uploads on published items', async () => {
+  const userId = await createUser()
+  const paidLarge = await seedUpload({ userId, ageMs: 8 * DAY_MS, paid: true, size: UPLOAD_FREE_BYTES_MAX + 1 })
+  const unpaidLarge = await seedUpload({ userId, ageMs: 8 * DAY_MS, paid: false, size: UPLOAD_FREE_BYTES_MAX + 1 })
+  const anonUnpaid = await seedUpload({ userId: USER_ID.anon, ageMs: 8 * DAY_MS, paid: false, size: 1024 })
+  const pendingFeeFree = await seedUpload({ userId, ageMs: 8 * DAY_MS, paid: false, size: 1024 })
+
+  const paidItem = await createItem(userId)
+  await prisma.item.update({ where: { id: paidItem.id }, data: { url: `https://stasher.news/uploads/${paidLarge.id}` } })
+  const unpaidItem = await createItem(userId)
+  await prisma.item.update({ where: { id: unpaidItem.id }, data: { url: `https://example.invalid/uploads/${unpaidLarge.id}` } })
+  const anonItem = await createItem(userId)
+  await prisma.item.update({ where: { id: anonItem.id }, data: { url: `https://example.invalid/uploads/${anonUnpaid.id}` } })
+  const pendingItem = await createItem(userId)
+  await prisma.item.update({
+    where: { id: pendingItem.id },
+    data: { url: `${PUBLIC_MEDIA_URL}/${pendingFeeFree.id}`, feeStatus: 'PENDING_FEE' }
+  })
+
+  await deleteUnusedImages({ models: prisma, boss: { send: jest.fn() } })
+
+  const remaining = await prisma.upload.findMany({
+    where: { id: { in: [paidLarge.id, unpaidLarge.id, anonUnpaid.id, pendingFeeFree.id] } },
+    select: { id: true }
+  })
+  expect(remaining.map(({ id }) => id)).toEqual([paidLarge.id])
 })
 
 test('a failing deleteObjects rejects the run — no DB deletion, no requeue — so pg-boss retries and alerts instead of reporting completed', async () => {
