@@ -52,7 +52,7 @@ See the [section about turfs](#turfs) for details.
 
 ### Do I need Monero to use Stasher News?
 
-No. You don't need Monero to get started. Browsing is free, and posting fees deter spam and fund curator rewards. Every stasher gets 1 free post per month and 1 free reply per week, with the weekly reply allowance resetting every Monday at 00:00 UTC. A post beyond the monthly free one costs 1 mXMR and a reply beyond the weekly free one costs 0.6 mXMR; turfs can add a premium on top. Anonymous posts cost 10 mXMR and anonymous comments cost 1.8 mXMR.
+No. You don't need Monero to get started. Browsing is free, and posting fees deter spam and fund curator rewards. Every stasher gets 1 free post per month and 1 free reply per week, with the weekly reply allowance resetting every Monday at 00:00 UTC. A post beyond the monthly free one costs 1 mXMR and a reply beyond the weekly free one costs 0.6 mXMR; turfs can add a premium on top, or take up to 0.3 mXMR off a post and 0.2 mXMR off a reply. Anonymous posts cost 10 mXMR and anonymous comments cost 1.8 mXMR; in a turf with a premium or discount they cost 10× and 3× that turf's fee.
 
 You'll need a Monero wallet to receive tips and rewards, since all payments are delivered peer-to-peer on the Monero network.
 
@@ -82,7 +82,7 @@ To make referring stashers easy, clicking on `...` next to a post or comment and
 
 **5. Turfs**
 
-Founding a turf is the last way to put XMR to work, though it is not a recommended way to earn XMR for new stashers: you need to pay for the turf in advance. Turf founders do earn revenue: 100% of the posting fees and comment fees paid in their turf (the standard fee plus any premium they set) go directly to their registered Monero wallet. Paid boosts and cases where the payer has no wallet attached still pay the platform rewards pool.
+Founding a turf is the last way to put XMR to work, though it is not a recommended way to earn XMR for new stashers: you need to pay for the turf in advance. Turf founders do earn revenue: 100% of the posting fees and comment fees paid in their turf (the standard fee plus or minus any premium or discount they set) go directly to their registered Monero wallet. Paid boosts and cases where the payer has no wallet attached still pay the platform rewards pool.
 
 ---
 
@@ -197,7 +197,7 @@ If you switch from monthly to yearly billing, you pay the yearly fee at the swit
 
 ### Do I earn XMR from turfs?
 
-Yes. As a turf founder, you receive 100% of the posting fees and comment fees paid in your turf, the standard fee plus any premium you set, paid directly to your registered Monero wallet. This applies when the payment is to your turf and you have a wallet attached, including the fee when someone reposts a post into your turf and comment fees on posts created in your turf; paid boosts and cases where the payer has no wallet attached still pay the platform rewards pool, which is distributed weekly to the best curators.
+Yes. As a turf founder, you receive 100% of the posting fees and comment fees paid in your turf, the standard fee plus or minus any premium or discount you set, paid directly to your registered Monero wallet. This applies when the payment is to your turf and you have a wallet attached, including the fee when someone reposts a post into your turf and comment fees on posts created in your turf; paid boosts and cases where the payer has no wallet attached still pay the platform rewards pool, which is distributed weekly to the best curators.
 
 ---
 
@@ -209,9 +209,9 @@ Every post starts in one turf. After it's posted, use the **repost** action in t
 
 ### Why do I sometimes see higher fees?
 
-Fees are the same across all turfs, but they increase by 1.5x for repetitive posts and self-reply comments to prevent spam.
+Repeat posts and qualifying replies cost 1.5 times the previous price when the turf and fees stay the same. The multiplier includes any applicable turf discount or premium. If you owe an upload fee, the site uses its standard posting or reply fee, applies the repeat multiplier, then adds the upload fee separately.
 
-As an example, if it costs 1 mXMR for a stasher to make a post, it will cost 1.5 mXMR if they make a second post within 10 minutes of their first post. If they post a third time within 10 minutes of their first one, it will cost 2.3 mXMR.
+For example, if a turf discount brings the price of a post down to 0.7 mXMR, a second paid post in that turf within 10 minutes costs 1.05 mXMR. A third within the same 10 minutes costs 1.575 mXMR.
 
 This 1.5x fee escalation continues until 10 minutes have elapsed, and will reset to the base fee when the stasher goes 10 minutes or more without posting or replying to themselves in a comment thread.
 

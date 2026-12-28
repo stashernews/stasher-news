@@ -354,7 +354,7 @@ function RevenueNotification ({ n }) {
           you stashed {piconerosToMXmr(BigInt(n.earnedPiconeros))} in turf revenue<small className='text-muted ms-1 fw-normal' suppressHydrationWarning>{timeSince(new Date(n.sortTime))}</small>
         </NoteHeader>
         <div style={{ lineHeight: '140%' }}>
-          As the founder of turf <Link href={`/~${n.subName}`}>~{n.subName}</Link>, you receive 100% of the posting fees and boosts paid in your turf, including your premium.
+          As the founder of turf <Link href={`/~${n.subName}`}>~{n.subName}</Link>, you receive 100% of the posting and reply fees paid in your turf, including any premium or discount you set.
         </div>
       </div>
     </div>

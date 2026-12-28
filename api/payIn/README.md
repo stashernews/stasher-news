@@ -268,9 +268,9 @@ the abandoned comment as deleted.
 attaches uploads over 10MB quotes the fee on its `moneroUri` (benefactor `piconeros`
 stays `0n`), so the payIn is born `PAID`. Instead of applying the edit in `onBegin`,
 `api/payIn/types/itemUpdate.js` stores it in `PendingItemUpdate` (args + the item's
-pre-edit `text`). `rewardsWalletObserver.flipPendingToLive` applies the stored edit in
-the same pass that flips `Upload.paid`; a pending row whose item was deleted or edited
-again while the fee was in flight is dropped (the upload stays paid and is
+pre-edit text, URL and title). `rewardsWalletObserver.flipPendingToLive` applies the stored edit in
+the same pass that credits the payer's quoted uploads. If the item was deleted or a
+field the edit would replace changed while payment was pending, the edit is dropped (the upload stays paid and is
 re-attachable). `abandonFeeItems` purges unobserved pending rows after
 `FEE_ITEM_ABANDON_DAYS` and deletes their payIn, so a never-paid edit leaves the item
 untouched and its unattached upload is reaped by `deleteUnusedImages`.
@@ -279,20 +279,19 @@ untouched and its unattached upload is reaped by `deleteUnusedImages`.
 is submitted. If the target is deleted before the fee is observed, the deferred
 edit can still apply and its quote card shows that the target was deleted.
 
-**ITEM_UPDATE turf-addition fees (R10, 2026-09-21):** an edit that ADDS turfs is
-priced exactly as creation would price them — the escalated platform posting
-floor for every added non-owned turf, with the turf-owner premium riding the
-owner-direct leg when the added set resolves to one walleted owner and no
+**ITEM_UPDATE turf-addition fees:** an edit that adds turfs costs the platform posting
+floor for every added non-owned turf, with the turf-owner premium or discount (a discount is a negative stored
+premium) riding the owner-direct leg when the added set resolves to one
+walleted owner and no
 upload fees are folded in. The charge shares the upload-fee machinery: it rides
 the edit's `moneroUri`, the edit is stored in `PendingItemUpdate` until the
 covering fee is observed, and the deferral gate now covers BOTH fee legs
 (`moneroSubaddressMajor` or `moneroPaymentId`). Additions only — removals and
 owned-turf additions are free. Edits that omit `subNames` are not priced (the
 web client always sends the full list; comments and bios are stripped to
-text-only edits by the resolver and can never change turfs). The escalation
-count is the user's live `item_spam` value, which includes the post being
-edited, so an in-window edit quotes the same `(3/2)^n` a fresh post at that
-moment would — it never undercharges.
+text-only edits by the resolver and can never change turfs). Reposts have no
+repeat multiplier. For new signed-in posts and replies, the multiplier applies
+to the routed item price, including any turf adjustment, before upload fees.
 
 **Counters:** `User.freePostCount` / `freePostResetAt` track the monthly post quota. The
 `incrementFreePostCount` hook (in `api/payIn/lib/freebie.js`) runs in ITEM_CREATE `onPaid`

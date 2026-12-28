@@ -1013,9 +1013,10 @@ model Sub {
   pendingBillingExpiresAt       DateTime?
   pendingBillingPreviousPayInId Int?
 
-  // Turf-owner revenue (2026-08-21 design): owner-set premiums added on top of
-  // the platform fee floor; 100% flows to the owner when a fee is routed
-  // owner-direct, or into the multiplied platform-routed fee otherwise.
+  // Turf-owner revenue (2026-08-21 design): an owner-set adjustment to the
+  // platform fee floor. Positive is a premium, negative a discount (bounded,
+  // and never enough to make the fee free). It rides owner-routed legs, where
+  // 100% flows to the owner; platform-routed fees charge the floor alone.
   // NOTE: no @map — camelCase physical columns. activeSubs (authed) and
   // topSubs return raw `SELECT "Sub".*` rows straight to GraphQL, so the
   // SUB_FIELDS-requested columns must exist camelCase in the DB (same
