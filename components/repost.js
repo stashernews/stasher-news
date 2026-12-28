@@ -14,6 +14,7 @@ import { SSR } from '@/lib/constants'
 import { useSiteSettings } from './site-settings'
 import { itemPostType } from '@/lib/subs'
 import { piconerosToMXmr } from '@/lib/format'
+import { effectivePremiumPiconeros } from '@/lib/turfPremium'
 import { getPayIn, isPostingFeeSubmit } from '@/lib/pay-in'
 import RepostFeeModal from './repost-fee-modal'
 
@@ -34,12 +35,26 @@ export function filterRepostCandidates (candidates, query) {
   return needle ? candidates.filter(sub => sub.name.toLowerCase().includes(needle)) : candidates
 }
 
+// What a repost into `sub` costs this viewer: the platform floor (always
+// charged on a turf addition — the free-post quota waives ITEM_CREATE only,
+// never a repost) plus the turf's owner adjustment — a premium added or a
+// discount taken off — only when the turf's fees actually go to its owner; a
+// discount never takes the fee to zero (mirrors the server charge). An owned
+// turf is free.
+export function quoteTurfAddition (sub, me) {
+  const owned = Number(sub.userId) === Number(me?.id)
+  const floor = BigInt(me?.privates?.postingFeeFloorPiconeros || 0)
+  const premium = sub.feesToOwner ? effectivePremiumPiconeros(sub.postPremiumPiconeros, floor) : 0n
+  return { owned, amount: owned ? 0n : floor + premium }
+}
+
 // RepostModal — the ⋯ menu picker for adding a live post to one more turf.
 // SINGLE-select on purpose: one turf per repost keeps every fee a single clean
 // leg to a single destination (the owner-direct route resolves only for exactly
 // one non-owned turf). Owned turfs are free; other turfs quote the same
-// floor + owner-premium math the server charges. The item's own turfs, muted
-// turfs, and turfs that don't accept the item's post type are excluded.
+// floor + owner adjustment (premium or discount) the server charges, and only
+// when the turf's fees go to its owner. The item's own turfs, muted turfs, and
+// turfs that don't accept the item's post type are excluded.
 export function RepostModal ({ item, onClose }) {
   const { me } = useMe()
   const siteSettings = useSiteSettings()
@@ -60,15 +75,7 @@ export function RepostModal ({ item, onClose }) {
   )
   const filtered = filterRepostCandidates(candidates, query)
 
-  // Mirrors components/fee-button.js: the platform floor (always charged on a
-  // turf addition — the free-post quota waives ITEM_CREATE only, never a repost)
-  // plus the turf's post premium when owner fees are on. An owned turf is free.
-  const quote = sub => {
-    const owned = Number(sub.userId) === Number(me?.id)
-    const floor = BigInt(me?.privates?.postingFeeFloorPiconeros || 0)
-    const premium = me?.privates?.turfOwnerFees ? BigInt(sub.postPremiumPiconeros ?? 0) : 0n
-    return { owned, amount: owned ? 0n : floor + premium }
-  }
+  const quote = sub => quoteTurfAddition(sub, me)
 
   const selectedQuote = selected ? quote(selected) : null
 

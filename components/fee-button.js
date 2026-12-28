@@ -8,6 +8,7 @@ import { useQuery } from '@apollo/client/react'
 import { FAST_POLL_INTERVAL_MS, SSR } from '@/lib/constants'
 import { useSiteSettings } from './site-settings'
 import { piconerosToMXmr } from '@/lib/format'
+import { effectivePremiumPiconeros } from '@/lib/turfPremium'
 import { useMe } from './me'
 import AnonIcon from '@/svgs/spy-fill.svg'
 import { useShowModal } from './modal'
@@ -21,6 +22,33 @@ const FeeButtonContext = createContext()
 // is deliberately never sent, so nothing here can show a countdown).
 function freeReplyNow (me) {
   return !!me?.privates?.freeReplyAvailable
+}
+
+// The turf owner's adjustment to the site-wide fee: a premium adds, a discount
+// subtracts. Its own receipt line keeps the breakdown honest — both _ lines
+// add, and the * escalation/anon lines scale the combined total.
+function turfAdjustmentLines (adjustmentPiconeros) {
+  if (adjustmentPiconeros > 0n) {
+    return {
+      turfPremium: {
+        term: `+ ${piconerosToMXmr(adjustmentPiconeros)}`,
+        label: 'turf owner premium',
+        op: '_',
+        modifier: (cost) => cost + Number(adjustmentPiconeros / 1000n)
+      }
+    }
+  }
+  if (adjustmentPiconeros < 0n) {
+    return {
+      turfDiscount: {
+        term: `\u2212 ${piconerosToMXmr(-adjustmentPiconeros)}`,
+        label: 'turf owner discount',
+        op: '_',
+        modifier: (cost) => cost + Number(adjustmentPiconeros / 1000n)
+      }
+    }
+  }
+  return {}
 }
 
 // amaFree: the viewer hosts an official AMA and this is its post or a reply
@@ -80,7 +108,12 @@ export function postCommentBaseLineItems ({ comment = false, bio = false, me, su
     if (commentFee <= 0n) return { ...anonCharge }
     // the comment fee is FLAT: a replier's cost never scales with how many
     // turfs the root post's author chose to post to (ownerFree above already
-    // waived it when the replier owns every turf in the thread)
+    // waived it when the replier owns every turf in the thread). The owner's
+    // adjustment follows the root's single non-owned turf (its home turf) and
+    // is quoted only when that turf's fees go to its owner.
+    const commentAdjustment = nonOwnedSubs.length === 1 && nonOwnedSubs[0]?.feesToOwner
+      ? effectivePremiumPiconeros(nonOwnedSubs[0].commentPremiumPiconeros, commentFee)
+      : 0n
     return {
       commentFee: {
         term: `+ ${piconerosToMXmr(commentFee)}`,
@@ -88,10 +121,11 @@ export function postCommentBaseLineItems ({ comment = false, bio = false, me, su
         // base line so the itemRepetition multiplier (op '*') scales it
         // server-side too: 0.0006 x 1.5^n (sortHelper runs _ first, then * and /)
         op: '_',
-        modifier: () => Number(commentFee / 1000n),
+        modifier: (cost) => cost + Number(commentFee / 1000n),
         allowFreebies: false,
         isComment: comment
       },
+      ...turfAdjustmentLines(commentAdjustment),
       ...anonCharge
     }
   }
@@ -136,21 +170,19 @@ export function postCommentBaseLineItems ({ comment = false, bio = false, me, su
     }
   }
   const postMultiplier = subs.length === 0 ? 1 : postNonOwned.length
-  // Turf premiums: each non-owned turf contributes its post premium on top of
-  // the floor, mirroring the server fee math (postFeePiconerosForSubs = Σ
-  // floor + premium per non-owned turf). Shown as its OWN receipt line so the
-  // info modal explains why the total exceeds the posting fee. Gated on
-  // me.privates.turfOwnerFees — the client proxy for the TURF_OWNER_FEES gate
-  // — because premiums ride only owner-routed legs: when the feature is off
-  // (or the viewer is anon, with no privates), the fallback charges floor-only
-  // and the receipt must not quote a premium. Free posts return above —
-  // premiums never make a free post cost anything.
-  const ownerFeesOn = !!me?.privates?.turfOwnerFees
-  const premiumTotalPiconeros = ownerFeesOn && subs.length > 0
-    ? postNonOwned.reduce((acc, s) => acc + BigInt(s?.postPremiumPiconeros ?? 0), 0n)
+  // Turf owner adjustment: an adjustment rides only the owner-direct leg,
+  // which needs exactly one non-owned turf whose fees go to its owner —
+  // cross-posts and rewards-pool turfs quote the plain floor, mirroring the
+  // server charge. It is shown as its own receipt line so the breakdown
+  // explains why the total differs from the posting fee. Free posts return
+  // above — an adjustment never makes a free post cost anything. (Posts with
+  // upload fees also take the platform leg, but their fee is unknown until
+  // submit.)
+  const postAdjustmentPiconeros = postNonOwned.length === 1 && postNonOwned[0]?.feesToOwner
+    ? effectivePremiumPiconeros(postNonOwned[0].postPremiumPiconeros, feePiconeros)
     : 0n
   const platformFeePiconeros = feePiconeros * BigInt(postMultiplier)
-  const scaledFeePiconeros = platformFeePiconeros + premiumTotalPiconeros
+  const scaledFeePiconeros = platformFeePiconeros + postAdjustmentPiconeros
   if (scaledFeePiconeros <= 0n) return {}
 
   return {
@@ -158,29 +190,21 @@ export function postCommentBaseLineItems ({ comment = false, bio = false, me, su
       term: `+ ${piconerosToMXmr(platformFeePiconeros)}`,
       label: postMultiplier > 1 ? `posting fee \u00d7 ${postMultiplier} turfs` : 'posting fee',
       // base line so the itemRepetition multiplier (op '*') scales it. The
-      // modifier ADDS to the accumulator (not absolute) because the premium
-      // below is a second _ line — the provider's total reduce is assign-style
-      // (modifier(acc)), so an absolute modifier would overwrite the premium's
-      // contribution instead of summing it.
+      // modifier ADDS to the accumulator (not absolute) because the owner
+      // adjustment below is a second _ line — the provider's total reduce is
+      // assign-style (modifier(acc)), so an absolute modifier would overwrite
+      // the adjustment's contribution instead of summing it.
       op: '_',
       modifier: (cost) => cost + Number(platformFeePiconeros / 1000n),
       allowFreebies: false,
       isComment: false
     },
-    // the turf owner premium is a separate charge (100% goes to the owner) on
-    // top of the platform posting fee — its own base line keeps the receipt
+    // the turf owner adjustment is a separate charge (on a premium, 100% goes
+    // to the owner; on a discount, it comes out of the owner's share) on top
+    // of the platform posting fee — its own base line keeps the receipt
     // breakdown honest; both _ lines add, and the * escalation/anon lines
-    // scale the combined total exactly like the server.
-    ...(premiumTotalPiconeros > 0n
-      ? {
-          turfPremium: {
-            term: `+ ${piconerosToMXmr(premiumTotalPiconeros)}`,
-            label: 'turf owner premium',
-            op: '_',
-            modifier: (cost) => cost + Number(premiumTotalPiconeros / 1000n)
-          }
-        }
-      : {}),
+    // scale the combined total.
+    ...turfAdjustmentLines(postAdjustmentPiconeros),
     ...anonCharge
   }
 }
@@ -265,6 +289,14 @@ function sortHelper (a, b) {
 const DEFAULT_BASE_LINE_ITEMS = {}
 const DEFAULT_USE_REMOTE_LINE_ITEMS = () => null
 
+export function applicableFeeLines (lines) {
+  if (!lines.uploadFees || lines.uploadFees.omit) return lines
+  const result = { ...lines }
+  delete result.turfDiscount
+  delete result.turfPremium
+  return result
+}
+
 export function FeeButtonProvider ({ baseLineItems = DEFAULT_BASE_LINE_ITEMS, useRemoteLineItems = DEFAULT_USE_REMOTE_LINE_ITEMS, children }) {
   const [lineItems, setLineItems] = useState({})
   const [disabledReasons, setDisabledReasons] = useState(() => new Set())
@@ -293,7 +325,7 @@ export function FeeButtonProvider ({ baseLineItems = DEFAULT_BASE_LINE_ITEMS, us
   }, [setLineItems])
 
   const value = useMemo(() => {
-    const lines = { ...baseLineItems, ...lineItems, ...remoteLineItems }
+    const lines = applicableFeeLines({ ...baseLineItems, ...lineItems, ...remoteLineItems })
     const total = Object.values(lines).sort(sortHelper).reduce((acc, { modifier }) => modifier(acc), 0)
 
     // Find base cost line item (could be 'baseCost' or '*-baseCost' for territories)

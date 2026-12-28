@@ -1,5 +1,5 @@
 /* eslint-env jest */
-import { postCommentBaseLineItems as buildBaseLineItems, legacySatsToPiconeros, payableFeeTotal } from '@/components/fee-button'
+import { postCommentBaseLineItems as buildBaseLineItems, legacySatsToPiconeros, payableFeeTotal, applicableFeeLines } from '@/components/fee-button'
 import { piconerosToMXmr } from '@/lib/format'
 
 // Existing assertions exercise the same server-default query fixture.
@@ -18,6 +18,12 @@ jest.mock('../../components/editor', () => ({
 }))
 
 describe('postCommentBaseLineItems — posts', () => {
+  test.each(['turfDiscount', 'turfPremium'])('only free uploads keep %s', key => {
+    const lines = { [key]: {}, postingFee: {}, uploadFees: { omit: false } }
+    expect(applicableFeeLines(lines)).toEqual({ postingFee: {}, uploadFees: lines.uploadFees })
+    lines.uploadFees.omit = true
+    expect(applicableFeeLines(lines)).toHaveProperty(key)
+  })
   test('low-rep authors see a single posting-fee line quoting 1 mXMR', () => {
     const lines = postCommentBaseLineItems({
       me: { privates: { postingFeeRequired: true, postingFeePiconeros: 1000000000 } }
@@ -197,11 +203,11 @@ describe('postCommentBaseLineItems — turf premiums', () => {
   // SUB_FIELDS; dormant deployments hold 0 everywhere (server-zeroed at every
   // write path), so reading the premium directly mirrors the server fee math
   // (postFeePiconerosForSubs = Σ floor + premium per non-owned turf). The
-  // premium LINE is gated on me.privates.turfOwnerFees — the client proxy for
-  // the TURF_OWNER_FEES gate (privates.turfOwnerFees resolves server-side from
-  // the env): premiums ride only owner-routed legs, so the receipt shows them
-  // only while the feature can actually pay owners.
-  const sub = (name, userId, post = 0) => ({ name, userId, postPremiumPiconeros: post })
+  // premium LINE is gated on sub.feesToOwner — the server's own answer to
+  // "will this fee be paid to the turf's owner?" — not on a viewer flag:
+  // premiums ride only owner-routed legs, so the receipt shows them only when
+  // they will actually be charged.
+  const sub = (name, userId, post = 0, feesToOwner = true) => ({ name, userId, postPremiumPiconeros: post, feesToOwner })
   const lowRepMe = { id: 7, privates: { postingFeeRequired: true, postingFeePiconeros: 1000000000, freePostsLeft: 0, turfOwnerFees: true } }
 
   test('a single non-owned premium turf quotes floor + premium', () => {
@@ -218,31 +224,27 @@ describe('postCommentBaseLineItems — turf premiums', () => {
     expect(piconerosToMXmr(BigInt(lines.turfPremium.modifier(0)) * 1000n)).toBe('2 mXMR')
   })
 
-  test('the premium line is hidden when me.privates.turfOwnerFees is off (feature dormant)', () => {
+  test('the premium line is hidden when the turf\'s fees go to the rewards pool', () => {
     const lines = postCommentBaseLineItems({
-      me: { id: 7, privates: { postingFeeRequired: true, postingFeePiconeros: 1000000000, freePostsLeft: 0 } },
-      subs: [sub('Revenue', 860, 2000000000)]
+      me: lowRepMe,
+      subs: [sub('Revenue', 860, 2000000000, false)]
     })
     expect(lines.postingFee.term).toBe('+ 1 mXMR')
     expect(piconerosToMXmr(BigInt(lines.postingFee.modifier(0)) * 1000n)).toBe('1 mXMR')
-    // stored premiums exist but the flag is off: premiums never ride a leg the
-    // platform wallet would collect, so the receipt must not quote one
+    // the platform leg never carries an owner adjustment
     expect(lines).not.toHaveProperty('turfPremium')
   })
 
-  test('a cross-post sums floor + premium per non-owned turf', () => {
+  test('a cross-post quotes floors only: no adjustment rides the platform leg', () => {
     const lines = postCommentBaseLineItems({
       me: lowRepMe,
       subs: [sub('Revenue', 860, 2000000000), sub('plain', 999)]
     })
-    // posting fee: 1 mXMR x 2 = 2 mXMR; premium: 2 mXMR; total 4 mXMR
+    // posting fee: 1 mXMR x 2 = 2 mXMR — two non-owned turfs pay the platform
     expect(lines.postingFee.term).toBe('+ 2 mXMR')
     expect(lines.postingFee.label).toBe('posting fee \u00d7 2 turfs')
-    expect(lines.turfPremium.term).toBe('+ 2 mXMR')
-    const total = [lines.postingFee, lines.turfPremium]
-      .sort((a, b) => (a.op === '_' && b.op !== '_' ? -1 : a.op !== '_' && b.op === '_' ? 1 : 0))
-      .reduce((cost, line) => line.modifier(cost), 0)
-    expect(piconerosToMXmr(BigInt(total) * 1000n)).toBe('4 mXMR')
+    expect(lines).not.toHaveProperty('turfPremium')
+    expect(lines).not.toHaveProperty('turfDiscount')
   })
 
   test('owned turfs stay free even with a premium set', () => {
@@ -282,16 +284,78 @@ describe('postCommentBaseLineItems — turf premiums', () => {
     expect(lines).not.toHaveProperty('turfPremium')
   })
 
-  test('anon posts (no me) hide the premium line and quote the floor x10', () => {
+  test('anonymous posts (no me) quote the adjustment: floor + premium x10', () => {
     const lines = postCommentBaseLineItems({ me: null, subs: [sub('Revenue', 860, 2000000000)] })
-    expect(lines).not.toHaveProperty('turfPremium')
-    const total = [lines.postingFee, lines.anonCharge]
-      .sort((a, b) => (a.op === '_' ? -1 : 1))
-      .reduce((cost, line) => line.modifier(cost), 0)
-    // 1 mXMR x 10 = 10 mXMR (the server may still charge a premium on an
-    // owner-routed anon leg — the receipt cannot know the route, so it
-    // quotes the fallback floor like every other estimate it makes)
-    expect(piconerosToMXmr(BigInt(total) * 1000n)).toBe('10 mXMR')
+    expect(Object.keys(lines).sort()).toEqual(['anonCharge', 'postingFee', 'turfPremium'])
+    const all = Object.values(lines).reduce((cost, line) => line.modifier(cost), 0)
+    // (1 mXMR floor + 2 mXMR premium) x 10 = 30 mXMR
+    expect(piconerosToMXmr(BigInt(all) * 1000n)).toBe('30 mXMR')
+  })
+})
+
+describe('postCommentBaseLineItems — turf discounts and reply adjustments', () => {
+  const sub = (name, userId, post = 0, comment = 0, feesToOwner = true) => ({ name, userId, postPremiumPiconeros: post, commentPremiumPiconeros: comment, feesToOwner })
+  const lowRepMe = { id: 7, privates: { postingFeeRequired: true, postingFeePiconeros: 1000000000, freePostsLeft: 0 } }
+  const replier = { id: 7, privates: { freeCommentsLeft: 0, commentFeePiconeros: 600000000 } }
+  const total = lines => Object.values(lines).filter(line => line.op === '_').reduce((cost, line) => line.modifier(cost), 0)
+
+  test('a discounted turf quotes the floor minus the discount as its own line', () => {
+    const lines = postCommentBaseLineItems({ me: lowRepMe, subs: [sub('Deal', 860, -300000000)] })
+    expect(Object.keys(lines)).toEqual(['postingFee', 'turfDiscount'])
+    expect(lines.postingFee.term).toBe('+ 1 mXMR')
+    expect(lines.turfDiscount.term).toBe('\u2212 0.3 mXMR')
+    expect(lines.turfDiscount.label).toBe('turf owner discount')
+    expect(piconerosToMXmr(BigInt(total(lines)) * 1000n)).toBe('0.7 mXMR')
+  })
+
+  test('a discount the site fee no longer covers is not quoted', () => {
+    const me = { id: 7, privates: { ...lowRepMe.privates, postingFeePiconeros: 200000000 } }
+    const lines = postCommentBaseLineItems({ me, subs: [sub('Deal', 860, -300000000)] })
+    expect(Object.keys(lines)).toEqual(['postingFee'])
+    expect(piconerosToMXmr(BigInt(total(lines)) * 1000n)).toBe('0.2 mXMR')
+  })
+
+  test('a discount is not quoted when the turf\'s fees go to the rewards pool', () => {
+    const post = postCommentBaseLineItems({ me: lowRepMe, subs: [sub('Deal', 860, -300000000, 0, false)] })
+    expect(Object.keys(post)).toEqual(['postingFee'])
+    expect(piconerosToMXmr(BigInt(total(post)) * 1000n)).toBe('1 mXMR')
+    const reply = postCommentBaseLineItems({ comment: true, me: replier, subs: [sub('Deal', 42, 0, -200000000, false)] })
+    expect(Object.keys(reply)).toEqual(['commentFee'])
+    expect(piconerosToMXmr(BigInt(total(reply)) * 1000n)).toBe('0.6 mXMR')
+  })
+
+  test('a logged-out viewer sees the adjustment that the server will charge', () => {
+    const lines = postCommentBaseLineItems({ me: null, subs: [sub('Deal', 860, -300000000)] })
+    expect(lines.turfDiscount.term).toBe('\u2212 0.3 mXMR')
+    // floor 1 - 0.3, then x10 for an anonymous poster = 7 mXMR
+    const all = Object.values(lines).reduce((cost, line) => line.modifier(cost), 0)
+    expect(piconerosToMXmr(BigInt(all) * 1000n)).toBe('7 mXMR')
+  })
+
+  test('a discounted reply quotes the comment fee minus the home turf discount', () => {
+    const lines = postCommentBaseLineItems({ comment: true, me: replier, subs: [sub('Deal', 42, 0, -200000000)] })
+    expect(Object.keys(lines)).toEqual(['commentFee', 'turfDiscount'])
+    expect(lines.turfDiscount.term).toBe('\u2212 0.2 mXMR')
+    expect(piconerosToMXmr(BigInt(total(lines)) * 1000n)).toBe('0.4 mXMR')
+  })
+
+  test('a reply in a premium turf quotes the comment fee plus the premium', () => {
+    const lines = postCommentBaseLineItems({ comment: true, me: replier, subs: [sub('Revenue', 42, 0, 200000000)] })
+    expect(Object.keys(lines)).toEqual(['commentFee', 'turfPremium'])
+    expect(lines.turfPremium.term).toBe('+ 0.2 mXMR')
+    expect(piconerosToMXmr(BigInt(total(lines)) * 1000n)).toBe('0.8 mXMR')
+  })
+
+  test('a reply on a multi-turf root carries no premium or discount line', () => {
+    const lines = postCommentBaseLineItems({ comment: true, me: replier, subs: [sub('a', 42, 0, -200000000), sub('b', 99, 0, -200000000)] })
+    expect(Object.keys(lines)).toEqual(['commentFee'])
+    expect(lines.commentFee.term).toBe('+ 0.6 mXMR')
+  })
+
+  test('a free reply in a discounted turf stays free', () => {
+    const lines = postCommentBaseLineItems({ comment: true, me: { id: 7, privates: { freeReplyAvailable: true } }, subs: [sub('Deal', 42, 0, -200000000)] })
+    expect(lines.baseCost.allowFreebies).toBe(true)
+    expect(lines).not.toHaveProperty('turfDiscount')
   })
 })
 
