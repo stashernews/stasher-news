@@ -91,6 +91,7 @@ export const SUBS = gql`
   query Subs($subNames: [String!]) {
     subs(subNames: $subNames) {
       ...SubFields
+      feesToOwner
     }
   }`
 
@@ -100,6 +101,7 @@ export const ACTIVE_SUBS = gql`
   query ActiveSubs {
     activeSubs {
       ...SubFields
+      feesToOwner
     }
   }`
 

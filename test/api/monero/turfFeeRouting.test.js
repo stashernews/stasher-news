@@ -2,7 +2,7 @@
 import {
   turfOwnerFeesEnabled, premiumPiconeros, postFeePiconerosForSubs,
   commentFeePiconerosForSubs, postFloorPiconerosForSubs, commentFloorPiconerosForSubs,
-  resolveOwnerFeeRoute, resolveOwnerFeeRouteForSub,
+  resolveOwnerFeeRoute, resolveOwnerFeeRouteForSub, ownerFeeAccount,
   MAX_TURF_PREMIUM_PICONEROS
 } from '@/api/monero/turfFeeRouting'
 import { territorySchema } from '@/lib/validate'
@@ -231,5 +231,29 @@ describe('discounts', () => {
     expect(premiumPiconeros(config, s, 'post')).toBe(0n)
     expect(postFeePiconerosForSubs(config, [s])).toBe(1_000_000_000n)
     expect(commentFeePiconerosForSubs(config, [s])).toBe(600_000_000n)
+  })
+})
+
+describe('ownerFeeAccount', () => {
+  const account = { id: 9, ownerUserId: 42, address: 'addr' }
+  const platformAccount = { id: 10, ownerUserId: USER_ID.stasher, address: 'platform' }
+  const stubModels = { moneroAccount: { findFirst: async ({ where }) => where.ownerUserId === 42 ? account : where.ownerUserId === USER_ID.stasher ? platformAccount : null } }
+  afterEach(() => { delete process.env.TURF_OWNER_FEES })
+
+  test('the owner account when every precondition holds', async () => {
+    process.env.TURF_OWNER_FEES = '1'
+    expect(await ownerFeeAccount(stubModels, sub('mine', 42))).toBe(account)
+  })
+  test('null while the gate is off', async () => {
+    expect(await ownerFeeAccount(stubModels, sub('mine', 42))).toBeNull()
+  })
+  test('null for platform-owned turfs and for rows without an owner id', async () => {
+    process.env.TURF_OWNER_FEES = '1'
+    expect(await ownerFeeAccount(stubModels, sub('bounties', USER_ID.stasher))).toBeNull()
+    expect(await ownerFeeAccount(stubModels, {})).toBeNull()
+  })
+  test('null when the owner has no registered wallet', async () => {
+    process.env.TURF_OWNER_FEES = '1'
+    expect(await ownerFeeAccount(stubModels, sub('orphan', 99))).toBeNull()
   })
 })

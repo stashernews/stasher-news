@@ -61,6 +61,7 @@ export default gql`
     postsPiconerosFilter: BigInt!
     postPremiumPiconeros: BigInt!
     commentPremiumPiconeros: BigInt!
+    feesToOwner: Boolean!
     status: String!
     billingStatus: SubBillingStatus!
     meMuteSub: Boolean!

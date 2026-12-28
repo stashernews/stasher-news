@@ -136,3 +136,18 @@ describe('Sub.earnedPiconeros (owner-gated turf revenue readout)', () => {
     expect(aggregate).toHaveBeenCalledTimes(1)
   })
 })
+
+describe('Sub.feesToOwner', () => {
+  const stubModels = { moneroAccount: { findFirst: async ({ where }) => where.ownerUserId === 42 ? { id: 9, ownerUserId: 42 } : null } }
+  afterEach(() => { delete process.env.TURF_OWNER_FEES })
+
+  test('true for a walleted owner under the gate', async () => {
+    process.env.TURF_OWNER_FEES = '1'
+    expect(await subResolvers.Sub.feesToOwner({ name: 't', userId: 42 }, null, { models: stubModels })).toBe(true)
+  })
+  test('false while the gate is off and for an owner without a wallet', async () => {
+    expect(await subResolvers.Sub.feesToOwner({ name: 't', userId: 42 }, null, { models: stubModels })).toBe(false)
+    process.env.TURF_OWNER_FEES = '1'
+    expect(await subResolvers.Sub.feesToOwner({ name: 't', userId: 99 }, null, { models: stubModels })).toBe(false)
+  })
+})

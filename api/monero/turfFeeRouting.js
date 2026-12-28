@@ -74,16 +74,24 @@ export function commentFloorPiconerosForSubs (config, nonOwnedSubs) {
   return commentFeePiconeros(config)
 }
 
+// The per-turf preconditions of an owner-direct fee: the gate is on, the turf
+// is not platform-owned (the seeded defaults: bounties, bitcoin, crypto, jobs,
+// memes, monero, stasher, tech — all USER_ID.stasher, billingType ONCE, never
+// billed — fund the rewards pool via the rewards-wallet fallback, not a
+// personal wallet; same for anything later transferred to the platform
+// account), and its owner has a registered wallet. Shared by
+// resolveOwnerFeeRouteForSub and the Sub.feesToOwner field the client receipts
+// read, so a quoted premium or discount is only shown when it will be charged.
+export async function ownerFeeAccount (models, sub) {
+  if (!turfOwnerFeesEnabled()) return null
+  if (sub?.userId == null || Number(sub.userId) === USER_ID.stasher) return null
+  return await models.moneroAccount.findFirst({ where: { ownerUserId: sub.userId } })
+}
+
 export async function resolveOwnerFeeRouteForSub (models, subName) {
   const sub = await models.sub.findUnique({ where: { name: subName } })
   if (!sub) return null
-  // Platform-owned turfs (the seeded defaults: bounties, bitcoin, crypto, jobs,
-  // memes, monero, stasher, tech — all USER_ID.stasher, billingType ONCE,
-  // never billed) never route owner-direct: their fees fund the rewards pool
-  // via the rewards-wallet fallback, not a personal wallet. Same for anything
-  // later transferred to the platform account.
-  if (Number(sub.userId) === USER_ID.stasher) return null
-  const ownerAccount = await models.moneroAccount.findFirst({ where: { ownerUserId: sub.userId } })
+  const ownerAccount = await ownerFeeAccount(models, sub)
   if (!ownerAccount) return null
   return { sub, ownerAccount }
 }

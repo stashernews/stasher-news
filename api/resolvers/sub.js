@@ -10,7 +10,7 @@ import { Prisma } from '@prisma/client'
 import { lexicalHTMLGenerator } from '@/lib/lexical/server/html'
 import { DOMAIN_BETA_IDS, ACTIVE_SUBS_PRIORITY } from '@/lib/constants'
 import { territoryReentryFunding, territoryFeePiconeros } from '@/api/monero/territoryFee'
-import { turfOwnerFeesEnabled } from '@/api/monero/turfFeeRouting'
+import { turfOwnerFeesEnabled, ownerFeeAccount } from '@/api/monero/turfFeeRouting'
 import { subOccWhere } from '@/api/payIn/lib/territory'
 import { NEVER_SEEN_FEE_PAY_IN_TYPES, isHiddenFromViewer } from '@/lib/territoryVisibility'
 import { canonicalizeItemText } from '@/lib/url'
@@ -547,6 +547,9 @@ export default {
       }
       return sub.MuteSub?.length > 0
     },
+    // True when a fee in this turf is paid to its owner and so carries the
+    // owner's premium or discount; false when it goes to the rewards pool.
+    feesToOwner: async (sub, args, { models }) => !!(await ownerFeeAccount(models, sub)),
     nitems: async (sub, { when, from, to }, { models }) => {
       if (typeof sub.nitems !== 'undefined') {
         return sub.nitems
