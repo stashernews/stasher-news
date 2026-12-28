@@ -756,7 +756,7 @@ export function CheckboxGroup ({ label, groupClassName, children, ...props }) {
 
 export function Range ({
   label, groupClassName, hint, min, max, step = 1, onChange,
-  suffix, allOption, labels, ...props
+  suffix, allOption, labels, inputWidth = '4rem', ...props
 }) {
   const [field, meta, helpers] = useField(props)
   const isAll = allOption && field.value == null
@@ -809,7 +809,7 @@ export function Range ({
                 step={step}
                 value={field.value}
                 className='text-end hide-spinners px-2'
-                style={{ width: '4rem' }}
+                style={{ width: inputWidth }}
                 onChange={(e) => {
                   const val = Number(e.target.value)
                   if (!isNaN(val)) {

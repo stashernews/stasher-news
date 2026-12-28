@@ -10,7 +10,9 @@ import { MAX_TERRITORY_DESC_LENGTH, POST_TYPES, POST_TYPE_LABELS, DEFAULT_POST_T
 import { territorySchema, filterXmrValidator } from '@/lib/validate'
 import { useMe } from './me'
 import Info from './info'
-import { piconerosToXmrDecimal, piconerosToMXmr, signedXmrToPiconeros, snapToFilterGrid, xmrToPiconeros } from '@/lib/format'
+import { piconerosToXmrDecimal, piconerosToMXmr, signedXmrToPiconeros, snapToFilterGrid, xmrAmountToPiconeros } from '@/lib/format'
+import { lowestPremiumPiconeros, maxTurfDiscountPiconeros, effectivePremiumPiconeros } from '@/lib/turfPremium'
+import { useField } from 'formik'
 import { TURF_DISCOUNT_PERCENT, applyTurfDiscount } from '@/lib/quests'
 import { MXmrFieldHint } from './mxmr-hint'
 import { SUB } from '@/fragments/subs'
@@ -48,45 +50,79 @@ function SatFilterRanges () {
   )
 }
 
-// Turf owner premiums, gated server-side on TURF_OWNER_FEES and client-side on
-// me.privates.turfOwnerFees. Kept in form state as XMR decimals and converted
-// to BigInt piconeros on submit (inverse of the initial-value conversion).
-function TurfPremiumRanges () {
+// The fee this turf will charge given the current adjustment, mirroring the
+// server's never-free rule (a discount that would take the fee to zero is
+// dropped). Hidden when the site-wide fee is unknown.
+function TurfFeeHint ({ name, feePiconeros, kind }) {
+  const [, meta] = useField(name)
+  if (!feePiconeros || feePiconeros <= 0n) return null
+  let parsed
+  try {
+    parsed = xmrAmountToPiconeros(String(meta.value ?? 0))
+  } catch {
+    return null
+  }
+  const fee = feePiconeros + effectivePremiumPiconeros(parsed, feePiconeros)
+  return <span className='ms-2'>{kind === 'post' ? 'post' : 'reply'} fee in your turf: {piconerosToMXmr(fee)}</span>
+}
+
+// Turf owner premiums and discounts, gated server-side on TURF_OWNER_FEES and
+// client-side on me.privates.turfOwnerFees. Kept in form state as XMR decimals
+// and converted to BigInt piconeros on submit (inverse of the initial-value
+// conversion). Negative values are discounts; the slider floor comes from the
+// site-wide fee so a discount can never take the fee to zero.
+const TURF_FEE_INPUT_WIDTH = '6rem'
+
+function TurfPremiumRanges ({ postMin, commentMin, postFeePiconeros, commentFeePiconeros }) {
   return (
     <>
       <Range
         label={
-          <div className='d-flex align-items-center'>post premium
+          <div className='d-flex align-items-center'>post premium / discount
             <Info>
               <ul>
-                <li>extra XMR added to every posting fee in this turf, paid to your registered wallet on top of the floor fee</li>
+                <li>extra XMR added to every posting fee in this turf, paid to your registered wallet on top of the site-wide fee</li>
+                <li>a negative value is a discount: it comes out of your share, up to 0.3 mXMR, and never makes posting free</li>
               </ul>
             </Info>
           </div>
         }
         name='postPremiumPiconeros'
-        min={0}
+        min={postMin}
         max={0.01}
-        step={0.0005}
+        step={0.0001}
         suffix=' XMR'
-        hint={<MXmrFieldHint name='postPremiumPiconeros' />}
+        inputWidth={TURF_FEE_INPUT_WIDTH}
+        hint={
+          <>
+            <MXmrFieldHint name='postPremiumPiconeros' />
+            <TurfFeeHint name='postPremiumPiconeros' feePiconeros={postFeePiconeros} kind='post' />
+          </>
+        }
       />
       <Range
         label={
-          <div className='d-flex align-items-center'>comment premium
+          <div className='d-flex align-items-center'>comment premium / discount
             <Info>
               <ul>
-                <li>extra XMR added to every comment fee in this turf, paid to your registered wallet on top of the floor fee</li>
+                <li>extra XMR added to every comment fee in this turf, paid to your registered wallet on top of the site-wide fee</li>
+                <li>a negative value is a discount: it comes out of your share, up to 0.2 mXMR, and never makes a reply free</li>
               </ul>
             </Info>
           </div>
         }
         name='commentPremiumPiconeros'
-        min={0}
+        min={commentMin}
         max={0.01}
-        step={0.0005}
+        step={0.0001}
         suffix=' XMR'
-        hint={<MXmrFieldHint name='commentPremiumPiconeros' />}
+        inputWidth={TURF_FEE_INPUT_WIDTH}
+        hint={
+          <>
+            <MXmrFieldHint name='commentPremiumPiconeros' />
+            <TurfFeeHint name='commentPremiumPiconeros' feePiconeros={commentFeePiconeros} kind='comment' />
+          </>
+        }
       />
     </>
   )
@@ -105,16 +141,27 @@ export default function TerritoryForm ({ sub, gift, onClaimed }) {
 
   // a gift can only start a new turf, so an archived turf's name is taken
   const schema = territorySchema({ client, me, sub, gift })
-  // the filter and premium fields live in form state as XMR decimals, so swap
-  // their piconero-bound validators for plain XMR-number bounds (the premium
-  // ceiling 0.01 XMR mirrors turfPremiumValidator's piconero bound)
-  const premiumXmrValidator = filterXmrValidator
-    .min(0, 'must be at least 0')
+  // The slider floors: the deepest 0.1 mXMR step strictly below the site-wide
+  // fee, bounded by the kind's static discount limit (a discount can never
+  // take the fee to zero).
+  const postFloorPiconeros = BigInt(me?.privates?.postingFeeFloorPiconeros || 0)
+  const commentFloorPiconeros = BigInt(me?.privates?.commentFeePiconeros || 0)
+  const toXmr = p => Number(piconerosToXmrDecimal(p))
+  const postLowest = lowestPremiumPiconeros(postFloorPiconeros, 'post')
+  const commentLowest = lowestPremiumPiconeros(commentFloorPiconeros, 'comment')
+  // the filter and premium/discount fields live in form state as XMR decimals,
+  // so swap their piconero-bound validators for plain XMR-number bounds (the
+  // ceiling 0.01 XMR mirrors the server's static adjustment ceiling; the floor is
+  // the deeper of the kind's discount limit and the site-wide fee's own floor)
+  const turfAdjustmentXmrValidator = (min, lowest, kind) => filterXmrValidator
+    .min(min, lowest === -maxTurfDiscountPiconeros(kind)
+      ? `discount can't exceed ${piconerosToMXmr(maxTurfDiscountPiconeros(kind))}`
+      : "a discount can't take the fee to zero")
     .max(0.01, 'must be at most 0.01 XMR')
   const xmrSchema = schema.shape({
     postsPiconerosFilter: filterXmrValidator,
-    postPremiumPiconeros: premiumXmrValidator,
-    commentPremiumPiconeros: premiumXmrValidator
+    postPremiumPiconeros: turfAdjustmentXmrValidator(toXmr(postLowest), postLowest, 'post'),
+    commentPremiumPiconeros: turfAdjustmentXmrValidator(toXmr(commentLowest), commentLowest, 'comment')
   })
 
   const [fetchSub] = useLazyQuery(SUB)
@@ -136,16 +183,18 @@ export default function TerritoryForm ({ sub, gift, onClaimed }) {
       variables.postsPiconerosFilter = variables.postsPiconerosFilter == null
         ? null
         : Number(signedXmrToPiconeros(variables.postsPiconerosFilter))
-      // premiums go to the server as STRING piconeros for the BigInt scalar
-      // (never a raw JS BigInt — JSON.stringify of the variables would throw
-      // "Do not know how to serialize a BigInt"). Precision survives via the
-      // string; the server's BigInt scalar parseValue converts it back.
+      // premiums and discounts go to the server as STRING piconeros for the
+      // BigInt scalar (never a raw JS BigInt — JSON.stringify of the variables
+      // would throw "Do not know how to serialize a BigInt"). Precision
+      // survives via the string; the server's BigInt scalar parseValue
+      // converts it back. The signed grid conversion snaps float-noisy slider
+      // values onto the 0.1 mXMR grid.
       variables.postPremiumPiconeros = variables.postPremiumPiconeros == null || variables.postPremiumPiconeros === ''
         ? '0'
-        : String(xmrToPiconeros(String(variables.postPremiumPiconeros)))
+        : String(signedXmrToPiconeros(variables.postPremiumPiconeros))
       variables.commentPremiumPiconeros = variables.commentPremiumPiconeros == null || variables.commentPremiumPiconeros === ''
         ? '0'
-        : String(xmrToPiconeros(String(variables.commentPremiumPiconeros)))
+        : String(signedXmrToPiconeros(variables.commentPremiumPiconeros))
       if (gift) {
         const { billingType, ...fields } = variables
         await client.mutate({ mutation: CLAIM_TURF_GIFT, variables: { giftId: gift.id, choice: 'NEW_TURF', ...fields }, refetchQueries: [TURF_GIFTS, ME] })
@@ -360,9 +409,14 @@ export default function TerritoryForm ({ sub, gift, onClaimed }) {
           </>}
         {me?.privates?.turfOwnerFees &&
           <>
-            <TurfPremiumRanges />
+            <TurfPremiumRanges
+              postMin={toXmr(postLowest)}
+              commentMin={toXmr(commentLowest)}
+              postFeePiconeros={postFloorPiconeros}
+              commentFeePiconeros={commentFloorPiconeros}
+            />
             <BootstrapForm.Text className='text-muted d-block mb-3'>
-              posting fees and boosts in your turf go 100% to your registered wallet (floor + your premium). cross-posts and wallet-less cases still pay the platform.
+              posting and reply fees in your turf go 100% to your registered wallet (site-wide fee plus or minus your premium or discount). cross-posts and wallet-less cases still pay the platform.
             </BootstrapForm.Text>
           </>}
         <AccordianItem

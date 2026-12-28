@@ -98,7 +98,9 @@ beforeEach(() => {
       turfOwnerFees: true,
       territoryMonthlyPiconeros: 0n,
       territoryYearlyPiconeros: 0n,
-      territoryOncePiconeros: 0n
+      territoryOncePiconeros: 0n,
+      postingFeeFloorPiconeros: 1000000000n,
+      commentFeePiconeros: 600000000n
     }
   }
   mockRouterPush = jest.fn()
@@ -133,10 +135,10 @@ const SUB = {
   commentPremiumPiconeros: 0n
 }
 
-async function renderForm ({ turfOwnerFees = true } = {}) {
-  mockMe.privates.turfOwnerFees = turfOwnerFees
+async function renderForm ({ turfOwnerFees = true, sub = SUB, fees = {} } = {}) {
+  mockMe.privates = { ...mockMe.privates, ...fees, turfOwnerFees }
   await act(async () => {
-    root.render(<TerritoryForm sub={SUB} />)
+    root.render(<TerritoryForm sub={sub} />)
   })
 }
 
@@ -182,8 +184,45 @@ describe('TerritoryForm turf premiums', () => {
     expect(commentRange.value).toBe('0')
     expect(container.textContent).toMatch(/post premium/)
     expect(container.textContent).toMatch(/comment premium/)
-    expect(container.textContent).toMatch(/posting fees and boosts in your turf go 100% to your registered wallet/)
+    expect(container.textContent).toMatch(/posting and reply fees in your turf go 100% to your registered wallet/)
     expect(container.textContent).toMatch(/cross-posts and wallet-less cases still pay the platform/)
+    // linkedom reflects only value/name/type on inputs — bounds are attributes
+    expect(postRange.getAttribute('min')).toBe('-0.0003')
+    expect(postRange.getAttribute('step')).toBe('0.0001')
+    expect(commentRange.getAttribute('min')).toBe('-0.0002')
+    expect(container.textContent).toMatch(/post premium \/ discount/)
+    expect(container.textContent).toMatch(/post fee in your turf: 1\.5 mXMR/)
+    expect(container.textContent).toMatch(/reply fee in your turf: 0\.6 mXMR/)
+  })
+
+  test('a stored discount loads as a negative XMR value and shows the resulting fees', async () => {
+    await renderForm({ sub: { ...SUB, postPremiumPiconeros: -300000000n, commentPremiumPiconeros: -200000000n } })
+    expect(container.querySelector('input[name="postPremiumPiconeros"]').value).toBe('-0.0003')
+    expect(container.querySelector('input[name="commentPremiumPiconeros"]').value).toBe('-0.0002')
+    expect(container.textContent).toMatch(/post fee in your turf: 0\.7 mXMR/)
+    expect(container.textContent).toMatch(/reply fee in your turf: 0\.4 mXMR/)
+  })
+
+  test('submit converts a -0.0003 XMR discount to STRING piconeros (-300000000)', async () => {
+    await renderForm()
+    await setPostPremium('-0.0003')
+    await submitForm()
+    expect(submittedVariables().postPremiumPiconeros).toBe('-300000000')
+  })
+
+  test('the slider floor follows the site-wide fee once it is within one limit of zero', async () => {
+    await renderForm({ fees: { postingFeeFloorPiconeros: 200000000n, commentFeePiconeros: 100000000n } })
+    expect(container.querySelector('input[name="postPremiumPiconeros"]').getAttribute('min')).toBe('-0.0001')
+    expect(container.querySelector('input[name="commentPremiumPiconeros"]').getAttribute('min')).toBe('0')
+    // typing past the floor snaps back to it on blur
+    await setPostPremium('-0.0003')
+    await submitForm()
+    expect(submittedVariables().postPremiumPiconeros).toBe('-100000000')
+  })
+
+  test('a stored discount the site fee no longer covers is clamped to the slider floor on open', async () => {
+    await renderForm({ sub: { ...SUB, postPremiumPiconeros: -300000000n }, fees: { postingFeeFloorPiconeros: 200000000n } })
+    expect(container.querySelector('input[name="postPremiumPiconeros"]').value).toBe('-0.0001')
   })
 
   test('hides premium editors and the blurb when turfOwnerFees is false', async () => {
