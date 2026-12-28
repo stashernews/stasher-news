@@ -146,20 +146,90 @@ describe('resolveOwnerFeeRoute', () => {
   })
 })
 
-describe('territorySchema premium bounds', () => {
+describe('territorySchema premium and discount bounds', () => {
+  beforeEach(() => { process.env.TURF_OWNER_FEES = '1' })
+  afterEach(() => { delete process.env.TURF_OWNER_FEES })
   const base = { name: 'freenamex', desc: 'd', postTypes: ['LINK'], billingType: 'MONTHLY', nsfw: false }
-  const args = { models: { sub: { findMany: async () => [] } } }
+  const argsWith = config => ({
+    models: { sub: { findMany: async () => [] }, platformFeeConfig: { findUnique: async () => config } }
+  })
+  const args = argsWith({ postingFeeFloorPiconeros: 1_000_000_000n, commentFeePiconeros: 600_000_000n })
 
-  it('accepts premiums within bounds', async () => {
-    await expect(territorySchema(args).validate({ ...base, postPremiumPiconeros: 5_000_000_000n, commentPremiumPiconeros: 0n }))
+  it('accepts premiums and discounts within bounds', async () => {
+    await expect(territorySchema(args).validate({ ...base, postPremiumPiconeros: 5_000_000_000n, commentPremiumPiconeros: -200_000_000n }))
+      .resolves.toBeTruthy()
+    await expect(territorySchema(args).validate({ ...base, postPremiumPiconeros: -300_000_000n }))
       .resolves.toBeTruthy()
   })
-  it('rejects negative premiums', async () => {
-    await expect(territorySchema(args).validate({ ...base, postPremiumPiconeros: -1n }))
-      .rejects.toThrow()
+  it('rejects discounts below the static limits', async () => {
+    await expect(territorySchema(args).validate({ ...base, postPremiumPiconeros: -300_000_001n }))
+      .rejects.toThrow('must be at least -0.3 mXMR')
+    await expect(territorySchema(args).validate({ ...base, commentPremiumPiconeros: -300_000_000n }))
+      .rejects.toThrow('must be at least -0.2 mXMR')
+  })
+  it('rejects a discount that would take the fee to zero', async () => {
+    const lowered = argsWith({ postingFeeFloorPiconeros: 200_000_000n, commentFeePiconeros: 100_000_000n })
+    await expect(territorySchema(lowered).validate({ ...base, postPremiumPiconeros: -200_000_000n }))
+      .rejects.toThrow("a discount can't take the fee to zero")
+    await expect(territorySchema(lowered).validate({ ...base, commentPremiumPiconeros: -100_000_000n }))
+      .rejects.toThrow("a discount can't take the fee to zero")
+    await expect(territorySchema(lowered).validate({ ...base, postPremiumPiconeros: -100_000_000n }))
+      .resolves.toBeTruthy()
   })
   it('rejects premiums above the static ceiling', async () => {
     await expect(territorySchema(args).validate({ ...base, postPremiumPiconeros: 10_000_000_001n }))
+      .rejects.toThrow('must be at most 0.01 XMR')
+  })
+  it('still enforces the static limits when no fee config is reachable', async () => {
+    const noConfig = { models: { sub: { findMany: async () => [] } } }
+    await expect(territorySchema(noConfig).validate({ ...base, postPremiumPiconeros: -300_000_001n }))
       .rejects.toThrow()
+    await expect(territorySchema(noConfig).validate({ ...base, postPremiumPiconeros: -300_000_000n }))
+      .resolves.toBeTruthy()
+  })
+  it('skips the site-fee bound while the feature gate is off, so a stored discount cannot block a dormant save', async () => {
+    delete process.env.TURF_OWNER_FEES
+    const lowered = argsWith({ postingFeeFloorPiconeros: 200_000_000n, commentFeePiconeros: 100_000_000n })
+    await expect(territorySchema(lowered).validate({ ...base, postPremiumPiconeros: -300_000_000n }))
+      .resolves.toBeTruthy()
+    await expect(territorySchema(lowered).validate({ ...base, commentPremiumPiconeros: -200_000_000n }))
+      .resolves.toBeTruthy()
+    await expect(territorySchema(lowered).validate({ ...base, postPremiumPiconeros: -300_000_001n }))
+      .rejects.toThrow('must be at least -0.3 mXMR')
+  })
+})
+
+describe('discounts', () => {
+  beforeEach(() => { process.env.TURF_OWNER_FEES = '1' })
+  afterEach(() => { delete process.env.TURF_OWNER_FEES })
+
+  test('a stored discount rides the fee math as a negative delta', () => {
+    const s = sub('turf', 2, -300_000_000n, -200_000_000n)
+    expect(postFeePiconerosForSubs(config, [s])).toBe(700_000_000n)
+    expect(commentFeePiconerosForSubs(config, [s])).toBe(400_000_000n)
+    expect(postFloorPiconerosForSubs(config, [s])).toBe(1_000_000_000n)
+  })
+
+  test('a discount deeper than the static limit is clamped to it', () => {
+    const s = sub('turf', 2, -900_000_000n, -900_000_000n)
+    expect(premiumPiconeros(config, s, 'post')).toBe(-300_000_000n)
+    expect(premiumPiconeros(config, s, 'comment')).toBe(-200_000_000n)
+  })
+
+  test('a discount the site fee no longer covers is dropped: the site-wide fee applies', () => {
+    const lowered = { postingFeeFloorPiconeros: 200_000_000n, commentFeePiconeros: 100_000_000n, maxTurfPremiumPiconeros: 10_000_000_000n }
+    const s = sub('turf', 2, -300_000_000n, -200_000_000n)
+    expect(premiumPiconeros(lowered, s, 'post')).toBe(0n)
+    expect(premiumPiconeros(lowered, s, 'comment')).toBe(0n)
+    expect(postFeePiconerosForSubs(lowered, [s])).toBe(200_000_000n)
+    expect(premiumPiconeros(lowered, sub('turf', 2, -100_000_000n), 'post')).toBe(-100_000_000n)
+  })
+
+  test('gate off: stored discounts read as zero, fees quote floor-only', () => {
+    delete process.env.TURF_OWNER_FEES
+    const s = sub('turf', 2, -300_000_000n, -200_000_000n)
+    expect(premiumPiconeros(config, s, 'post')).toBe(0n)
+    expect(postFeePiconerosForSubs(config, [s])).toBe(1_000_000_000n)
+    expect(commentFeePiconerosForSubs(config, [s])).toBe(600_000_000n)
   })
 })

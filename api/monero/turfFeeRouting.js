@@ -14,29 +14,37 @@
 // platform-only since 2026-09-21: the boost owner-direct leg was removed
 // after an item author round-tripped boost money to a colluding turf owner
 // while buying rank — see api/payIn/types/boost.js.
+//
+// The owner sets a signed adjustment to the site-wide fee: a positive premium
+// added on top or a negative discount taken off the owner's share, both stored
+// in piconeros. A discount never takes the fee to zero: when the site-wide fee
+// no longer covers a stored discount, the adjustment is dropped and the
+// site-wide fee is charged.
 
 import { postingFeePiconeros, commentFeePiconeros } from '@/api/monero/postingFee'
+import { clampPremiumPiconeros, effectivePremiumPiconeros, MAX_TURF_PREMIUM_PICONEROS } from '@/lib/turfPremium'
 import { USER_ID } from '@/lib/constants'
+
+export { MAX_TURF_PREMIUM_PICONEROS } from '@/lib/turfPremium'
 
 export function turfOwnerFeesEnabled () {
   return process.env.TURF_OWNER_FEES === '1'
 }
 
-// Static ceiling — mirrors the yup bound in lib/validate.js. Used when the
-// runtime config row is unavailable.
-export const MAX_TURF_PREMIUM_PICONEROS = 10_000_000_000n
-
 export function premiumPiconeros (config, sub, kind) {
   // Flag-gated on READ (the write path force-zeroes via zeroPremiumsIfDormant,
   // but a mid-flight kill-switch toggle must also stop charging premiums at
   // quote time — otherwise users pay "owner premiums" that route to the
-  // platform wallet) and clamped to the operator's maxTurfPremiumPiconeros.
+  // platform wallet). The stored value is clamped to the kind's discount limit
+  // and the operator's maxTurfPremiumPiconeros, then dropped when the site-wide
+  // fee no longer covers it (floor + adjustment <= 0).
   if (!turfOwnerFeesEnabled()) return 0n
   const raw = sub?.[`${kind}PremiumPiconeros`]
   if (raw == null) return 0n
   const cap = BigInt(config?.maxTurfPremiumPiconeros ?? MAX_TURF_PREMIUM_PICONEROS)
-  const value = BigInt(raw)
-  return value > cap ? cap : value
+  const value = clampPremiumPiconeros(BigInt(raw), cap, kind)
+  const floor = kind === 'comment' ? config?.commentFeePiconeros : config?.postingFeeFloorPiconeros
+  return floor == null ? value : effectivePremiumPiconeros(value, floor)
 }
 
 /** Post fee = Σ over non-owned turfs of (floor + that turf's post premium). */

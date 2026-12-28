@@ -50,7 +50,7 @@ const config = { postingFeeFloorPiconeros: 1_000_000_000n, commentFeePiconeros: 
 
 // 'turf' is owned by userId 42 (with optional premiums); 'other' is owned by
 // userId 99 with no premiums (the cross-post test's second turf).
-function models ({ subOwnerHasWallet = true, premium = {}, parentSubs = null, homeSubRows = null, commenter = null, settings = {} } = {}) {
+function models ({ subOwnerHasWallet = true, premium = {}, parentSubs = null, homeSubRows = null, commenter = null, settings = {}, spamCount = 0 } = {}) {
   const mapCreated = []
   const subRow = name => ({
     name,
@@ -67,7 +67,7 @@ function models ({ subOwnerHasWallet = true, premium = {}, parentSubs = null, ho
     // primarySubName COALESCE), and escalatedFeePiconeros' item_spam count.
     $queryRaw: async (strings, ...values) => {
       const sql = Array.isArray(strings) ? strings.join('') : String(strings)
-      if (sql.includes('item_spam')) return [{ n: 0 }]
+      if (sql.includes('item_spam')) return [{ n: spamCount }]
       if (sql.includes('primarySubName')) return homeSubRows ?? []
       return parentSubs ?? []
     },
@@ -232,5 +232,69 @@ describe('ITEM_CREATE getInitial — comment routing on the home turf', () => {
     const r = await getInitial(m, { parentId: '5' }, { me: lowRepMe })
     expectPlatformLeg(r, m)
     expect(r.moneroUri).toContain('tx_amount=0.0006') // flat floor, NO premium
+  })
+})
+
+describe('ITEM_CREATE getInitial — discounts', () => {
+  const discounted = { post: -300_000_000n, comment: -200_000_000n }
+  const spentCommenter = { id: 7, freeCommentCount: 99, freePostCount: 99, freeCommentResetAt: new Date(Date.now() + 86_400_000), stackedPiconeros: 0n, createdAt: new Date() }
+  const discountedRoot = [{ name: 'turf', userId: 42, commentPremiumPiconeros: -200_000_000n }]
+
+  it('routes a discounted post owner-direct at the floor minus the discount', async () => {
+    const m = models({ premium: discounted })
+    const r = await getInitial(m, { ...subArgs, title: 'x' }, { me: lowRepMe })
+    expect(r.moneroPaymentId).toMatch(/^[0-9a-f]{16}$/)
+    expect(r.moneroUri).toContain('tx_amount=0.0007')
+    expect(m.mapCreated[0]).toMatchObject({ subName: 'turf', ownerUserId: 42, amountPiconeros: 700_000_000n })
+  })
+
+  it('routes a discounted reply owner-direct at the floor minus the discount', async () => {
+    const m = models({ premium: discounted, commenter: spentCommenter, parentSubs: discountedRoot })
+    const r = await getInitial(m, { parentId: '123', subNames: null }, { me: lowRepMe })
+    expect(moneroUriAmountPiconeros(r.moneroUri)).toBe(400_000_000n)
+  })
+
+  it('charges an anonymous poster 10x the discounted turf fee', async () => {
+    const m = models({ premium: discounted, settings: { anonPostFeeMultiplier: 10 } })
+    const r = await getInitial(m, { subNames: ['turf'], text: 'anon post' }, { me: { id: 27 } })
+    expect(moneroUriAmountPiconeros(r.moneroUri)).toBe(7_000_000_000n)
+  })
+
+  it('charges an anonymous replier 3x the discounted turf fee', async () => {
+    const m = models({ settings: { anonCommentFeeMultiplier: 3 }, parentSubs: discountedRoot })
+    const r = await getInitial(m, { parentId: 123, text: 'anon reply' }, { me: { id: 27 } })
+    expect(moneroUriAmountPiconeros(r.moneroUri)).toBe(1_200_000_000n)
+  })
+
+  it('multiplies the discounted post fee by the repeat factor', async () => {
+    const m = models({ premium: discounted, spamCount: 1, settings: { spamEscalationNumerator: 3, spamEscalationDenominator: 2 } })
+    const r = await getInitial(m, { ...subArgs, title: 'x' }, { me: lowRepMe })
+    expect(moneroUriAmountPiconeros(r.moneroUri)).toBe(1_050_000_000n)
+    expect(m.mapCreated[0].amountPiconeros).toBe(1_050_000_000n)
+  })
+
+  it.each([[-200_000_000n, 600_000_000n], [200_000_000n, 1_200_000_000n]])('multiplies the adjusted reply fee (%s)', async (commentPremiumPiconeros, expected) => {
+    const m = models({ commenter: spentCommenter, parentSubs: [{ ...discountedRoot[0], commentPremiumPiconeros }], spamCount: 1 })
+    const r = await getInitial(m, { parentId: '123', subNames: null }, { me: lowRepMe })
+    expect(moneroUriAmountPiconeros(r.moneroUri)).toBe(expected)
+  })
+
+  it('never discounts the platform leg: wallet-less owner and cross-posts charge floors only', async () => {
+    const noWallet = models({ subOwnerHasWallet: false, premium: discounted })
+    const a = await getInitial(noWallet, { ...subArgs, title: 'x' }, { me: lowRepMe })
+    expectPlatformLeg(a, noWallet)
+    expect(a.moneroUri).toContain('tx_amount=0.001')
+    const cross = models({ premium: discounted })
+    const b = await getInitial(cross, { subNames: ['turf', 'other'], title: 'x' }, { me: lowRepMe })
+    expectPlatformLeg(b, cross)
+    expect(b.moneroUri).toContain('tx_amount=0.002')
+  })
+
+  it('drops a stored discount the site fee no longer covers and charges the site-wide fee', async () => {
+    const m = models({ premium: discounted })
+    m.platformFeeConfig = { findUnique: async () => ({ ...config, postingFeeFloorPiconeros: 200_000_000n }) }
+    const r = await getInitial(m, { ...subArgs, title: 'x' }, { me: lowRepMe })
+    expect(r.moneroPaymentId).toMatch(/^[0-9a-f]{16}$/)
+    expect(moneroUriAmountPiconeros(r.moneroUri)).toBe(200_000_000n)
   })
 })

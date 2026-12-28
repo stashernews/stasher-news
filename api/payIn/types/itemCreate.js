@@ -53,25 +53,28 @@ export async function escalatedFeePiconeros (models, { parentId, userId, basePic
 // delta) is added EXCLUSIVELY on the owner-routed leg — a premium must never
 // be charged when the payment would land in the platform wallet.
 //
-// R10: shared with api/payIn/types/itemUpdate.js for edit-time turf-addition
-// fees. Callers pass `payInType`/`itemPayIn` when the prospect belongs to a
-// non-ITEM_CREATE flow; the routing/pricing math is identical, so an editor
-// adding turfs pays exactly what a creator would have.
-export async function itemFeeLeg (models, { subs, userId, fee, premiumPiconeros = 0n, uploadFeesPiconeros, description, payInType = 'ITEM_CREATE', itemPayIn = undefined, beneficiaries }) {
+// Only new signed-in posts and replies pass repetition. Adding turfs to an
+// existing post uses the same routing rules with no repeat multiplier.
+export async function itemFeeLeg (models, { subs, userId, fee, premiumPiconeros = 0n, uploadFeesPiconeros, description, payInType = 'ITEM_CREATE', itemPayIn = undefined, beneficiaries, repetition }) {
   const me = { id: userId }
   const route = await resolveOwnerFeeRoute(models, { subs, userId, uploadFeesPiconeros })
+  const basePiconeros = route ? fee + premiumPiconeros : fee
+  const itemAmount = repetition
+    ? await escalatedFeePiconeros(models, { parentId: repetition.parentId, userId, basePiconeros })
+    : basePiconeros
+  const amountPiconeros = itemAmount + uploadFeesPiconeros
   const leg = route
     ? await createOwnerFeeLeg(models, lwsClient, {
       me,
       ownerAccount: route.ownerAccount,
       subName: route.sub.name,
-      amountPiconeros: fee + premiumPiconeros + uploadFeesPiconeros,
+      amountPiconeros,
       description
     })
     : await createPlatformFeeLeg(models, lwsClient, {
       me,
       feeType: 'POSTING',
-      amountPiconeros: fee + uploadFeesPiconeros,
+      amountPiconeros,
       description,
       // edits know their item now; creations bind it in onBegin
       postId: itemPayIn?.itemId ?? null
@@ -237,18 +240,13 @@ export async function getInitial (models, args, { me }) {
       return { payInType: 'ITEM_CREATE', userId: me.id, piconeros: 0n }
     }
     const nonOwned = feeSubs.filter(s => Number(s.userId) !== Number(me.id))
-    // spam escalation scales the platform FLOOR only; the turf premium is the
-    // owner's surcharge — it rides exclusively the owner-routed leg, un-escalated
-    const base = await escalatedFeePiconeros(models, {
-      parentId: args.parentId,
-      userId: me.id,
-      basePiconeros: commentFloorPiconerosForSubs(config, nonOwned)
-    })
+    const base = commentFloorPiconerosForSubs(config, nonOwned)
     return await itemFeeLeg(models, {
       subs: feeSubs,
       userId: me.id,
       fee: base,
-      premiumPiconeros: commentFeePiconerosForSubs(config, nonOwned) - commentFloorPiconerosForSubs(config, nonOwned),
+      repetition: { parentId: args.parentId },
+      premiumPiconeros: commentFeePiconerosForSubs(config, nonOwned) - base,
       uploadFeesPiconeros,
       description: 'StasherNews comment fee',
       beneficiaries
@@ -303,18 +301,13 @@ export async function getInitial (models, args, { me }) {
   // post is created PENDING_FEE (invisible) until the fee is observed on-chain
   // (rewardsWalletObserver for subaddresses, the fee: webhook for owner-direct
   // legs) and flipped to FEE_PAID. (Anon posts are handled in the early-return
-  // branch above.) Spam escalation scales the floor; the premium delta rides
-  // only the owner-routed leg.
+  // branch above.) Repetition scales the routed item price before upload fees.
   const nonOwned = feeSubs.filter(s => Number(s.userId) !== Number(me.id))
-  const base = await escalatedFeePiconeros(models, {
-    parentId: null,
-    userId: me.id,
-    basePiconeros: feeSubs.length === 0 ? postingFeePiconeros(config) : postFloorPiconerosForSubs(config, nonOwned)
-  })
   return await itemFeeLeg(models, {
     subs: feeSubs,
     userId: me.id,
-    fee: base,
+    repetition: { parentId: null },
+    fee: feeSubs.length === 0 ? postingFeePiconeros(config) : postFloorPiconerosForSubs(config, nonOwned),
     premiumPiconeros: postFeePiconerosForSubs(config, nonOwned) - postFloorPiconerosForSubs(config, nonOwned),
     uploadFeesPiconeros,
     description: 'StasherNews posting fee',

@@ -47,8 +47,6 @@ describe('activeSubs authed path (raw SQL) camelCase column contract', () => {
     for (const sub of subs) {
       expect(typeof sub.postPremiumPiconeros).toBe('bigint')
       expect(typeof sub.commentPremiumPiconeros).toBe('bigint')
-      expect(sub.postPremiumPiconeros).toBeGreaterThanOrEqual(0n)
-      expect(sub.commentPremiumPiconeros).toBeGreaterThanOrEqual(0n)
     }
   })
 

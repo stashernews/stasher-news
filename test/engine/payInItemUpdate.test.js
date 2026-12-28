@@ -800,6 +800,58 @@ test('an edit adding exactly one non-owned walleted turf routes owner-direct and
   expect(liveItem.subNames).toEqual([subName])
 })
 
+test('a repost into a discounted turf quotes the floor minus the discount and still defers', async () => {
+  const userId = await createUser()
+  const owner = await createUser()
+  await ensureFeeConfig()
+  const subName = `r10-discount-${Date.now()}`
+  await createSub(owner, subName, { postPremiumPiconeros: -300_000_000n })
+  // a second valid stagenet primary: the owner-direct repost test above creates
+  // an account with PRIMARY, and MoneroAccount (address, network) is unique
+  const account = await prisma.moneroAccount.create({
+    data: { ownerUserId: owner, address: '547zm7vAhgDWRN4bcoMth7FeLu58nbEVXjgoj8fHifAhV5T2eEU2XEyEJRs7kTFs3PiLthBGxPHiZTjXzgr8h9nq96Euk2e', label: 'test-turf-owner', network: 'STAGENET', status: 'ACTIVE' }
+  })
+  created.accounts.push(account.id)
+  const { id: itemId } = await createRootPost(userId, { subNames: [] })
+  getItem.mockResolvedValue({ id: itemId, payIn: null })
+
+  process.env.TURF_OWNER_FEES = '1'
+  let result
+  try {
+    result = await pay(
+      'ITEM_UPDATE',
+      { id: String(itemId), text: 'discounted turf', subNames: [subName] },
+      { me: { id: userId } }
+    )
+  } finally {
+    delete process.env.TURF_OWNER_FEES
+  }
+  created.payIns.push(result.id)
+  created.subFeePids.push(result.moneroPaymentId)
+
+  expect(result.moneroPaymentId).toMatch(/^[0-9a-f]{16}$/)
+  expect(result.moneroSubaddressMajor).toBeNull()
+  expect(await prisma.pendingItemUpdate.findUnique({ where: { payInId: result.id } })).toBeTruthy()
+  expect((await prisma.item.findUnique({ where: { id: itemId } })).subNames).toEqual([])
+
+  const config = await prisma.platformFeeConfig.findUnique({ where: { id: 1 } })
+  const expected = config.postingFeeFloorPiconeros - 300_000_000n
+  expect(moneroUriAmountPiconeros(result.moneroUri)).toBe(expected)
+
+  const payInRow = await prisma.payIn.findUnique({ where: { id: result.id } })
+  await applySubFeeReceipt(prisma, {
+    feePayIn: payInRow,
+    paymentId: result.moneroPaymentId,
+    txHash: randomUUID().replaceAll('-', ''),
+    piconeros: expected,
+    height: 1234,
+    confirmations: 10
+  })
+  const liveItem = await prisma.item.findUnique({ where: { id: itemId } })
+  expect(liveItem.text).toBe('discounted turf')
+  expect(liveItem.subNames).toEqual([subName])
+})
+
 test('removing turfs and adding owned turfs stay free and apply immediately (R10)', async () => {
   const userId = await createUser()
   const oldA = `r10-old-a-${Date.now()}`
