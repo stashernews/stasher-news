@@ -1,5 +1,7 @@
-import { USER_ID } from '@/lib/constants'
+import { MAX_ITEM_MENTIONS_PER_ITEM, MAX_MENTION_CANDIDATES, MAX_MENTIONS_PER_ITEM, USER_ID } from '@/lib/constants'
 import { deleteReminders, getDeleteAt, getRemindAt } from '@/lib/item'
+
+const MAX_PG_INT = 2147483647
 
 export async function getSubs (models, { subNames, parentId }) {
   if (!subNames && !parentId) {
@@ -55,33 +57,65 @@ export async function getItemResult (tx, { id }) {
   )[0]
 }
 
-export async function getMentions (tx, { names, userId }) {
-  if (!names?.length) return []
+export async function getMentions (tx, { names, userId, limit = MAX_MENTIONS_PER_ITEM }) {
+  if (!Array.isArray(names) || !names.length || !(limit > 0)) return []
+
+  const candidates = []
+  const order = new Map()
+  for (const name of names) {
+    if (candidates.length >= MAX_MENTION_CANDIDATES) break
+    if (typeof name !== 'string') continue
+    const key = name.toLowerCase()
+    if (!key || order.has(key)) continue
+    order.set(key, candidates.length)
+    candidates.push(name)
+  }
+  if (!candidates.length) return []
 
   const users = await tx.user.findMany({
     where: {
-      name: { in: names },
+      name: { in: candidates },
       id: { not: userId || USER_ID.anon }
-    }
+    },
+    select: { id: true, name: true }
   })
-  return users.map(user => ({ userId: user.id }))
+  users.sort((a, b) => (order.get(a.name?.toLowerCase()) ?? Infinity) - (order.get(b.name?.toLowerCase()) ?? Infinity))
+  return users.slice(0, limit).map(user => ({ userId: user.id }))
 }
 
-// item links found in a post's text, plus the item its url quotes
-export function withQuotedItemId (itemIds, quotedId) {
-  return quotedId ? [...new Set([...itemIds, quotedId])] : itemIds
+// item links found in a post's text, with any quoted item placed first so it
+// is preserved under candidate and per-item mention caps
+export function withQuotedItemId (itemIds = [], quotedId) {
+  const list = Array.isArray(itemIds) ? itemIds : []
+  if (!quotedId) return list
+  const q = Number(quotedId)
+  if (!Number.isInteger(q) || q <= 0 || q > MAX_PG_INT) return list
+  return [q, ...list.filter(id => Number(id) !== q)]
 }
 
-export const getItemMentions = async (tx, { itemIds, userId }) => {
-  if (!itemIds?.length) return []
+export const getItemMentions = async (tx, { itemIds, userId, limit = MAX_ITEM_MENTIONS_PER_ITEM }) => {
+  if (!Array.isArray(itemIds) || !itemIds.length || !(limit > 0)) return []
+
+  const candidates = []
+  const order = new Map()
+  for (const rawId of itemIds) {
+    if (candidates.length >= MAX_MENTION_CANDIDATES) break
+    const id = Number(rawId)
+    if (!Number.isInteger(id) || id <= 0 || id > MAX_PG_INT || order.has(id)) continue
+    order.set(id, candidates.length)
+    candidates.push(id)
+  }
+  if (!candidates.length) return []
 
   const referee = await tx.item.findMany({
     where: {
-      id: { in: itemIds },
+      id: { in: candidates },
       userId: { not: userId || USER_ID.anon }
-    }
+    },
+    select: { id: true }
   })
-  return referee.map(r => ({ refereeId: r.id }))
+  referee.sort((a, b) => (order.get(a.id) ?? Infinity) - (order.get(b.id) ?? Infinity))
+  return referee.slice(0, limit).map(r => ({ refereeId: r.id }))
 }
 
 export async function performBotBehavior (tx, { text, id, userId = USER_ID.anon }) {

@@ -155,7 +155,8 @@ export default {
             ${whereClause(
               '"Item".created_at < $2',
               '"Mention"."userId" = $1',
-              '"Item"."userId" <> $1'
+              '"Item"."userId" <> $1',
+              '"Item".bio = FALSE'
             )}
             ORDER BY "sortTime" DESC
             LIMIT ${LIMIT}`
@@ -174,7 +175,8 @@ export default {
             ${whereClause(
               '"ItemMention".created_at < $2',
               '"Referrer"."userId" <> $1',
-              '"Referee"."userId" = $1'
+              '"Referee"."userId" = $1',
+              '"Referrer".bio = FALSE'
             )}
             ORDER BY "sortTime" DESC
             LIMIT ${LIMIT}`

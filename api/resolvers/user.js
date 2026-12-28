@@ -453,6 +453,7 @@ export default {
             '"Mention"."userId" = $1',
             '"Mention".created_at > $2',
             '"Item"."userId" <> $1',
+            '"Item".bio = FALSE',
             activeOrMine(me),
             investmentFilter,
             muteClause(me)
@@ -474,6 +475,7 @@ export default {
             '"ItemMention".created_at > $2',
             '"Item"."userId" <> $1',
             '"Referee"."userId" = $1',
+            '"Item".bio = FALSE',
             activeOrMine(me),
             investmentFilter,
             muteClause(me)
@@ -788,14 +790,14 @@ export default {
         throw new GqlAuthenticationError()
       }
 
-      await validateSchema(bioSchema, { text })
+      const { text: bioText } = await validateSchema(bioSchema, { text })
 
       const user = await userLoader.load(me.id)
 
       if (user?.bioId) {
-        return await updateItem(parent, { id: user.bioId, bio: true, text, title: `@${user?.name}'s bio`, sendProtocolId }, ctx)
+        return await updateItem(parent, { id: user.bioId, bio: true, text: bioText, title: `@${user?.name}'s bio`, sendProtocolId }, ctx)
       } else {
-        return await createItem(parent, { bio: true, text, title: `@${user?.name}'s bio`, sendProtocolId }, ctx)
+        return await createItem(parent, { bio: true, text: bioText, title: `@${user?.name}'s bio`, sendProtocolId }, ctx)
       }
     },
     generateApiKey: async (parent, { id }, { models, me, userLoader }) => {

@@ -48,3 +48,11 @@ test('pushes a quote edit that still quotes its target', async () => {
   await notifyQuoteEdit({ data: { itemId: 10, targetId: 20 }, models: m })
   expect(notifyItemMention).toHaveBeenCalledWith(expect.objectContaining({ quoteEdit: true }))
 })
+
+test('does not push a quote edit for a bio referrer', async () => {
+  const referrer = item({ id: 10, bio: true, url: `${process.env.NEXT_PUBLIC_URL}/items/20` })
+  const referee = item({ id: 20 })
+  const m = models(referrer, referee)
+  await notifyQuoteEdit({ data: { itemId: 10, targetId: 20 }, models: m })
+  expect(notifyItemMention).not.toHaveBeenCalled()
+})

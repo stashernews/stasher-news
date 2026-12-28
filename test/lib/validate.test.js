@@ -1,6 +1,6 @@
 /* eslint-env jest */
-import { settingsSchema, territorySchema, filterXmrValidator, bountySchema, actSchema, validateSchema, discussionSchema, jobSchema } from '@/lib/validate'
-import { BOUNTY_MIN_PICONEROS, BOOST_MIN, BOOST_MAX } from '@/lib/constants'
+import { settingsSchema, territorySchema, filterXmrValidator, bountySchema, actSchema, validateSchema, discussionSchema, jobSchema, bioSchema } from '@/lib/validate'
+import { BOUNTY_MIN_PICONEROS, BOOST_MIN, BOOST_MAX, MAX_BIO_TEXT_LENGTH } from '@/lib/constants'
 import { GqlInputError, E_BAD_INPUT } from '@/lib/error'
 import { formatGraphqlError } from '@/lib/formatGraphqlError'
 
@@ -246,5 +246,21 @@ describe('control characters are refused', () => {
     ['location, trailing 0x01', { location: 'berlin\u0001' }]
   ])('a trimmed control in a job field is refused: %s', async (_, patch) => {
     await expect(validateSchema(jobSchema({}), { ...job, ...patch })).rejects.toThrow(GqlInputError)
+  })
+})
+
+describe('bioSchema length bounds', () => {
+  it('accepts up to MAX_BIO_TEXT_LENGTH characters and trims surrounding whitespace', async () => {
+    const exact = 'a'.repeat(MAX_BIO_TEXT_LENGTH)
+    await expect(validateSchema(bioSchema, { text: `  ${exact}  ` })).resolves.toEqual({ text: exact })
+  })
+
+  it('rejects text longer than MAX_BIO_TEXT_LENGTH characters', async () => {
+    await expect(validateSchema(bioSchema, { text: 'a'.repeat(MAX_BIO_TEXT_LENGTH + 1) }))
+      .rejects.toThrow('-1 characters remaining')
+  })
+
+  it('rejects empty or whitespace-only text', async () => {
+    await expect(validateSchema(bioSchema, { text: '   ' })).rejects.toThrow(GqlInputError)
   })
 })

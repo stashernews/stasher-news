@@ -11,6 +11,7 @@ import { USER_FULL } from '@/fragments/users'
 import { getGetServerSideProps } from '@/api/ssrApollo'
 import { FeeButtonProvider } from '@/components/fee-button'
 import { bioSchema } from '@/lib/validate'
+import { MAX_BIO_TEXT_LENGTH } from '@/lib/constants'
 import { useRouter } from 'next/router'
 import PageLoading from '@/components/page-loading'
 import Custom404 from '../404'
@@ -87,6 +88,7 @@ export function BioForm ({ handleDone, bio, me }) {
             topLevel
             name='text'
             minRows={6}
+            lengthOptions={{ maxLength: MAX_BIO_TEXT_LENGTH, show: true }}
           />
           <ItemButtonBar createText='save' onCancel={handleDone} />
         </Form>

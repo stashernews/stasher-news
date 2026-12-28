@@ -407,10 +407,10 @@ export async function onBegin (tx, payInId, args) {
     }
   }
 
-  const { userNames, itemIds } = extractMentions(data.text)
-  const mentions = await getMentions(tx, { names: userNames, userId: payIn.userId })
-  const quoteTarget = quotedItemId({ url: data.url, parentId, subNames })
-  const itemMentions = await getItemMentions(tx, { itemIds: withQuotedItemId(itemIds, quoteTarget), userId: payIn.userId })
+  const { userNames, itemIds } = data.bio ? { userNames: [], itemIds: [] } : extractMentions(data.text)
+  const mentions = data.bio ? [] : await getMentions(tx, { names: userNames, userId: payIn.userId })
+  const quoteTarget = data.bio ? null : quotedItemId({ url: data.url, parentId, subNames })
+  const itemMentions = data.bio ? [] : await getItemMentions(tx, { itemIds: withQuotedItemId(itemIds, quoteTarget), userId: payIn.userId })
 
   // start with median vote
   if (payIn.userId !== USER_ID.anon) {

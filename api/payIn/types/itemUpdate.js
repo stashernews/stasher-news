@@ -1,4 +1,4 @@
-import { BOSS_RETRY, PAID_ACTION_PAYMENT_METHODS } from '@/lib/constants'
+import { BOSS_RETRY, MAX_ITEM_MENTIONS_PER_ITEM, MAX_MENTIONS_PER_ITEM, PAID_ACTION_PAYMENT_METHODS } from '@/lib/constants'
 import { Prisma } from '@prisma/client'
 import { GqlInputError } from '@/lib/error'
 import { alert } from '@/lib/alert'
@@ -8,7 +8,7 @@ import { getItemMentions, withQuotedItemId, getMentions, performBotBehavior, get
 import { extractMentions } from '@/lib/lexical/server/mentions'
 import { canonicalizeItemText, canonicalizeItemUrl } from '@/lib/url'
 import { quotedItemId } from '@/lib/item'
-import { notifyItemMention, notifyMention } from '@/lib/webPush'
+import { notifyItemMentions, notifyMentions } from '@/lib/webPush'
 import * as MEDIA_UPLOAD from './mediaUpload'
 import { getItem } from '@/api/resolvers/item'
 import { subsDiff } from '@/lib/subs'
@@ -210,15 +210,16 @@ export async function applyItemUpdate (tx, payIn, args) {
   // updateMany is the intersection of the old and new
   const difference = (a = [], b = [], key = 'userId') => a.filter(x => !b.find(y => y[key] === x[key]))
 
-  const { userNames, itemIds } = textUnchanged ? { userNames: [], itemIds: [] } : extractMentions(data.text)
-  const mentions = textUnchanged ? [] : await getMentions(tx, { names: userNames, userId: args.userId })
+  const bio = Boolean(old.bio)
+  const { userNames, itemIds } = bio || textUnchanged ? { userNames: [], itemIds: [] } : extractMentions(data.text)
+  const mentions = bio || textUnchanged ? [] : await getMentions(tx, { names: userNames, userId: args.userId })
   // item references come from the text and the quoted url, so a url-only
   // edit reconciles them against the stored text
-  const referencesUnchanged = textUnchanged && (data.url === undefined || data.url === old.url)
-  const referencedItemIds = textUnchanged ? extractMentions(old.text).itemIds : itemIds
+  const referencesUnchanged = !bio && textUnchanged && (data.url === undefined || data.url === old.url)
+  const referencedItemIds = bio ? [] : (textUnchanged ? extractMentions(old.text).itemIds : itemIds)
   const nextUrl = data.url === undefined ? old.url : data.url
-  const quoteTarget = quotedItemId({ ...old, url: nextUrl, subNames: subNames ?? old.subNames })
-  const itemMentions = referencesUnchanged
+  const quoteTarget = bio ? null : quotedItemId({ ...old, url: nextUrl, subNames: subNames ?? old.subNames })
+  const itemMentions = bio || referencesUnchanged
     ? []
     : await getItemMentions(tx, { itemIds: withQuotedItemId(referencedItemIds, quoteTarget), userId: args.userId })
   const existingUploadIds = new Set(old.itemUploads.map(u => u.uploadId))
@@ -335,7 +336,7 @@ export async function applyItemUpdate (tx, payIn, args) {
               }
             }
           },
-      mentions: textUnchanged
+      mentions: !bio && textUnchanged
         ? undefined
         : {
             deleteMany: {
@@ -540,20 +541,27 @@ export async function onPaidSideEffects (models, payInId) {
   })
 
   // an unpaid item is invisible to everyone but its author, so its edit must
-  // not push text to other users; a deleted item has no live surface at all
-  if (item.feeStatus === 'PENDING_FEE' || item.deletedAt) {
+  // not push text to other users; deleted items and bios do not notify
+  if (item.feeStatus === 'PENDING_FEE' || item.deletedAt || item.bio) {
     return
   }
 
   // Only notify for mentions added or refreshed by the edit.
-  for (const { userId, createdAt } of item.mentions) {
-    if (item.updatedAt.getTime() !== createdAt.getTime()) continue
-    notifyMention({ models, item, userId }).catch(console.error)
+  const mentionUserIds = item.mentions
+    .filter(({ createdAt }) => item.updatedAt.getTime() === createdAt.getTime())
+    .map(({ userId }) => userId)
+    .slice(0, MAX_MENTIONS_PER_ITEM)
+  if (mentionUserIds.length > 0) {
+    notifyMentions({ models, item, userIds: mentionUserIds }).catch(console.error)
   }
-  for (const { refereeItem, createdAt } of item.itemReferrers) {
-    if (quotedItemId(item) === refereeItem.id) continue
-    if (item.updatedAt.getTime() !== createdAt.getTime()) continue
-    notifyItemMention({ models, referrerItem: item, refereeItem }).catch(console.error)
+
+  const quoteId = quotedItemId(item)
+  const refereeItems = item.itemReferrers
+    .filter(({ refereeItem, createdAt }) => Number(quoteId) !== Number(refereeItem.id) && item.updatedAt.getTime() === createdAt.getTime())
+    .map(({ refereeItem }) => refereeItem)
+    .slice(0, MAX_ITEM_MENTIONS_PER_ITEM)
+  if (refereeItems.length > 0) {
+    notifyItemMentions({ models, referrerItem: item, refereeItems }).catch(console.error)
   }
 }
 

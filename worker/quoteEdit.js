@@ -6,7 +6,7 @@ export async function notifyQuoteEdit ({ data: { itemId, targetId }, models }) {
     models.item.findUnique({ where: { id: itemId } }),
     models.item.findUnique({ where: { id: targetId } })
   ])
-  if (!referrerItem || referrerItem.deletedAt || referrerItem.feeStatus === 'PENDING_FEE' ||
+  if (!referrerItem || referrerItem.bio || referrerItem.deletedAt || referrerItem.feeStatus === 'PENDING_FEE' ||
       !refereeItem || refereeItem.deletedAt) return
   // The edit may have been superseded before this job ran.
   if (quotedItemId(referrerItem) !== Number(targetId)) return

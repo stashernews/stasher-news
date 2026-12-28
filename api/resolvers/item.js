@@ -13,7 +13,7 @@ import {
   NOFOLLOW_LIMIT, UNKNOWN_LINK_REL, SN_ADMIN_IDS
 } from '@/lib/constants'
 import { unshorten } from '@/lib/unshorten'
-import { actSchema, bountySchema, commentSchema, discussionSchema, jobSchema, linkSchema, pollSchema, repostSchema, validateSchema } from '@/lib/validate'
+import { actSchema, bioSchema, bountySchema, commentSchema, discussionSchema, jobSchema, linkSchema, pollSchema, repostSchema, validateSchema } from '@/lib/validate'
 import { string } from '@/lib/yup'
 import { canQuote, defaultCommentSort, isJob, quotedItemId, deleteItemByAuthor } from '@/lib/item'
 import { itemPostType } from '@/lib/subs'
@@ -29,6 +29,7 @@ import { authorOrLiveWhere, authorOrLiveOrDeleted, authorOrLiveOrDeletedWhere, d
 // item.js — the wrapper below injects this module's getItem as ctx.readItem.
 import { useBoostCredit as redeemBoostCredit } from './boost-credit'
 import { assertItemCreateAllowance } from '@/api/payIn/itemCreateAllowance'
+import { assertItemUpdateAllowance } from '@/api/payIn/itemUpdateAllowance'
 import { parse } from 'tldts'
 import { shuffleArray } from '@/lib/rand'
 import pay from '../payIn'
@@ -1927,6 +1928,8 @@ export const updateItem = async (parent, { hash, hmac, sendProtocolId, ...item }
     throw new GqlInputError('item does not belong to you')
   }
 
+  assertItemUpdateAllowance({ userId: meId, isBio: !!old.bio })
+
   // Turf repost (2026-09-24): content edits can never change turfs — adding a
   // turf is a paid, always-available repost (repostItem), so the only
   // turf-addition path adds exactly one turf per call and every fee stays a
@@ -1998,8 +2001,9 @@ export const updateItem = async (parent, { hash, hmac, sendProtocolId, ...item }
   }
 
   if (old.bio) {
-    // prevent editing a bio like a regular item
-    item = { id: Number(item.id), text: item.text, title: `@${user.name}'s bio` }
+    // prevent editing a bio like a regular item and enforce the bio text cap
+    const { text: bioText } = await validateSchema(bioSchema, { text: item.text })
+    item = { id: Number(item.id), text: bioText, title: `@${user.name}'s bio` }
   } else if (old.parentId) {
     // prevent editing a comment like a post
     item = { id: Number(item.id), text: item.text }
