@@ -108,6 +108,30 @@ const pendingModels = (rowUnderLock) => {
 
 beforeEach(() => jest.clearAllMocks())
 
+test('a pending link edit without a snapshot respects a later item update', async () => {
+  const models = pendingModels({ ...liveRow(), updatedAt: new Date(2000), url: 'https://example.com/new' })
+  models.pendingItemUpdate.findUnique = async () => ({
+    id: 5,
+    itemId: 1,
+    oldText: 'body',
+    createdAt: new Date(1000),
+    args: serializePayInArgs({ id: 1, userId: 7, url: 'https://example.com/old' })
+  })
+  await expect(applyPendingItemUpdate(models, { id: 1, piconeros: 0n })).resolves.toBe(false)
+  expect(models.tx.item.update).not.toHaveBeenCalled()
+})
+
+test('a later URL correction survives settlement of a pending edit', async () => {
+  const tx = editTx({ ...liveRow(), url: 'https://example.com/original' })
+  tx.payIn.findUnique = async () => ({ id: 1, moneroPaymentId: 'abc' })
+  const models = pendingModels({ ...liveRow(), url: 'https://example.com/correction' })
+  tx.pendingItemUpdate = { create: async ({ data }) => { models.pendingItemUpdate.findUnique = async () => ({ ...data, id: 5 }) } }
+  await onBegin(tx, 1, { id: 1, userId: 7, url: 'https://example.com/deferred' })
+  await expect(applyPendingItemUpdate(models, { id: 1, piconeros: 0n })).resolves.toBe(false)
+  expect(models.tx.item.update).not.toHaveBeenCalled()
+  expect(models.tx.payIn.deleteMany).toHaveBeenCalled()
+})
+
 describe('a deletion that lands while the edit waits for the row lock', () => {
   test('the immediate path rejects with the resolver’s error for a deleted item and writes nothing', async () => {
     const tx = editTx(tombstone())

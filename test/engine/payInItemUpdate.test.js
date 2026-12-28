@@ -396,6 +396,24 @@ test('flipPendingToLive applies the deferred edit and marks the upload paid (ide
   expect((await prisma.item.findUnique({ where: { id: itemId } })).text).toBe(editedText)
 })
 
+test('a later link correction survives payment and the charged upload retains credit', async () => {
+  const userId = await createUser()
+  const { id } = await createRootPost(userId)
+  const uploadId = await createUpload(userId, { size: 11 * 1024 * 1024 })
+  const sharedId = await createUpload(await createUser(), { size: 11 * 1024 * 1024 })
+  getItem.mockResolvedValue({ id, payIn: null })
+  const result = await pay('ITEM_UPDATE', {
+    id: String(id), url: `https://example.com/uploads/${uploadId}`, uploadIds: [uploadId, sharedId]
+  }, { me: { id: userId } })
+  created.payIns.push(result.id)
+  const url = 'https://example.com/correction'
+  await prisma.item.update({ where: { id }, data: { url } })
+  await flipPendingToLive(prisma, result, moneroUriAmountPiconeros(result.moneroUri))
+  expect((await prisma.item.findUnique({ where: { id } })).url).toBe(url)
+  expect((await prisma.upload.findUnique({ where: { id: uploadId } })).paid).toBe(true)
+  expect((await prisma.upload.findUnique({ where: { id: sharedId } })).paid).toBe(false)
+})
+
 test('a deferred edit is dropped, not applied, when the item changed while the fee was in flight', async () => {
   const userId = await createUser()
   const { id: itemId } = await createRootPost(userId)

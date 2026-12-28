@@ -125,7 +125,7 @@ export async function onBegin (tx, payInId, args) {
   if (payIn.moneroSubaddressMajor != null || payIn.moneroPaymentId != null) {
     const item = await tx.item.findUnique({
       where: { id: parseInt(args.id) },
-      select: { userId: true, text: true }
+      select: { userId: true, text: true, url: true, title: true }
     })
     if (!item) throw new GqlInputError('item not found')
 
@@ -134,7 +134,7 @@ export async function onBegin (tx, payInId, args) {
         itemId: parseInt(args.id),
         payInId,
         oldText: item.text,
-        args: serializePayInArgs(args)
+        args: serializePayInArgs({ ...args, previousContent: { url: item.url, title: item.title } })
       }
     })
 
@@ -148,18 +148,19 @@ export async function onBegin (tx, payInId, args) {
 // reread under the row lock refuses a tombstone with the same input error, and
 // the deferred apply recognises the refusal by it.
 const ITEM_DELETED = 'item is deleted'
+const ITEM_CHANGED = 'item changed while edit was pending'
 
 // The edit body — factored out of onBegin so the observer can run it when a
 // deferred edit's fee lands (applyPendingItemUpdate) and the free-edit path can
 // run it immediately.
-export async function applyItemUpdate (tx, payIn, args) {
+export async function applyItemUpdate (tx, payIn, args, pending) {
   const { id, uploadIds = [], options: pollOptions = [], ...data } = args
   // An omitted subNames list is "distribution unchanged" — never an
   // instruction to clear every turf. Only an explicit array (including an
   // explicit empty one) drives membership additions/removals. Reposts and
   // the repost merge always provide the full list explicitly.
   const subNamesProvided = Array.isArray(args.subNames)
-  const subNames = subNamesProvided ? args.subNames : undefined
+  let subNames = subNamesProvided ? args.subNames : undefined
   // never persist signed imgproxy preview urls: decode them to their embedded
   // source url (canonical https://<host>/uploads/N) so text survives key rotations
   if (data.text) data.text = canonicalizeItemText(data.text)
@@ -204,6 +205,20 @@ export async function applyItemUpdate (tx, payIn, args) {
   // word, and it comes before any write: the deferred path can still drop the
   // edit in this transaction.
   if (old.deletedAt) throw new GqlInputError(ITEM_DELETED)
+  if (pending) {
+    // Older pending edits only recorded the original text.
+    const legacyLinkEdit = !pending.args.previousContent && (data.url !== undefined || data.title !== undefined)
+    if (legacyLinkEdit && old.updatedAt > pending.createdAt) throw new GqlInputError(ITEM_CHANGED)
+    const previous = { text: pending.oldText, ...pending.args.previousContent }
+    if (Object.keys(previous).some(key => data[key] !== undefined && old[key] !== previous[key])) {
+      throw new GqlInputError(ITEM_CHANGED)
+    }
+    // Merge memberships against the locked row so paid reposts remain additive.
+    if (subNamesProvided) {
+      subNames = [...new Set([...old.subNames, ...subNames])]
+      data.subNames = subNames
+    }
+  }
 
   // createMany is the set difference of the new - old
   // deleteMany is the set difference of the old - new
@@ -445,30 +460,14 @@ export async function applyPendingItemUpdate (models, payIn) {
 
     const item = await tx.item.findUnique({
       where: { id: pending.itemId },
-      select: { deletedAt: true, text: true, subNames: true, userId: true }
+      select: { deletedAt: true, userId: true }
     })
     if (!item || item.deletedAt) {
       logWarn('applyPendingItemUpdate: item missing/deleted; dropped deferred edit', { payInId: payIn.id, itemId: pending.itemId })
       return await drop()
     }
     const args = deserializePayInArgs(pending.args)
-    // The stale-text guard exists for deferred CONTENT edits: applying a stale
-    // full-text payload would revert the author's newer words. Text-less
-    // payloads (reposts carry only subNames) never touch text and the turf
-    // merge below is additive, so they must survive a concurrent edit
-    // (2026-09-26: a mid-flight typo fix was dropping PAID reposts).
-    if (args.text !== undefined && item.text !== pending.oldText) {
-      logWarn('applyPendingItemUpdate: item changed after a text edit was deferred; dropped deferred edit', { payInId: payIn.id, itemId: pending.itemId })
-      return await drop()
-    }
-
-    // Reposts are additive: the deferred list was captured at initiation, and a
-    // concurrent repost may have landed since. Merge (union) so a paid-for turf
-    // can never be deleted by a stale full-set list. Content edits carry the
-    // unchanged list, so the union is a no-op for them.
-    if (Array.isArray(args.subNames)) {
-      args.subNames = [...new Set([...item.subNames, ...args.subNames])]
-    }
+    delete args.previousContent
     const uploadIds = args.uploadIds ?? []
     if (uploadIds.length > 0) {
       const existingUploads = await tx.upload.findMany({ where: { id: { in: uploadIds } }, select: { id: true } })
@@ -510,13 +509,13 @@ export async function applyPendingItemUpdate (models, payIn) {
     // Quote eligibility is checked at submission. If the quote target was
     // deleted while the fee was pending, still apply the accepted edit.
     try {
-      await applyItemUpdate(tx, payIn, args)
+      await applyItemUpdate(tx, payIn, args, pending)
     } catch (err) {
       // The item was deleted after the lifecycle read above, while the edit
       // waited for the row lock. The refusal came before any write, so the
       // transaction is still usable for the drop.
-      if (!(err instanceof GqlInputError) || err.message !== ITEM_DELETED) throw err
-      logWarn('applyPendingItemUpdate: item deleted while the edit waited for the row lock; dropped deferred edit', { payInId: payIn.id, itemId: pending.itemId })
+      if (!(err instanceof GqlInputError) || ![ITEM_DELETED, ITEM_CHANGED].includes(err.message)) throw err
+      logWarn(`applyPendingItemUpdate: ${err.message}; dropped deferred edit`, { payInId: payIn.id, itemId: pending.itemId })
       return await drop()
     }
     return true
