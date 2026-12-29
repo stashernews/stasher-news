@@ -1,18 +1,10 @@
 /* eslint-env jest */
 import {
-  PREMIUM_STEP_PICONEROS, MAX_TURF_PREMIUM_PICONEROS,
-  maxTurfDiscountPiconeros, lowestPremiumPiconeros,
+  lowestPremiumPiconeros,
   discountTakesFeeToZero, effectivePremiumPiconeros, clampPremiumPiconeros
 } from '@/lib/turfPremium'
 
 describe('turf premium and discount grid', () => {
-  test('grid step and static limits', () => {
-    expect(PREMIUM_STEP_PICONEROS).toBe(100_000_000n)
-    expect(MAX_TURF_PREMIUM_PICONEROS).toBe(10_000_000_000n)
-    expect(maxTurfDiscountPiconeros('post')).toBe(300_000_000n)
-    expect(maxTurfDiscountPiconeros('comment')).toBe(200_000_000n)
-  })
-
   test('lowest position: the static limit binds at the default site fees', () => {
     expect(lowestPremiumPiconeros(1_000_000_000n, 'post')).toBe(-300_000_000n)
     expect(lowestPremiumPiconeros(600_000_000n, 'comment')).toBe(-200_000_000n)

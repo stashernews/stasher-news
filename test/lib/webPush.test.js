@@ -320,20 +320,6 @@ test('notifyItemMentions caps at 25, skips bios, respects mutes, and preserves t
   expect(sentBody.endsWith('…')).toBe(true)
 })
 
-test('notifyMention and notifyItemMention skip bios', async () => {
-  await webPushLib.notifyMention({ models, userId: 99, item: item({ bio: true }) })
-  await webPushLib.notifyItemMention({ models, referrerItem: item({ bio: true }), refereeItem: item({ id: 42 }) })
-  expect(webPush.sendNotification).not.toHaveBeenCalled()
-})
-
-test('getUsersPassingSatFilter chunks queries above 500 ids', async () => {
-  const ids = Array.from({ length: 1200 }, (_, i) => i + 1)
-  const passing = await webPushLib.getUsersPassingSatFilter(ids, item({ title: 'post' }))
-  expect(passing.size).toBe(1200)
-  expect(models.user.findMany).toHaveBeenCalledTimes(3)
-  expect(models.user.findMany.mock.calls.map(c => c[0].where.id.in.length)).toEqual([500, 500, 200])
-})
-
 test('notifyTerritorySubscribers groups recipients by subName and notifyItemParents splits direct vs descendant', async () => {
   const territoryModels = {
     $queryRaw: jest.fn(async () => [

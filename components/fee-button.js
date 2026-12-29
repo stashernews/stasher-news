@@ -289,7 +289,7 @@ function sortHelper (a, b) {
 const DEFAULT_BASE_LINE_ITEMS = {}
 const DEFAULT_USE_REMOTE_LINE_ITEMS = () => null
 
-export function applicableFeeLines (lines) {
+function applicableFeeLines (lines) {
   if (!lines.uploadFees || lines.uploadFees.omit) return lines
   const result = { ...lines }
   delete result.turfDiscount

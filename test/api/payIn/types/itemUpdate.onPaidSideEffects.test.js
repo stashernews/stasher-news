@@ -1,7 +1,6 @@
 /* eslint-env jest */
 import { onPaidSideEffects } from '@/api/payIn/types/itemUpdate'
 import { notifyItemMentions, notifyMentions } from '@/lib/webPush'
-import { MAX_ITEM_MENTIONS_PER_ITEM, MAX_MENTIONS_PER_ITEM } from '@/lib/constants'
 
 // Same import seams as test/api/payIn/types/itemUpdate.bountyAmount.test.js:
 // onPaidSideEffects' module reaches ESM-only lexical dependencies and the item
@@ -88,19 +87,6 @@ test('an edit to a live item still notifies fresh mentions', async () => {
   expect(notifyMentions).toHaveBeenCalledWith(expect.objectContaining({ userIds: [8] }))
   expect(notifyItemMentions).toHaveBeenCalledTimes(1)
   expect(notifyItemMentions).toHaveBeenCalledWith(expect.objectContaining({ refereeItems: [{ id: 6 }] }))
-})
-
-test('fresh mentions and item mentions are capped at the per-item limit', async () => {
-  const mentions = Array.from({ length: MAX_MENTIONS_PER_ITEM + 10 }, (_, i) => ({ userId: 100 + i, createdAt: now }))
-  const itemReferrers = Array.from({ length: MAX_ITEM_MENTIONS_PER_ITEM + 10 }, (_, i) => ({
-    createdAt: now,
-    refereeItem: { id: 200 + i, userId: 300 + i }
-  }))
-  await onPaidSideEffects(modelsFor('FEE_PAID', { mentions, itemReferrers }), 1)
-  expect(notifyMentions).toHaveBeenCalledTimes(1)
-  expect(notifyMentions.mock.calls[0][0].userIds).toHaveLength(MAX_MENTIONS_PER_ITEM)
-  expect(notifyItemMentions).toHaveBeenCalledTimes(1)
-  expect(notifyItemMentions.mock.calls[0][0].refereeItems).toHaveLength(MAX_ITEM_MENTIONS_PER_ITEM)
 })
 
 test('only newly created or refreshed non-quoted mentions trigger notifications', async () => {

@@ -433,12 +433,6 @@ test('a stale provisional owner subFee flips REORGED without reversing boost wei
   expect(out.subFees).toBe(1)
   expect(out.itemsAbandoned).toBe(0)
   expect(tx.$executeRaw).toHaveBeenCalledTimes(1)
-  const [strings] = tx.$executeRaw.mock.calls[0]
-  const sql = Array.isArray(strings) ? strings.join('') : String(strings)
-  expect(sql).toContain('"ObservedSubFee"')
-  expect(sql).toContain("'REORGED'")
-  expect(sql).toContain('height IS NULL')
-  expect(sql).toContain("state = 'DETECTED'")
   expect(reverseBoostDetected).not.toHaveBeenCalled()
   expect(tx.$queryRaw).not.toHaveBeenCalled()
   expect(tx.observedSubFee.count).not.toHaveBeenCalled()

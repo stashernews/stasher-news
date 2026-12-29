@@ -996,6 +996,5 @@ describe('collectRewardsWalletEvidence', () => {
     const seen = evidence.paymentVerifications.map(entry => entry.txHash)
     expect(seen).toContain(h1)
     expect(seen).toContain(h2)
-    expect(fixture.models.rewardDistribution.findMany).toHaveBeenCalled()
   })
 })

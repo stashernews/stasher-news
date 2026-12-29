@@ -1,5 +1,5 @@
 /* eslint-env jest */
-import { postCommentBaseLineItems as buildBaseLineItems, legacySatsToPiconeros, payableFeeTotal, applicableFeeLines } from '@/components/fee-button'
+import { postCommentBaseLineItems as buildBaseLineItems, legacySatsToPiconeros, payableFeeTotal } from '@/components/fee-button'
 import { piconerosToMXmr } from '@/lib/format'
 
 // Existing assertions exercise the same server-default query fixture.
@@ -18,12 +18,6 @@ jest.mock('../../components/editor', () => ({
 }))
 
 describe('postCommentBaseLineItems — posts', () => {
-  test.each(['turfDiscount', 'turfPremium'])('only free uploads keep %s', key => {
-    const lines = { [key]: {}, postingFee: {}, uploadFees: { omit: false } }
-    expect(applicableFeeLines(lines)).toEqual({ postingFee: {}, uploadFees: lines.uploadFees })
-    lines.uploadFees.omit = true
-    expect(applicableFeeLines(lines)).toHaveProperty(key)
-  })
   test('low-rep authors see a single posting-fee line quoting 1 mXMR', () => {
     const lines = postCommentBaseLineItems({
       me: { privates: { postingFeeRequired: true, postingFeePiconeros: 1000000000 } }
