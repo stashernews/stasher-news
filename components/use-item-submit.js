@@ -1,12 +1,15 @@
 import { useRouter } from 'next/router'
 import { useToast } from './toast'
 import usePayInMutation from '@/components/payIn/hooks/use-pay-in-mutation'
-import useCrossposter from './use-crossposter'
+import useCrossposter, { UPDATE_NOTE_ID } from './use-crossposter'
+import { getPendingCrosspost, recordPendingCrosspost } from '@/lib/pending-nostr-crosspost'
+import { useApolloClient } from '@apollo/client/react'
 import { useCallback } from 'react'
 import { toastUpsertSuccessMessages } from '@/lib/form'
 import { composeCallbacks } from '@/lib/compose-callbacks'
 import { getPayIn, isPostingFeeSubmit } from '@/lib/pay-in'
 import { useMe } from './me'
+import { useSiteSettings } from './site-settings'
 import { useBranding } from './territory-branding'
 import PostingFeeModal from './posting-fee-modal'
 import UploadFeeModal from './upload-fee-modal'
@@ -23,14 +26,16 @@ export default function useItemSubmit (mutation,
   { item, sub, onSuccessfulSubmit, onPostingFeePaid, navigateOnSubmit = true, extraValues = {}, payInMutationOptions = { } } = {}) {
   const router = useRouter()
   const toaster = useToast()
+  const client = useApolloClient()
   const crossposter = useCrossposter()
   const [upsertItem] = usePayInMutation(mutation)
   const { me } = useMe()
+  const siteSettings = useSiteSettings()
   const branding = useBranding()
   const showModal = useShowModal()
 
   return useCallback(
-    async ({ subNames: submittedSubNames, crosspost, title, options, bounty, status, ...values }, { resetForm }) => {
+    async ({ subNames: submittedSubNames, crosspost, importedNoteId, title, options, bounty, status, ...values }, { resetForm }) => {
       if (options) {
         // remove existing poll options since else they will be appended as duplicates
         options = options.slice(item?.poll?.options?.length || 0).filter(o => o.trim().length > 0)
@@ -83,11 +88,44 @@ export default function useItemSubmit (mutation,
       const response = getPayIn(data)
       const postId = response?.payerPrivates.result?.id
 
-      if (crosspost && postId) {
+      const isBounty = Number(values.bountyPiconeros) > 0
+      const shouldCrosspost = !item && Boolean(siteSettings?.nostrEnabled) && Boolean(crosspost) && !importedNoteId && Boolean(postId) && !isBounty
+      const feeGated = isPostingFeeSubmit(response)
+
+      if (!item && importedNoteId && postId) {
+        try {
+          await client.mutate({
+            mutation: UPDATE_NOTE_ID,
+            variables: { id: postId, noteId: importedNoteId }
+          })
+        } catch (err) {
+          console.error(err)
+          toaster.warning('post created, but could not link the nostr note id')
+        }
+      }
+
+      let preparedCrosspost = null
+      if (shouldCrosspost && feeGated && typeof crossposter.prepare === 'function') {
+        try {
+          preparedCrosspost = await crossposter.prepare(postId)
+          if (typeof window !== 'undefined') {
+            recordPendingCrosspost(window.localStorage, preparedCrosspost)
+          }
+        } catch (err) {
+          console.error(err)
+          toaster.warning('could not sign nostr crosspost now — you can crosspost from the post menu once live', { persistOnNavigate: true })
+        }
+      }
+
+      if (shouldCrosspost && !feeGated) {
         await crossposter(postId)
       }
 
       toastUpsertSuccessMessages(toaster, data, Object.keys(data)[0], values.text)
+
+      if (feeGated && preparedCrosspost) {
+        toaster.success('nostr crosspost signed and queued — it will publish automatically once the fee confirms', { persistOnNavigate: true })
+      }
 
       // StasherNews: an ITEM_CREATE beyond the free quota (posts AND replies)
       // returns a monero: URI for the fee and is PENDING_FEE until the
@@ -109,7 +147,7 @@ export default function useItemSubmit (mutation,
       // upload fee defers the edit server-side (PendingItemUpdate) until the fee
       // is observed, so it tracks the fee PayIn directly via UploadFeeModal
       // (PayIn.feeCovered) and returns to the item once the edit is published.
-      if (isPostingFeeSubmit(response)) {
+      if (feeGated) {
         resetForm?.()
         showModal(onClose => item
           ? <UploadFeeModal moneroUri={response.moneroUri} payInId={response.id} itemId={navigateOnSubmit ? item.id : undefined} onClose={onClose} />
@@ -117,7 +155,17 @@ export default function useItemSubmit (mutation,
               moneroUri={response.moneroUri} itemId={postId} onClose={onClose}
               // H2: fee-paid (not submit) is the moment the publish is durable,
               // so that's when the caller's draft cleanup may run
-              onPaid={() => onPostingFeePaid?.(data)}
+              onPaid={() => {
+                onPostingFeePaid?.(data)
+                if (!shouldCrosspost) return
+                const pending = preparedCrosspost ||
+                  (typeof window !== 'undefined' ? getPendingCrosspost(window.localStorage, postId, me?.id) : null)
+                if (pending && typeof crossposter.publishPrepared === 'function') {
+                  crossposter.publishPrepared(pending)
+                } else {
+                  crossposter(postId)
+                }
+              }}
             />,
         // the fee QR must survive any navigation fired during the submit
         // window — e.g. the drafts publish-cleanup strips ?draft via a
@@ -144,7 +192,7 @@ export default function useItemSubmit (mutation,
           await router.push(prefix + '/new')
         }
       }
-    }, [me, showModal, upsertItem, router, crossposter, item, onSuccessfulSubmit, onPostingFeePaid,
+    }, [me, siteSettings?.nostrEnabled, showModal, upsertItem, router, client, toaster, crossposter, item, onSuccessfulSubmit, onPostingFeePaid,
       navigateOnSubmit, extraValues, payInMutationOptions, branding]
   )
 }

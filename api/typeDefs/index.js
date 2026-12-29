@@ -24,6 +24,7 @@ import itemAddendum from './item-addendum'
 import siteSettings from './siteSettings'
 import turfGift from './turfGift'
 import ama from './ama'
+import nostr from './nostr'
 
 const common = gql`
   type Query {
@@ -45,4 +46,4 @@ const common = gql`
 `
 
 export default [common, user, item, message, notifications, invite,
-  sub, upload, growth, rewards, referrals, price, admin, blockHeight, domain, payIn, monero, rewardsWallet, bounty, phrase, draft, itemAddendum, siteSettings, turfGift, ama]
+  sub, upload, growth, rewards, referrals, price, admin, blockHeight, domain, payIn, monero, rewardsWallet, bounty, phrase, draft, itemAddendum, siteSettings, turfGift, ama, nostr]

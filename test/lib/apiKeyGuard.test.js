@@ -8,7 +8,7 @@ const SENSITIVE = [
   'unlinkAuth', 'generateApiKey', 'deleteApiKey', 'setName', 'setSettings',
   'registerMoneroAccount', 'unregisterMoneroAccount', 'initiateTip',
   'fundBounty', 'payBounty', 'reclaimBounty', 'rolloverBounty',
-  'createInvite', 'revokeInvite', 'linkPhrase', 'createAuth',
+  'createInvite', 'revokeInvite', 'linkPhrase', 'linkNostr', 'importNostrProfile', 'createAuth',
   'transferTerritory', 'setDomain', 'retryPayIn', 'paySub',
   'donateToRewards', 'pollVote', 'upsertSub', 'unarchiveTerritory', 'claimTurfGift',
   'savePushSubscription', 'deletePushSubscription', 'setPhoto', 'cropPhoto',

@@ -1,4 +1,5 @@
 import { useMe } from './me'
+import { useSiteSettings } from './site-settings'
 import { SubSelectInitial } from './sub-select'
 import useItemSubmit from './use-item-submit'
 import { useApolloClient, useQuery } from '@apollo/client/react'
@@ -37,6 +38,7 @@ export function usePostFormShared ({ item, subs, mutation, schemaFn, storageKeyP
   const shareTitle = router.query.title
   const shareText = router.query.text ? decodeURI(router.query.text) : undefined
   const { me } = useMe()
+  const siteSettings = useSiteSettings()
   const client = useApolloClient()
   const carry = useContext(PostCarryContext)
 
@@ -57,10 +59,16 @@ export function usePostFormShared ({ item, subs, mutation, schemaFn, storageKeyP
 
   const extras = typeof extraInitialValues === 'function' ? extraInitialValues({ draft }) : extraInitialValues
 
+  const hasLinkedNostr = Boolean(
+    me?.privates?.authMethods?.nostr || me?.privates?.nostrPubkey
+  )
+
   const initial = {
     title: item?.title || draft?.title || shareTitle || '',
     text: item?.text || draft?.text || shareText || '',
     url: item?.url || draft?.url || undefined,
+    crosspost: !item && !carry?.importedNoteId && Boolean(siteSettings?.nostrEnabled && hasLinkedNostr && me?.privates?.nostrCrossposting),
+    importedNoteId: carry?.importedNoteId || '',
     ...SubSelectInitial({ item, subs }),
     // draft turf wins over URL/turf defaults (incl. the bounty 'bounties'
     // preselect). the formik field is `subNames` (SubSelectInitial), NOT subName

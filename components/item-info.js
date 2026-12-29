@@ -256,12 +256,12 @@ export default function ItemInfo ({
                 <Link href={`/items/${item.id}/ots`} className='text-reset dropdown-item'>
                   opentimestamp
                 </Link>}
-              {isNostrEnabled(me?.privates?.authMethods) && item?.noteId && (
+              {(siteSettings?.nostrEnabled || isNostrEnabled(me?.privates?.authMethods)) && item?.noteId && (
                 <Dropdown.Item onClick={() => window.open(`https://njump.me/${item.noteId}`, '_blank', 'noopener,noreferrer,nofollow')}>
                   nostr note
                 </Dropdown.Item>
               )}
-              {isNostrEnabled(me?.privates?.authMethods) && item && item.mine && !item.noteId && !item.isJob && !item.parentId &&
+              {(siteSettings?.nostrEnabled || isNostrEnabled(me?.privates?.authMethods)) && item && item.mine && !item.noteId && !item.isJob && !item.parentId && !item.deletedAt && !item.bio && !isPendingFeeItem(item) && (Number(item.bountyPiconeros) <= 0 || ['FUNDED', 'AWARDED', 'EXPIRED', 'REFUNDED', 'ROLLED_OVER'].includes(item.bountyStatus)) &&
                 <CrosspostDropdownItem item={item} />}
               {me && !item.mine && !item.deletedAt &&
             (item.meDontLikePiconeros > meSats

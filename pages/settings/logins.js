@@ -8,7 +8,7 @@ import { useMutation, useQuery } from '@apollo/client/react'
 import { getGetServerSideProps } from '@/api/ssrApollo'
 import LoginButton from '@/components/login-button'
 import { signIn } from 'next-auth/react'
-import { SETTINGS } from '@/fragments/users'
+import { SETTINGS, ME } from '@/fragments/users'
 import { mirrorAuthCallbackUrl } from '@/lib/safe-url'
 import { useRouter } from 'next/router'
 import Info from '@/components/info'
@@ -20,6 +20,8 @@ import { useShowModal } from '@/components/modal'
 import { ObstacleButtons } from '@/components/obstacle'
 import { authErrorMessage } from '@/components/login'
 import { NostrAuth } from '@/components/nostr-auth'
+import NostrImportModal from '@/components/nostr-import-modal'
+import { clearNip46Session } from '@/lib/nostrConnect'
 import PhraseLinkButton from '@/components/phrase-link-button'
 import { useToast } from '@/components/toast'
 import { useMe } from '@/components/me'
@@ -46,21 +48,53 @@ export default function Logins ({ ssrData }) {
         <SettingsHeader />
         {hasOnlyOneAuthMethod(settings?.authMethods) && <AuthBanner />}
         {settings?.authMethods && (
-          <AuthMethods methods={settings.authMethods} apiKeyEnabled={settings.apiKeyEnabled} />
+          <AuthMethods
+            methods={settings.authMethods}
+            apiKeyEnabled={settings.apiKeyEnabled}
+            nostrPubkey={settings.nostrPubkey}
+            nostrAuthPubkey={data?.settings?.optional?.nostrAuthPubkey ?? ssrData?.settings?.optional?.nostrAuthPubkey}
+          />
         )}
       </div>
     </Layout>
   )
 }
 
+const LINK_NOSTR = gql`
+  mutation linkNostr($event: String!) {
+    linkNostr(event: $event) {
+      lightning
+      email
+      emailHint
+      twitter
+      github
+      nostr
+      phrase
+      phraseFingerprint
+    }
+  }
+`
+
 function NostrLinkButton ({ unlink, status }) {
   const showModal = useShowModal()
+  const toaster = useToast()
+  const [linkNostr] = useMutation(LINK_NOSTR, {
+    refetchQueries: [{ query: SETTINGS }, { query: ME }],
+    awaitRefetchQueries: true
+  })
   const text = status ? 'Unlink' : 'Link'
   const onClick = status
     ? unlink
     : () => showModal(onClose =>
       <div className='d-flex flex-column align-items-center'>
-        <NostrAuth text='Link' callbackUrl={mirrorAuthCallbackUrl('/settings/logins')} />
+        <NostrAuth
+          text='Link'
+          onSignedEvent={async (event) => {
+            await linkNostr({ variables: { event } })
+            toaster.success('linked nostr key')
+            showModal(closeImport => <NostrImportModal onClose={closeImport} />, { replaceModal: true })
+          }}
+        />
       </div>)
 
   return (
@@ -92,6 +126,7 @@ function UnlinkObstacle ({ onClose, type, unlinkAuth }) {
         onSubmit={async () => {
           try {
             await unlinkAuth({ variables: { authType: type, lastAuthConfirm: true } })
+            if (type === 'nostr') clearNip46Session()
             router.push('/settings/logins')
             onClose()
             toaster.success('unlinked auth method')
@@ -111,7 +146,7 @@ function UnlinkObstacle ({ onClose, type, unlinkAuth }) {
   )
 }
 
-function AuthMethods ({ methods, apiKeyEnabled }) {
+function AuthMethods ({ methods, apiKeyEnabled, nostrPubkey, nostrAuthPubkey }) {
   const showModal = useShowModal()
   const router = useRouter()
   const toaster = useToast()
@@ -131,6 +166,7 @@ function AuthMethods ({ methods, apiKeyEnabled }) {
           phraseFingerprint
         }
       }`, {
+      refetchQueries: [{ query: SETTINGS }, { query: ME }],
       update (cache, { data: { unlinkAuth } }) {
         cache.modify({
           id: 'ROOT_QUERY',
@@ -153,6 +189,8 @@ function AuthMethods ({ methods, apiKeyEnabled }) {
   const providers = enabledAuthProviders(methods)
 
   const unlink = async type => {
+    const clearsMatchingNip05 = type === 'nostr' &&
+      Boolean(nostrPubkey && nostrAuthPubkey && nostrPubkey.toLowerCase() === nostrAuthPubkey.toLowerCase())
     // if there's only one auth method left
     const links = providers.reduce((t, p) => t + (methods[p] ? 1 : 0), 0)
     if (links === 1) {
@@ -160,7 +198,12 @@ function AuthMethods ({ methods, apiKeyEnabled }) {
     } else {
       try {
         await unlinkAuth({ variables: { authType: type } })
-        toaster.success('unlinked auth method')
+        if (type === 'nostr') clearNip46Session()
+        toaster.success(
+          clearsMatchingNip05
+            ? 'unlinked nostr and cleared matching @stasher.news handle — you can re-add one in Settings anytime'
+            : 'unlinked auth method'
+        )
       } catch (err) {
         console.error(err)
         toaster.danger('failed to unlink auth method')

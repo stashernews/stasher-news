@@ -1,4 +1,4 @@
-import { S3Client, DeleteObjectsCommand } from '@aws-sdk/client-s3'
+import { S3Client, DeleteObjectsCommand, PutObjectCommand } from '@aws-sdk/client-s3'
 import { createPresignedPost as s3CreatePresignedPost } from '@aws-sdk/s3-presigned-post'
 import { PUBLIC_MEDIA_URL } from '@/lib/constants'
 import { verifiedMirrorOrigin } from '@/lib/safe-url'
@@ -119,6 +119,19 @@ export async function createPresignedPost ({ key, type, size, headers }) {
   }
 
   return post
+}
+
+export async function putObject ({ key, body, contentType }) {
+  const endpoint = resolveS3Endpoint(PUBLIC_MEDIA_URL)
+  const client = getS3Client(endpoint)
+  await client.send(new PutObjectCommand({
+    Bucket,
+    Key: String(key),
+    Body: body,
+    ContentType: contentType,
+    CacheControl: 'max-age=31536000',
+    ACL: 'public-read'
+  }))
 }
 
 export async function deleteObjects (keys) {

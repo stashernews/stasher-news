@@ -14,6 +14,7 @@ import classNames from 'classnames'
 import { useRouter } from 'next/router'
 import { useServiceWorker } from './serviceworker'
 import { useState } from 'react'
+import { clearNip46Session } from '@/lib/nostrConnect'
 
 export default function LoginButton ({ text, type, className, onClick, disabled }) {
   let Icon, variant
@@ -98,6 +99,7 @@ export function LoginWithNymButton ({ className, callbackUrl, disabled }) {
                   if (Number(account.id) === Number(pointerCookie)) return
                   try {
                     await prepareAccountSwitch()
+                    clearNip46Session()
                     setPointerCookie(account.id, cookieOptions({ httpOnly: false }))
                     router.reload()
                   } catch {

@@ -1,6 +1,7 @@
 import { getSiteSettings } from '@/lib/siteSettings'
 import { getCachedPlatformFeeConfig } from '@/api/monero/postingFee'
 import { isOnionOriginUrl } from '@/lib/safe-url'
+import { isAuthProviderEnabled } from '@/lib/authProviderEnv'
 import { DEFAULT_MIN_TIP_PICONEROS } from '@/lib/constants'
 import { DOWNVOTE_DEFAULT_PICONEROS } from '@/lib/downvote'
 
@@ -18,6 +19,7 @@ export default {
       return {
         ...Object.fromEntries(keys.map(key => [key, settings[key]])),
         onionHost: isOnionOriginUrl(`http://${onionHost}`, onionHost) ? onionHost : null,
+        nostrEnabled: isAuthProviderEnabled('nostr'),
         postingFeeFloorPiconeros: fees?.postingFeeFloorPiconeros ?? 1000000000n,
         commentFeePiconeros: fees?.commentFeePiconeros ?? 600000000n,
         minTipPiconeros: fees?.minTipPiconeros ?? BigInt(DEFAULT_MIN_TIP_PICONEROS),

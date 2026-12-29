@@ -16,6 +16,8 @@ import { unshorten } from '@/lib/unshorten'
 import { actSchema, bioSchema, bountySchema, commentSchema, discussionSchema, jobSchema, linkSchema, pollSchema, repostSchema, validateSchema } from '@/lib/validate'
 import { string } from '@/lib/yup'
 import { canQuote, defaultCommentSort, isJob, quotedItemId, deleteItemByAuthor } from '@/lib/item'
+import { isAuthProviderEnabled } from '@/lib/authProviderEnv'
+import { validateNoteId } from '@/lib/nostr'
 import { itemPostType } from '@/lib/subs'
 import { datePivot, whenRange } from '@/lib/time'
 import { uploadIdsFromText, assertOwnedAvatarUpload } from './upload'
@@ -1271,16 +1273,52 @@ export default {
       }
     },
     updateNoteId: async (parent, { id, noteId }, { me, models }) => {
+      if (!me) {
+        throw new GqlAuthenticationError()
+      }
+      assertApiKeyNotPermitted({ me })
+      if (!isAuthProviderEnabled('nostr')) {
+        throw new GqlInputError('nostr is not enabled')
+      }
       if (!id) {
         throw new GqlInputError('id required')
       }
+      const itemId = Number(id)
+      if (!Number.isInteger(itemId) || itemId <= 0) {
+        throw new GqlInputError('invalid id')
+      }
+      const validated = validateNoteId(noteId)
+      if (!validated) {
+        throw new GqlInputError('invalid nostr note id')
+      }
 
-      await models.item.update({
-        where: { id: Number(id), userId: Number(me.id) },
-        data: { noteId }
+      const item = await models.item.findUnique({
+        where: { id: itemId },
+        select: { id: true, userId: true, parentId: true, bio: true, deletedAt: true, subNames: true }
       })
+      if (!item || Number(item.userId) !== Number(me.id)) {
+        throw new GqlInputError('item not found')
+      }
+      if (item.parentId || item.bio || item.deletedAt || isJob(item)) {
+        throw new GqlInputError('cannot link a nostr note to this item')
+      }
 
-      return { id, noteId }
+      try {
+        await models.item.update({
+          where: { id: itemId, userId: Number(me.id) },
+          data: { noteId: validated.noteId }
+        })
+      } catch (error) {
+        if (error.code === 'P2002') {
+          throw new GqlInputError('this nostr note is already linked to another post')
+        }
+        if (error.code === 'P2025') {
+          throw new GqlInputError('item not found')
+        }
+        throw error
+      }
+
+      return { id, noteId: validated.noteId }
     },
     pollVote: async (parent, { id, sendProtocolId }, { me, models }) => {
       if (!me) {

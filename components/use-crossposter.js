@@ -1,268 +1,323 @@
-import { useCallback } from 'react'
-import { useToast } from './toast'
-import { Button } from 'react-bootstrap'
-import Nostr, { DEFAULT_CROSSPOSTING_RELAYS } from '@/lib/nostr'
+import { useCallback, useMemo } from 'react'
 import { gql } from '@apollo/client'
-import { useApolloClient, useMutation, useQuery } from '@apollo/client/react'
+import { useApolloClient } from '@apollo/client/react'
+import { nip19 } from 'nostr-tools'
+import { Button } from 'react-bootstrap'
+import { useToast } from './toast'
+import { useMe } from './me'
+import { useShowModal } from './modal'
+import NostrSignerModal from './nostr-signer-modal'
+import { DEFAULT_CROSSPOSTING_RELAYS } from '@/lib/nostr'
+import {
+  clearNip46Session,
+  createClientFromNip46Session,
+  loadNip46Session,
+  publishEventToRelays,
+  saveNip46Session
+} from '@/lib/nostrConnect'
+import {
+  claimInFlightCrosspost,
+  releaseInFlightCrosspost,
+  removePendingCrosspost
+} from '@/lib/pending-nostr-crosspost'
+import { splitMoneroWallText, stripMoneroWallMarker } from '@/lib/monero-wall'
+import { bountyPiconerosOf } from '@/lib/bounty'
+import { piconerosToXmrDecimal } from '@/lib/format'
 import { SETTINGS } from '@/fragments/users'
 import { ITEM_FULL_FIELDS, POLL_FIELDS } from '@/fragments/items'
 
-function itemToContent (item, { includeTitle = true } = {}) {
-  let content = includeTitle ? item.title : ''
+export const UPDATE_NOTE_ID = gql`
+  mutation updateNoteId($id: ID!, $noteId: String!) {
+    updateNoteId(id: $id, noteId: $noteId) {
+      id
+      noteId
+    }
+  }
+`
 
+const CROSSPOST_ITEM_QUERY = gql`
+  ${ITEM_FULL_FIELDS}
+  ${POLL_FIELDS}
+  query CrosspostItem($id: ID!) {
+    item(id: $id) {
+      ...ItemFullFields
+      ...PollFields
+    }
+  }
+`
+
+function siteBaseUrl () {
+  return (process.env.NEXT_PUBLIC_URL || 'https://stasher.news').replace(/\/+$/, '')
+}
+
+function hashtagTagsForItem (item) {
+  const tags = [['t', 'stashernews']]
+  const seen = new Set(['stashernews'])
+  for (const sub of item.subNames || []) {
+    if (typeof sub !== 'string') continue
+    const clean = sub.trim().toLowerCase().replace(/[^a-z0-9_]/g, '')
+    if (clean && !seen.has(clean)) {
+      seen.add(clean)
+      tags.push(['t', clean])
+    }
+  }
+  return tags
+}
+
+export function itemToContent (item, { includeTitle = true, baseUrl = siteBaseUrl() } = {}) {
+  const isLockedWall = Boolean(item.moneroWall && !item.moneroWall.publiclyUnlocked)
+  const rawBody = typeof item.text === 'string' ? item.text : ''
+  const body = isLockedWall
+    ? (splitMoneroWallText(rawBody).teaserText || '')
+    : (stripMoneroWallMarker(rawBody) || '')
+
+  let content = includeTitle && item.title ? item.title : ''
   if (item.url) {
     content += `\n${item.url}`
   }
-
-  if (item.text) {
-    content += `\n\n${item.text}`
+  if (body.trim()) {
+    content += `\n\n${body.trim()}`
   }
 
-  content += `\n\nhttps://stasher.news/items/${item.id}`
+  const link = `${baseUrl}/items/${item.id}`
+  content += isLockedWall
+    ? `\n\nRead full post on Stasher News:\n${link}`
+    : `\n\n${link}`
 
   return content.trim()
 }
 
-function discussionToEvent (item) {
-  const createdAt = Math.floor(Date.now() / 1000)
+export function buildCrosspostEvent (item, { nowSeconds = Math.floor(Date.now() / 1000), baseUrl = siteBaseUrl() } = {}) {
+  const hashtags = hashtagTagsForItem(item)
+  const itemUrl = `${baseUrl}/items/${item.id}`
 
-  return {
-    created_at: createdAt,
-    kind: 30023,
-    content: itemToContent(item, { includeTitle: false }),
-    tags: [
-      ['d', item.id.toString()],
-      ['title', item.title],
-      ['published_at', createdAt.toString()]
-    ]
+  if (Number(item.bountyPiconeros) > 0) {
+    const xmrAmount = piconerosToXmrDecimal(bountyPiconerosOf(item.bountyPiconeros))
+    return {
+      created_at: nowSeconds,
+      kind: 30402,
+      content: itemToContent(item, { baseUrl }),
+      tags: [
+        ['d', String(item.id)],
+        ['title', item.title],
+        ['location', itemUrl],
+        ['price', xmrAmount, 'XMR'],
+        ['t', 'bounty'],
+        ['published_at', String(nowSeconds)],
+        ...hashtags
+      ]
+    }
   }
-}
 
-function linkToEvent (item) {
-  const createdAt = Math.floor(Date.now() / 1000)
+  if (item.pollCost || item.poll?.options?.length > 0) {
+    const expiresAt = item.pollExpiresAt
+      ? Math.floor(new Date(item.pollExpiresAt).getTime() / 1000)
+      : nowSeconds + 86400
+    return {
+      created_at: nowSeconds,
+      kind: 1,
+      content: itemToContent(item, { baseUrl }),
+      tags: [
+        ['poll', 'single', String(expiresAt), item.title, ...(item.poll?.options || []).map(op => String(op?.option ?? ''))],
+        ...hashtags
+      ]
+    }
+  }
 
+  if (item.url) {
+    return {
+      created_at: nowSeconds,
+      kind: 1,
+      content: itemToContent(item, { baseUrl }),
+      tags: hashtags
+    }
+  }
+
+  // Publish discussions as standard kind 1 notes so they appear in main Nostr
+  // feeds (Primal Notes, Monostr, Damus) and are accepted by general relays.
   return {
-    created_at: createdAt,
+    created_at: nowSeconds,
     kind: 1,
-    content: itemToContent(item),
-    tags: []
+    content: itemToContent(item, { includeTitle: true, baseUrl }),
+    tags: hashtags
   }
 }
 
-function pollToEvent (item) {
-  const createdAt = Math.floor(Date.now() / 1000)
-
-  const expiresAt = createdAt + 86400
-
-  return {
-    created_at: createdAt,
-    kind: 1,
-    content: itemToContent(item),
-    tags: [
-      ['poll', 'single', expiresAt.toString(), item.title, ...item.poll.options.map(op => op?.option.toString())]
-    ]
+export function noteIdForEvent (signedEvent) {
+  if (!signedEvent) return null
+  if (signedEvent.kind !== 1) {
+    const dTag = (signedEvent.tags || []).find(t => Array.isArray(t) && t[0] === 'd')?.[1] || ''
+    return nip19.naddrEncode({
+      kind: signedEvent.kind,
+      pubkey: signedEvent.pubkey,
+      identifier: dTag
+    })
   }
+  return nip19.noteEncode(signedEvent.id)
 }
 
-function bountyToEvent (item) {
-  const createdAt = Math.floor(Date.now() / 1000)
+export async function publishPreparedCrosspost ({ client, toaster, entry, storage }) {
+  if (!entry?.itemId || !entry?.signedEvent) return false
+  if (!claimInFlightCrosspost(entry.itemId)) return false
 
-  return {
-    created_at: createdAt,
-    kind: 30402,
-    content: itemToContent(item),
-    tags: [
-      ['d', item.id.toString()],
-      ['title', item.title],
-      ['location', `https://stasher.news/items/${item.id}`],
-      ['price', item.bounty.toString(), 'SATS'],
-      ['t', 'bounty'],
-      ['published_at', createdAt.toString()]
-    ]
+  try {
+    const relays = entry.relays?.length ? entry.relays : DEFAULT_CROSSPOSTING_RELAYS
+    const noteId = entry.noteId || noteIdForEvent(entry.signedEvent)
+    const { successfulRelays } = await publishEventToRelays(entry.signedEvent, relays)
+
+    if (successfulRelays.length > 0 && noteId) {
+      await client.mutate({
+        mutation: UPDATE_NOTE_ID,
+        variables: { id: entry.itemId, noteId }
+      })
+      if (storage) removePendingCrosspost(storage, entry.itemId)
+      toaster?.success?.(`crossposted to nostr (${successfulRelays.length}/${relays.length} relays)`)
+      return true
+    }
+
+    if (storage) removePendingCrosspost(storage, entry.itemId)
+    toaster?.warning?.('crossposting failed: no relays accepted the note — you can retry from the post menu')
+    return false
+  } catch (e) {
+    console.error(e)
+    toaster?.warning?.(`crossposting failed: ${e?.message || 'unknown error'}`)
+    return false
+  } finally {
+    releaseInFlightCrosspost(entry.itemId)
   }
 }
 
 export default function useCrossposter () {
   const toaster = useToast()
   const client = useApolloClient()
-  const { data } = useQuery(SETTINGS)
-  const userRelays = data?.settings?.privates?.nostrRelays || []
-  const relays = [...DEFAULT_CROSSPOSTING_RELAYS, ...userRelays]
+  const { me } = useMe()
+  const showModal = useShowModal()
 
-  const [updateNoteId] = useMutation(
-    gql`
-      mutation updateNoteId($id: ID!, $noteId: String!) {
-        updateNoteId(id: $id, noteId: $noteId) {
-          id
-          noteId
-        }
-      }`
-  )
-
-  const relayError = (failedRelays) => {
-    return new Promise(resolve => {
-      const handleSkip = () => {
-        resolve('skip')
-
-        removeToast()
-      }
-
-      const removeToast = toaster.warning(
-        <>
-          Crossposting failed for {failedRelays.join(', ')} <br />
-          <Button
-            variant='link' onClick={() => {
-              resolve('retry')
-              setTimeout(() => {
-                removeToast()
-              }, 1000)
+  const promptForRemoteSigner = useCallback(() => {
+    return new Promise((resolve, reject) => {
+      let connected = false
+      showModal(
+        onClose => (
+          <NostrSignerModal
+            onClose={onClose}
+            onConnected={(signer) => {
+              connected = true
+              resolve(signer)
             }}
-          >Retry
-          </Button>
-          {' | '}
-          <Button
-            variant='link' onClick={handleSkip}
-          >Skip
-          </Button>
-        </>,
+          />
+        ),
         {
-          onClose: () => handleSkip(),
-          autohide: false
+          persistOnNavigate: true,
+          onClose: () => {
+            if (!connected) reject(new Error('crosspost cancelled'))
+          }
         }
       )
     })
-  }
+  }, [showModal])
 
-  const crosspostError = (errorMessage) => {
-    return toaster.warning(`crossposting failed: ${errorMessage}`)
-  }
+  const notifyAuthUrl = useCallback((url) => {
+    toaster.warning(
+      <>
+        Please confirm signing on your remote signer{' '}
+        <Button
+          variant='link'
+          className='p-0 align-baseline text-dark fw-bold'
+          onClick={() => window.open(url, '_blank', 'noopener,noreferrer')}
+        >
+          open signer
+        </Button>
+      </>,
+      { autohide: false }
+    )
+  }, [toaster])
 
-  async function handleEventCreation (item) {
-    const determineItemType = (item) => {
-      const typeMap = {
-        url: 'link',
-        bounty: 'bounty',
-        pollCost: 'poll'
-      }
-
-      for (const [key, type] of Object.entries(typeMap)) {
-        if (item[key]) {
-          return type
-        }
-      }
-
-      // Default
-      return 'discussion'
+  const signEvent = useCallback(async (eventTemplate) => {
+    if (typeof window !== 'undefined' && window.nostr?.signEvent) {
+      return await window.nostr.signEvent(eventTemplate)
     }
 
-    const itemType = determineItemType(item)
-    switch (itemType) {
-      case 'discussion':
-        return discussionToEvent(item)
-      case 'link':
-        return linkToEvent(item)
-      case 'bounty':
-        return bountyToEvent(item)
-      case 'poll':
-        return pollToEvent(item)
-      default:
-        return crosspostError('Unknown item type')
-    }
-  }
-
-  const fetchItemData = async (itemId) => {
-    try {
-      const { data } = await client.query({
-        query: gql`
-        ${ITEM_FULL_FIELDS}
-        ${POLL_FIELDS}
-        query Item($id: ID!) {
-          item(id: $id) {
-            ...ItemFullFields
-            ...PollFields
-          }
-        }`,
-        variables: { id: itemId },
-        fetchPolicy: 'no-cache'
-      })
-
-      return data?.item
-    } catch (e) {
-      console.error(e)
-      return null
-    }
-  }
-
-  const crosspostItem = async item => {
-    let failedRelays
-    let allSuccessful = false
-    let noteId
-
-    const event = await handleEventCreation(item)
-    if (!event) return { allSuccessful, noteId }
-
-    do {
-      const nostr = new Nostr()
+    const expectedPubkey = me?.optional?.nostrAuthPubkey || me?.privates?.nostrPubkey
+    const cached = loadNip46Session(expectedPubkey)
+    if (cached) {
+      let cachedSigner = null
       try {
-        const result = await nostr.crosspost(event, { relays: failedRelays || relays })
-
-        if (result.error) {
-          failedRelays = []
-          throw new Error(result.error)
-        }
-
-        noteId = result.noteId
-        failedRelays = result?.failedRelays?.map(relayObj => relayObj.relay) || []
-
-        if (failedRelays.length > 0) {
-          const userAction = await relayError(failedRelays)
-
-          if (userAction === 'skip') {
-            toaster.success('Skipped failed relays.')
-            // wait 2 seconds then break
-            await new Promise(resolve => setTimeout(resolve, 2000))
-            break
-          }
-        } else {
-          allSuccessful = true
-        }
-      } catch (error) {
-        await crosspostError(error.message)
-
-        // wait 2 seconds to show error then break
-        await new Promise(resolve => setTimeout(resolve, 2000))
-        return { allSuccessful, noteId }
+        cachedSigner = createClientFromNip46Session(cached, { onAuthUrl: notifyAuthUrl })
+        const signed = await cachedSigner.signEvent(eventTemplate)
+        saveNip46Session(cachedSigner.toSession(signed.pubkey))
+        return signed
+      } catch {
+        clearNip46Session()
       } finally {
-        nostr.close()
+        cachedSigner?.close()
       }
-    } while (failedRelays.length > 0)
+    }
 
-    return { allSuccessful, noteId }
-  }
+    let signer = null
+    try {
+      signer = await promptForRemoteSigner()
+      signer.onAuthUrl = notifyAuthUrl
+      const signed = await signer.signEvent(eventTemplate)
+      saveNip46Session(signer.toSession(signed.pubkey))
+      return signed
+    } finally {
+      signer?.close()
+    }
+  }, [me?.optional?.nostrAuthPubkey, me?.privates?.nostrPubkey, promptForRemoteSigner, notifyAuthUrl])
+
+  const prepareCrosspost = useCallback(async (itemId) => {
+    if (!itemId) throw new Error('missing item id')
+    const { data: itemData } = await client.query({
+      query: CROSSPOST_ITEM_QUERY,
+      variables: { id: itemId },
+      fetchPolicy: 'no-cache'
+    })
+    const item = itemData?.item
+    if (!item) throw new Error('Could not load item to crosspost')
+
+    let userRelays = []
+    try {
+      const { data: settingsData } = await client.query({
+        query: SETTINGS,
+        fetchPolicy: 'cache-first'
+      })
+      userRelays = settingsData?.settings?.privates?.nostrRelays || []
+    } catch {}
+
+    const relays = [...new Set([...DEFAULT_CROSSPOSTING_RELAYS, ...userRelays])]
+    const eventTemplate = buildCrosspostEvent(item)
+    const signedEvent = await signEvent(eventTemplate)
+    const noteId = noteIdForEvent(signedEvent)
+
+    return {
+      itemId: String(itemId),
+      userId: me?.id != null ? String(me.id) : '',
+      signedEvent,
+      relays,
+      noteId
+    }
+  }, [client, signEvent, me?.id])
 
   const handleCrosspost = useCallback(async (itemId) => {
-    let noteId
-
+    if (!itemId) return
     try {
-      if (itemId) {
-        const item = await fetchItemData(itemId)
-
-        const crosspostResult = await crosspostItem(item)
-        noteId = crosspostResult?.noteId
-        if (noteId) {
-          await updateNoteId({
-            variables: {
-              id: itemId,
-              noteId
-            }
-          })
-        }
-      }
+      const prepared = await prepareCrosspost(itemId)
+      await publishPreparedCrosspost({ client, toaster, entry: prepared })
     } catch (e) {
       console.error(e)
-      await crosspostError(e.message)
+      toaster.warning(`crossposting failed: ${e?.message || 'unknown error'}`)
     }
-  }, [updateNoteId, relays, toaster])
+  }, [prepareCrosspost, client, toaster])
 
-  return handleCrosspost
+  return useMemo(() => {
+    const fn = (itemId) => handleCrosspost(itemId)
+    fn.prepare = prepareCrosspost
+    fn.publishPrepared = (entry) => publishPreparedCrosspost({
+      client,
+      toaster,
+      entry,
+      storage: typeof window !== 'undefined' ? window.localStorage : undefined
+    })
+    return fn
+  }, [handleCrosspost, prepareCrosspost, client, toaster])
 }

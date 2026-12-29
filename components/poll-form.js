@@ -8,6 +8,8 @@ import { UPSERT_POLL } from '@/fragments/payIn'
 import { usePostFormShared } from './use-post-form-shared'
 import DraftsMenu from './drafts-menu'
 import PageLoading from './page-loading'
+import NostrCrosspostField from './nostr-crosspost-field'
+import { ImportedNostrNoteChip } from './nostr-note-import'
 
 export function PollForm ({ item, subs, EditInfo, children }) {
   const initialOptions = item?.poll?.options.map(i => i.option)
@@ -42,6 +44,7 @@ export function PollForm ({ item, subs, EditInfo, children }) {
     >
       {!item && <div className='d-flex justify-content-end mb-2'><DraftsMenu type='POLL' /></div>}
       {children}
+      {!item && <ImportedNostrNoteChip />}
       <Input
         label='title'
         name='title'
@@ -77,6 +80,7 @@ export function PollForm ({ item, subs, EditInfo, children }) {
         />
       </AdvPostForm>
       <ItemButtonBar itemId={item?.id} />
+      <NostrCrosspostField item={item} />
     </Form>
   )
 }

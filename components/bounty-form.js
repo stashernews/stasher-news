@@ -18,6 +18,7 @@ import AdvPostForm from './adv-post-form'
 import MoneroWallFields, { moneroWallInitialValues } from './monero-wall-form-fields'
 import DraftsMenu from './drafts-menu'
 import PageLoading from './page-loading'
+import { ImportedNostrNoteChip } from './nostr-note-import'
 
 // Decimal XMR entry (mirrors the tip modal's amount field + xmrAmountSchema);
 // the submit path converts to piconeros for the bountyPiconeros upsert arg.
@@ -107,6 +108,7 @@ export function BountyForm ({
     >
       {!item && <div className='d-flex justify-content-end mb-2'><DraftsMenu type='BOUNTY' /></div>}
       {children}
+      {!item && <ImportedNostrNoteChip />}
       <Input
         label={titleLabel}
         name='title'

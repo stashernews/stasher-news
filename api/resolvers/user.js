@@ -31,6 +31,8 @@ import { maskEmail } from '@/lib/crypto'
 import { logWarn } from '@/lib/logger'
 import { hasClaimableGift, hasNewGiftNotice } from '@/lib/turfGift/gifts'
 import { hasNewAmaNotice } from '@/lib/ama/read'
+import { NOSTR_MAX_RELAY_NUM, NOSTR_PUBKEY_BECH32, NOSTR_PUBKEY_HEX, normalizeRelayUrl } from '@/lib/nostr'
+import { nip19 } from 'nostr-tools'
 
 function assertValidCropData (cropData) {
   if (!cropData || typeof cropData !== 'object') {
@@ -719,13 +721,37 @@ export default {
 
       await validateSchema(settingsSchema, { nostrRelays, tipDefault, ...data })
 
+      if (typeof data.nostrPubkey === 'string' && data.nostrPubkey.length > 0) {
+        const rawPubkey = data.nostrPubkey.trim()
+        if (NOSTR_PUBKEY_BECH32.test(rawPubkey)) {
+          try {
+            const decoded = nip19.decode(rawPubkey)
+            if (decoded.type !== 'npub' || typeof decoded.data !== 'string' || !NOSTR_PUBKEY_HEX.test(decoded.data)) {
+              throw new GqlInputError('nostrPubkey: invalid pubkey')
+            }
+            data.nostrPubkey = decoded.data.toLowerCase()
+          } catch (err) {
+            if (err instanceof GqlInputError) throw err
+            throw new GqlInputError('nostrPubkey: invalid pubkey')
+          }
+        } else if (NOSTR_PUBKEY_HEX.test(rawPubkey)) {
+          data.nostrPubkey = rawPubkey.toLowerCase()
+        } else {
+          throw new GqlInputError('nostrPubkey: invalid pubkey')
+        }
+      }
+
       const settingsData = tipDefault !== undefined
         ? { ...data, tipDefaultPiconeros: tipDefault }
         : data
 
-      if (nostrRelays?.length) {
+      const normalizedRelays = Array.isArray(nostrRelays)
+        ? [...new Set(nostrRelays.map(normalizeRelayUrl).filter(Boolean))].slice(0, NOSTR_MAX_RELAY_NUM)
+        : []
+
+      if (normalizedRelays.length) {
         const connectOrCreate = []
-        for (const nr of nostrRelays) {
+        for (const nr of normalizedRelays) {
           await models.nostrRelay.upsert({
             where: { addr: nr },
             update: { addr: nr },
@@ -869,7 +895,18 @@ export default {
         } else if (authType === 'lightning') {
           updated = await tx.user.update({ where: { id: me.id }, data: { pubkey: null } })
         } else if (authType === 'nostr') {
-          updated = await tx.user.update({ where: { id: me.id }, data: { hideNostr: true, nostrAuthPubkey: null } })
+          const clearNip05 = Boolean(
+            user.nostrPubkey && user.nostrAuthPubkey &&
+            user.nostrPubkey.toLowerCase() === user.nostrAuthPubkey.toLowerCase()
+          )
+          updated = await tx.user.update({
+            where: { id: me.id },
+            data: {
+              hideNostr: true,
+              nostrAuthPubkey: null,
+              ...(clearNip05 ? { nostrPubkey: null } : {})
+            }
+          })
         } else if (authType === 'phrase') {
           updated = await tx.user.update({ where: { id: me.id }, data: { phrasePubkey: null } })
         } else if (authType === 'email') {

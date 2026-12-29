@@ -10,6 +10,8 @@ import DraftsMenu from './drafts-menu'
 import PageLoading from './page-loading'
 import { useRouter } from 'next/router'
 import { AmaPostNotice } from './ama'
+import NostrCrosspostField from './nostr-crosspost-field'
+import { ImportedNostrNoteChip } from './nostr-note-import'
 
 export function DiscussionForm ({
   item, subs, EditInfo, titleLabel = 'title',
@@ -46,6 +48,7 @@ export function DiscussionForm ({
       {!item && !amaId && <div className='d-flex justify-content-end mb-2'><DraftsMenu type='DISCUSSION' /></div>}
       {children}
       {amaId && <AmaPostNotice amaId={amaId} />}
+      {!item && <ImportedNostrNoteChip />}
       <Input
         label={titleLabel}
         name='title'
@@ -68,6 +71,7 @@ export function DiscussionForm ({
         </AdvPostForm>}
       {/* an official AMA's thread can't be deleted */}
       <ItemButtonBar itemId={item?.id} canDelete={!item?.ama} />
+      <NostrCrosspostField item={item} />
     </Form>
   )
 }

@@ -9,6 +9,7 @@ import { cookieOptions, MULTI_AUTH_LIST, MULTI_AUTH_POINTER, parseMultiAuthListC
 import { useBranding } from '@/components/territory-branding'
 import { useServiceWorker } from '@/components/serviceworker'
 import { useState } from 'react'
+import { clearNip46Session } from '@/lib/nostrConnect'
 
 export const nextAccount = async () => {
   const { status } = await fetch('/api/next-account', { method: 'POST', credentials: 'include' })
@@ -87,6 +88,7 @@ const AccountListRow = ({ account, selected, ...props }) => {
     }
 
     // update pointer cookie
+    clearNip46Session()
     const options = cookieOptions({ httpOnly: false })
     setPointerCookie(account.id, options)
 

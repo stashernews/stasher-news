@@ -29,6 +29,8 @@ import { WalletsProvider } from '@/wallets/client/hooks'
 import FaviconProvider from '@/components/favicon'
 import { CookiesProvider } from '@/components/use-cookie'
 import { patchDOMTranslations } from '@/lib/patch-dom-translate'
+import NostrImportPrompt from '@/components/nostr-import-prompt'
+import NostrPendingCrosspostWatcher from '@/components/nostr-pending-crosspost-watcher'
 
 const PWAPrompt = dynamic(() => import('react-ios-pwa-prompt'), { ssr: false })
 
@@ -139,6 +141,8 @@ function PublicApp ({ Component, pageProps: { ...props } }) {
                                   <BlockHeightProvider blockHeight={blockHeight}>
                                     <SiteSettingsProvider settings={siteSettings}>
                                       <ErrorBoundary>
+                                        <NostrImportPrompt />
+                                        <NostrPendingCrosspostWatcher />
                                         <Component ssrData={ssrData} {...otherProps} />
                                         {!router?.query?.disablePrompt && <PWAPrompt copyBody='This website has app functionality. Add it to your home screen to use it in fullscreen and receive notifications. In Safari:' promptOnVisit={2} />}
                                       </ErrorBoundary>

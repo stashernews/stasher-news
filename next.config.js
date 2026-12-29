@@ -196,6 +196,10 @@ module.exports = withPlausibleProxy({ src: 'https://plausible.io/js/pa-EScEhWlTi
         destination: '/api/web-app-origin-association'
       },
       {
+        source: '/.well-known/nostr.json',
+        destination: '/api/nostr/nip05'
+      },
+      {
         source: '/metrics',
         destination: '/api/metrics'
       },

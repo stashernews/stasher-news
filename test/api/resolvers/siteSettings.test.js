@@ -31,7 +31,7 @@ test('public settings expose only behavioral display values and use live fee con
     'anonCommentFeeMultiplier', 'anonPostFeeMultiplier', 'commentFeePiconeros',
     'defaultCommentsFilterPiconeros', 'defaultDownvotePiconeros', 'defaultPostsFilterPiconeros',
     'downvoteMinPiconeros', 'homepagePostsFilterPiconeros', 'minTipPiconeros',
-    'itemEditSeconds', 'itemSpamIntervalMinutes', 'maxItemTurfs', 'onionHost', 'postingFeeFloorPiconeros',
+    'itemEditSeconds', 'itemSpamIntervalMinutes', 'maxItemTurfs', 'nostrEnabled', 'onionHost', 'postingFeeFloorPiconeros',
     'spamEscalationDenominator', 'spamEscalationNumerator'
   ].sort())
 })

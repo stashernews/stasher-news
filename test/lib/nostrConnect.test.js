@@ -1,0 +1,142 @@
+/* eslint-env jest */
+import { finalizeEvent, generateSecretKey, getPublicKey, nip04, nip44 } from 'nostr-tools'
+import { bytesToHex } from '@noble/hashes/utils.js'
+import {
+  buildNostrConnectUri,
+  decryptNip46Content,
+  parseBunkerUrl,
+  Nip46Client,
+  NIP46_SESSION_KEY,
+  saveNip46Session,
+  loadNip46Session
+} from '@/lib/nostrConnect'
+
+jest.mock('nostr-tools/pool', () => ({
+  SimplePool: class MockPool {
+    subscribe () { return { close: jest.fn() } }
+    publish () { return [Promise.resolve()] }
+    destroy () {}
+  }
+}))
+
+describe('buildNostrConnectUri', () => {
+  it('encodes query parameters once without double-encoding perms', () => {
+    const clientPubkey = 'a'.repeat(64)
+    const uri = buildNostrConnectUri({
+      clientPubkey,
+      relays: ['wss://relay.nsec.app/'],
+      secret: 'deadbeef',
+      perms: 'sign_event:27235,sign_event:1',
+      appName: 'Stasher News',
+      appUrl: 'https://stasher.news'
+    })
+    expect(uri.startsWith(`nostrconnect://${clientPubkey}?`)).toBe(true)
+    const parsed = new URL(uri.replace('nostrconnect://', 'https://'))
+    expect(parsed.searchParams.get('perms')).toBe('sign_event:27235,sign_event:1')
+    expect(parsed.searchParams.get('secret')).toBe('deadbeef')
+    expect(parsed.searchParams.getAll('relay')).toEqual(['wss://relay.nsec.app'])
+  })
+})
+
+describe('parseBunkerUrl', () => {
+  it('accepts uppercase schemes/pubkeys and base64 secrets containing +', () => {
+    const pk = 'A'.repeat(64)
+    const parsed = parseBunkerUrl(`BUNKER://${pk}?relay=wss%3A%2F%2Frelay.nsec.app&secret=abc%2Bdef%3D`)
+    expect(parsed).toEqual({
+      pubkey: 'a'.repeat(64),
+      relays: ['wss://relay.nsec.app'],
+      secret: 'abc+def='
+    })
+  })
+})
+
+describe('decryptNip46Content', () => {
+  it('decrypts both NIP-44 and NIP-04 payloads', () => {
+    const clientSk = generateSecretKey()
+    const signerSk = generateSecretKey()
+    const clientPk = getPublicKey(clientSk)
+    const signerPk = getPublicKey(signerSk)
+
+    const payload = { id: '1', result: 'ok' }
+    const convKey = nip44.getConversationKey(signerSk, clientPk)
+    const c44 = nip44.encrypt(JSON.stringify(payload), convKey)
+    expect(decryptNip46Content(c44, clientSk, signerPk)).toEqual({ cipher: 'nip44', payload })
+
+    const c04 = nip04.encrypt(signerSk, clientPk, JSON.stringify(payload))
+    expect(decryptNip46Content(c04, clientSk, signerPk)).toEqual({ cipher: 'nip04', payload })
+  })
+})
+
+describe('Nip46Client connect secret validation', () => {
+  it('ignores ack or mismatched secrets and only resolves on exact secret match', async () => {
+    const clientSk = generateSecretKey()
+    const signerSk = generateSecretKey()
+    const clientPk = getPublicKey(clientSk)
+    const convKey = nip44.getConversationKey(signerSk, clientPk)
+
+    const client = new Nip46Client({
+      clientSecretKey: clientSk,
+      relays: ['wss://relay.nsec.app']
+    })
+
+    let resolved = false
+    const promise = client.waitForConnectSecret('expected-secret', { timeoutMs: 2000 }).then(() => {
+      resolved = true
+    })
+
+    const sendReply = (result) => {
+      const ev = finalizeEvent({
+        kind: 24133,
+        created_at: Math.floor(Date.now() / 1000),
+        tags: [['p', clientPk]],
+        content: nip44.encrypt(JSON.stringify({ id: 'req-1', result }), convKey)
+      }, signerSk)
+      client._handleEvent(ev)
+    }
+
+    sendReply('ack')
+    sendReply('wrong-secret')
+    await Promise.resolve()
+    expect(resolved).toBe(false)
+
+    sendReply('expected-secret')
+    await promise
+    expect(resolved).toBe(true)
+    expect(client.remoteSignerPubkey).toBe(getPublicKey(signerSk))
+    client.close()
+  })
+})
+
+describe('NIP-46 sessionStorage helpers', () => {
+  const store = new Map()
+  const prevWindow = global.window
+
+  beforeEach(() => {
+    store.clear()
+    global.window = {
+      sessionStorage: {
+        getItem: k => store.get(k) ?? null,
+        setItem: (k, v) => store.set(k, v),
+        removeItem: k => store.delete(k)
+      }
+    }
+  })
+
+  afterEach(() => {
+    global.window = prevWindow
+  })
+
+  it('returns cached session only for matching expected user pubkey and clears mismatches', () => {
+    const session = {
+      clientSecretKeyHex: bytesToHex(generateSecretKey()),
+      remoteSignerPubkey: 'b'.repeat(64),
+      userPubkey: 'c'.repeat(64),
+      relays: ['wss://relay.nsec.app'],
+      cipher: 'nip44'
+    }
+    saveNip46Session(session)
+    expect(loadNip46Session('c'.repeat(64))).toEqual(session)
+    expect(loadNip46Session('d'.repeat(64))).toBeNull()
+    expect(store.has(NIP46_SESSION_KEY)).toBe(false)
+  })
+})

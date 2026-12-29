@@ -4,6 +4,7 @@ export default gql`
   extend type Query { siteSettings: PublicSiteSettings! }
   type PublicSiteSettings {
     onionHost: String
+    nostrEnabled: Boolean!
     maxItemTurfs: Int!
     itemEditSeconds: Int!
     homepagePostsFilterPiconeros: BigInt!

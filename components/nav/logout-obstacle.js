@@ -7,6 +7,7 @@ import useCookie from '@/components/use-cookie'
 import { MULTI_AUTH_POINTER } from '@/lib/auth'
 import { useAccounts } from '@/components/account'
 import { ObstacleButtons } from '@/components/obstacle'
+import { clearNip46Session } from '@/lib/nostrConnect'
 
 export default function LogoutObstacle ({ onClose }) {
   const { prepareAccountSwitch, resumePushSubscription } = useServiceWorker()
@@ -46,6 +47,7 @@ export default function LogoutObstacle ({ onClose }) {
       return
     }
     window.localStorage.removeItem('pushEnabled')
+    clearNip46Session()
     onClose()
     // reload whatever page we're on to avoid any bugs
     router.reload()

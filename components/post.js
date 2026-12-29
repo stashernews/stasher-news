@@ -20,6 +20,7 @@ import PostTypeSwitcher, { POST_TYPES, turfAllowsType } from './post-type-switch
 import { PostCarryContext } from './use-post-form-shared'
 import { AmaHostPostHint } from './ama'
 import { AMA_TURF } from '@/lib/constants'
+import NostrNoteImport from './nostr-note-import'
 
 const POST_TYPE_FORMS = {
   link: LinkForm,
@@ -62,12 +63,13 @@ export function PostForm ({ type, subs, children }) {
   const valuesRef = useRef(null)
   const urlRef = useRef(undefined)
   const [carry, setCarry] = useState(null)
+  const [importNonce, setImportNonce] = useState(0)
 
   const switchType = useCallback((next) => {
     const values = valuesRef.current
     if (values) {
       if (values.url !== undefined) urlRef.current = values.url
-      const carried = { title: values.title ?? '', text: values.text ?? '' }
+      const carried = { title: values.title ?? '', text: values.text ?? '', importedNoteId: values.importedNoteId ?? '' }
       if (TYPES_WITH_URL.includes(next)) carried.url = urlRef.current ?? ''
       // no server draft open -> the forms autosave to localStorage, and the
       // next form's Inputs restore from their own keys on mount (overwriting
@@ -88,6 +90,33 @@ export function PostForm ({ type, subs, children }) {
     router.push(`${prefix}/post?${query}`, undefined, { shallow: true })
   }, [formType, draftId, subs, router])
 
+  const importNote = useCallback((note) => {
+    const preferLink = Boolean(note.url && (!note.text || note.text.length < 400))
+    let target = preferLink ? 'link' : 'discussion'
+    if (!turfAllowsType(target, subs)) {
+      target = turfAllowsType(formType, subs) ? formType : fallbackPostType(subs)
+    }
+    const carried = {
+      title: note.title ?? '',
+      text: note.text ?? '',
+      importedNoteId: note.isMine ? (note.noteId ?? '') : ''
+    }
+    if (TYPES_WITH_URL.includes(target)) {
+      carried.url = note.url ?? ''
+    }
+    if (note.url) urlRef.current = note.url
+    if (!draftId) moveLocalFields(formType, target, carried)
+    setCarry({ type: target, draftId, values: carried })
+    setImportNonce(n => n + 1)
+
+    if (target !== formType) {
+      const prefix = turfAllowsType(target, subs) ? subsPostPrefix(subs) : ''
+      const query = new URLSearchParams({ type: target })
+      if (draftId) query.set('draft', draftId)
+      router.push(`${prefix}/post?${query}`, undefined, { shallow: true })
+    }
+  }, [formType, draftId, subs, router])
+
   const FormType = formType === 'job' ? JobForm : POST_TYPE_FORMS[formType]
   const carried = carry?.type === formType && carry?.draftId === draftId ? carry.values : null
 
@@ -97,12 +126,16 @@ export function PostForm ({ type, subs, children }) {
       useRemoteLineItems={postCommentUseRemoteLineItems({ subs: estimateSubs, amaFree: amaPost })}
     >
       {!amaPost && subs?.some(s => s.name?.toLowerCase() === AMA_TURF) && <AmaHostPostHint />}
-      {!amaPost && <PostTypeSwitcher value={formType} subs={subs} onSelect={switchType} />}
+      {!amaPost && (
+        <div className='d-flex align-items-center justify-content-between gap-2 flex-wrap'>
+          <PostTypeSwitcher value={formType} subs={subs} onSelect={switchType} />
+          <NostrNoteImport amaPost={amaPost} onImport={importNote} />
+        </div>
+      )}
       <PostCarryContext.Provider value={carried}>
-        {/* remount when the type, the loaded draft or the AMA changes: Formik's
-            one-shot initialValues would silently ignore a newly opened draft
-            or the AMA id */}
-        <FormType key={`${formType}:${draftId ?? ''}:${router.query.amaId ?? ''}`} subs={subs}>
+        {/* remount when the type, the loaded draft, the AMA, or an imported note changes: Formik's
+            one-shot initialValues would silently ignore updated values */}
+        <FormType key={`${formType}:${draftId ?? ''}:${router.query.amaId ?? ''}:${importNonce}`} subs={subs}>
           {children}
           <SelectedSubNamesReporter onChange={setSelectedSubNames} />
           <FormValuesReporter valuesRef={valuesRef} />

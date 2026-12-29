@@ -4,6 +4,7 @@ export const SITE_SETTINGS = gql`
   query SiteSettings {
     siteSettings {
       onionHost
+      nostrEnabled
       maxItemTurfs itemEditSeconds homepagePostsFilterPiconeros
       defaultPostsFilterPiconeros defaultCommentsFilterPiconeros
       anonPostFeeMultiplier anonCommentFeeMultiplier

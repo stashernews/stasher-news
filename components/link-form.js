@@ -23,6 +23,8 @@ import MoneroWallFields, { moneroWallInitialValues } from './monero-wall-form-fi
 import DraftsMenu from './drafts-menu'
 import PageLoading from './page-loading'
 import { useSiteSettings } from './site-settings'
+import NostrCrosspostField from './nostr-crosspost-field'
+import { ImportedNostrNoteChip } from './nostr-note-import'
 
 const QUOTED_ITEM = gql`
   ${QUOTED_ITEM_FIELDS}
@@ -204,6 +206,7 @@ function LinkFormFields ({ item, client, shareUrl, storageKeyPrefix, EditInfo, c
     <>
       {!item && <div className='d-flex justify-content-end mb-2'><DraftsMenu type='LINK' /></div>}
       {children}
+      {!item && <ImportedNostrNoteChip />}
       <Input
         label='title'
         name='title'
@@ -243,6 +246,7 @@ function LinkFormFields ({ item, client, shareUrl, storageKeyPrefix, EditInfo, c
             <div className='ms-2 text-muted'>{quoteId ? 'looking up earlier quotes' : 'searching for dupes'}</div>
           </div>}
       </ItemButtonBar>
+      <NostrCrosspostField item={item} />
       {!item &&
         <>
           {earlierPosts?.length > 0 &&

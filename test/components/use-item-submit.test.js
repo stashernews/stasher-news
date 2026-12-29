@@ -15,9 +15,11 @@ import useItemSubmit from '@/components/use-item-submit'
 import PostingFeeModal from '@/components/posting-fee-modal'
 import UploadFeeModal from '@/components/upload-fee-modal'
 import { UPDATE_COMMENT } from '@/fragments/payIn'
+import { getPendingCrosspost, removePendingCrosspost } from '@/lib/pending-nostr-crosspost'
 
 jest.mock('next/router', () => ({ useRouter: () => ({ push: mockRouterPush }) }))
 jest.mock(`${process.cwd()}/components/me`, () => ({ useMe: () => ({ me: mockMe }) }))
+jest.mock(`${process.cwd()}/components/site-settings`, () => ({ useSiteSettings: () => mockSiteSettings }))
 jest.mock(`${process.cwd()}/components/modal`, () => ({ useShowModal: () => mockShowModal }))
 jest.mock(`${process.cwd()}/components/toast`, () => ({ useToast: () => mockToaster }))
 jest.mock(`${process.cwd()}/components/territory-branding`, () => ({
@@ -26,6 +28,7 @@ jest.mock(`${process.cwd()}/components/territory-branding`, () => ({
 }))
 jest.mock(`${process.cwd()}/components/use-crossposter`, () => ({
   __esModule: true,
+  UPDATE_NOTE_ID: 'UPDATE_NOTE_ID',
   default: () => mockCrossposter
 }))
 jest.mock(`${process.cwd()}/components/payIn/hooks/use-pay-in-mutation`, () => ({
@@ -34,7 +37,10 @@ jest.mock(`${process.cwd()}/components/payIn/hooks/use-pay-in-mutation`, () => (
 }))
 // PostingFeeModal/UploadFeeModal import useQuery at module scope; loading the
 // real apollo client in this sandbox is unnecessary for a selection test
-jest.mock('@apollo/client/react', () => ({ useQuery: () => ({ data: null }) }))
+jest.mock('@apollo/client/react', () => ({
+  useQuery: () => ({ data: null }),
+  useApolloClient: () => ({ mutate: mockClientMutate })
+}))
 // components/form imports { SNEditor } from './editor', whose transitive
 // lexical deps are ESM-only and unloadable under jest's VM (territory-form-
 // premiums stub trick)
@@ -48,9 +54,11 @@ const URI_FULL = 'monero:5' + 'F'.repeat(94) + '?tx_amount=0.001'
 
 let mockRouterPush
 let mockMe
+let mockSiteSettings
 let mockShowModal
 let mockToaster
 let mockCrossposter
+let mockClientMutate
 let mockMutate
 let submitRef
 
@@ -60,6 +68,12 @@ let root
 beforeAll(() => {
   const parsed = parseHTML('<!doctype html><html><body></body></html>')
   global.window = parsed.window
+  const storageMap = new Map()
+  global.window.localStorage = {
+    getItem: k => storageMap.get(k) ?? null,
+    setItem: (k, v) => storageMap.set(k, v),
+    removeItem: k => storageMap.delete(k)
+  }
   global.document = parsed.document
   global.navigator = parsed.window.navigator
   global.HTMLElement = parsed.window.HTMLElement
@@ -82,15 +96,18 @@ afterAll(() => {
 beforeEach(() => {
   mockRouterPush = jest.fn()
   mockMe = { id: 7, privates: {} }
+  mockSiteSettings = { nostrEnabled: true }
   mockShowModal = jest.fn()
-  mockToaster = { success: jest.fn(), warning: jest.fn(), danger: jest.fn(), info: jest.fn() }
+  mockToaster = { success: jest.fn(), warning: jest.fn(), danger: jest.fn() }
   mockCrossposter = jest.fn()
+  mockClientMutate = jest.fn(async () => ({}))
   mockMutate = jest.fn()
 })
 
 afterEach(async () => {
   await act(async () => { root.render(null) })
   submitRef = undefined
+  removePendingCrosspost(global.window.localStorage, 99)
   jest.clearAllMocks()
 })
 
@@ -191,5 +208,90 @@ describe('useItemSubmit fee modal selection', () => {
 
     expect(mockShowModal).not.toHaveBeenCalled()
     expect(mockRouterPush).toHaveBeenCalledWith('/items/99')
+  })
+
+  test('importedNoteId links the note via updateNoteId and skips outbound crossposting', async () => {
+    mockMutate.mockResolvedValue({
+      data: { upsertDiscussion: { id: 17660, payerPrivates: { result: { __typename: 'Item', id: 101 } } } }
+    })
+    await submit({
+      item: undefined,
+      values: { title: 'imported post', text: 'body', crosspost: true, importedNoteId: 'note1abc' }
+    })
+
+    expect(mockClientMutate).toHaveBeenCalledWith({
+      mutation: 'UPDATE_NOTE_ID',
+      variables: { id: 101, noteId: 'note1abc' }
+    })
+    expect(mockCrossposter).not.toHaveBeenCalled()
+    // importedNoteId must not leak into upsert mutation variables
+    expect(mockMutate.mock.calls[0][0].variables).not.toHaveProperty('importedNoteId')
+  })
+
+  test('crosspost on a fee-gated create waits until PostingFeeModal onPaid fires', async () => {
+    mockMutate.mockResolvedValue({ data: { upsertDiscussion: payInResponse(17661) } })
+    await submit({
+      item: undefined,
+      values: { title: 'fee-gated post', text: 'body', crosspost: true }
+    })
+
+    expect(mockCrossposter).not.toHaveBeenCalled()
+    const element = openedModal()
+    expect(element.type).toBe(PostingFeeModal)
+    element.props.onPaid()
+    expect(mockCrossposter).toHaveBeenCalledWith(99)
+  })
+
+  test('crosspost on a fee-gated create pre-signs, queues in localStorage, and publishes prepared entry onPaid', async () => {
+    const prepared = {
+      itemId: '99',
+      userId: '7',
+      signedEvent: { id: 'a'.repeat(64) },
+      relays: ['wss://nos.lol'],
+      noteId: 'note1queued'
+    }
+    mockCrossposter.prepare = jest.fn(async () => prepared)
+    mockCrossposter.publishPrepared = jest.fn(async () => true)
+    mockMutate.mockResolvedValue({ data: { upsertDiscussion: payInResponse(17664) } })
+    await submit({
+      item: undefined,
+      values: { title: 'fee-gated post', text: 'body', crosspost: true }
+    })
+
+    expect(mockCrossposter.prepare).toHaveBeenCalledWith(99)
+    expect(getPendingCrosspost(global.window.localStorage, 99, 7)).toMatchObject(prepared)
+    expect(mockToaster.success).toHaveBeenCalledWith(
+      expect.stringContaining('signed and queued'),
+      expect.objectContaining({ persistOnNavigate: true })
+    )
+    const element = openedModal()
+    expect(element.type).toBe(PostingFeeModal)
+    element.props.onPaid()
+    expect(mockCrossposter.publishPrepared).toHaveBeenCalledWith(prepared)
+  })
+
+  test('crosspost does not run when nostrEnabled is false in site settings', async () => {
+    mockSiteSettings = { nostrEnabled: false }
+    mockMutate.mockResolvedValue({
+      data: { upsertDiscussion: { id: 17663, payerPrivates: { result: { __typename: 'Item', id: 103 } } } }
+    })
+    await submit({
+      item: undefined,
+      values: { title: 'regular post', text: 'body', crosspost: true }
+    })
+
+    expect(mockCrossposter).not.toHaveBeenCalled()
+  })
+
+  test('crosspost on a bounty create does not run before funding', async () => {
+    mockMutate.mockResolvedValue({
+      data: { upsertBounty: { id: 17662, payerPrivates: { result: { __typename: 'Item', id: 102 } } } }
+    })
+    await submit({
+      item: undefined,
+      values: { title: 'new bounty', text: 'details', crosspost: true, bountyPiconeros: 50_000_000_000 }
+    })
+
+    expect(mockCrossposter).not.toHaveBeenCalled()
   })
 })

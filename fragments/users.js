@@ -20,6 +20,7 @@ ${STREAK_FIELDS}
       hideFromTopUsers
       imgproxyOnly
       showImagesAndVideos
+      nostrPubkey
       nostrCrossposting
       nsfwMode
       piconeros
@@ -66,11 +67,13 @@ ${STREAK_FIELDS}
       upvotePopover
       authMethods {
         enabled
+        nostr
       }
     }
     optional {
       isContributor
       stacked
+      nostrAuthPubkey
     }
     ...StreakFields
   }
@@ -78,6 +81,9 @@ ${STREAK_FIELDS}
 
 export const SETTINGS_FIELDS = gql`
   fragment SettingsFields on User {
+    optional {
+      nostrAuthPubkey
+    }
     privates {
       tipDefault
       tipRandom

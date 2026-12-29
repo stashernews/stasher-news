@@ -5,6 +5,7 @@
 // mirroring the jest.mock conventions of test/api/auth/authorization.test.js.
 // (babel-plugin-jest-hoist lifts the jest.mock calls above the imports.)
 
+import { finalizeEvent, generateSecretKey } from 'nostr-tools'
 import prisma from '../../../api/models'
 import { consumeChallenge } from '../../../api/resolvers/phrase'
 import { getAuthOptions } from '../../../pages/api/auth/[...nextauth]'
@@ -76,6 +77,8 @@ jest.mock('@auth/prisma-adapter', () => ({
 
 // provider list is env-gated; the gate is read when getAuthOptions is called
 process.env.PHRASE_AUTH = '1'
+process.env.NOSTR_AUTH = '1'
+process.env.NEXT_PUBLIC_URL = 'https://stasher.news'
 
 const PUBKEY = 'a'.repeat(64)
 
@@ -175,4 +178,56 @@ test('signup mode (no signin cookie) still creates the account', async () => {
   expect(prisma.user.create).toHaveBeenCalledWith({
     data: { name: PUBKEY.slice(0, 10), phrasePubkey: PUBKEY }
   })
+})
+
+function nostrAuthorize (res = {}) {
+  const raw = getAuthOptions(makeReq(), res).providers.find(p => p.options?.id === 'nostr')
+  if (!raw) throw new Error('nostr provider missing — is NOSTR_AUTH set?')
+  return { ...raw, ...raw.options }.authorize
+}
+
+function makeNostrEvent (sk = generateSecretKey()) {
+  return JSON.stringify(finalizeEvent({
+    kind: 27235,
+    created_at: Math.floor(Date.now() / 1000),
+    tags: [['challenge', 'c'.repeat(64)], ['u', 'https://stasher.news'], ['method', 'GET']],
+    content: 'Stasher News Authentication'
+  }, sk))
+}
+
+test('nostr signup enables profile link by default and sets nostr_import cookie bound to user id', async () => {
+  const sk = generateSecretKey()
+  const event = makeNostrEvent(sk)
+  const pk = JSON.parse(event).pubkey
+  const created = { id: 99, name: pk.slice(0, 10), nostrAuthPubkey: pk, hideNostr: false }
+  prisma.user.create.mockResolvedValue(created)
+  const headers = []
+  const res = { appendHeader: (name, value) => headers.push([name, value]) }
+
+  await expect(nostrAuthorize(res)({ event }, makeReq())).resolves.toEqual(created)
+  expect(prisma.user.create).toHaveBeenCalledWith({
+    data: { name: pk.slice(0, 10), nostrAuthPubkey: pk, hideNostr: false }
+  })
+  expect(headers.some(([name, value]) => name === 'Set-Cookie' && value.includes('nostr_import=99'))).toBe(true)
+})
+
+test('nostr signup retries with a suffix when the default 10-char name is already taken', async () => {
+  const event = makeNostrEvent()
+  const pk = JSON.parse(event).pubkey
+  const collision = new Error('Unique constraint')
+  collision.code = 'P2002'
+  collision.meta = { target: ['name'] }
+  const created = { id: 100, name: `${pk.slice(0, 8)}_abcd`, nostrAuthPubkey: pk, hideNostr: false }
+  prisma.user.create.mockRejectedValueOnce(collision).mockResolvedValueOnce(created)
+
+  await expect(nostrAuthorize()({ event }, makeReq())).resolves.toEqual(created)
+  expect(prisma.user.create).toHaveBeenCalledTimes(2)
+})
+
+test('nostr auth rejects silent overwrite when a session is already active without multiAuth', async () => {
+  getToken.mockResolvedValue({ id: 42 })
+  const event = makeNostrEvent()
+  await expect(nostrAuthorize()({ event }, makeReq())).resolves.toBeNull()
+  expect(prisma.user.update).not.toHaveBeenCalled()
+  expect(prisma.user.create).not.toHaveBeenCalled()
 })

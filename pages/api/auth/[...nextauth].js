@@ -1,4 +1,4 @@
-import { createHash, randomBytes } from 'node:crypto'
+import { randomBytes } from 'node:crypto'
 import NextAuth from 'next-auth'
 import CredentialsProvider from 'next-auth/providers/credentials'
 import GitHubProvider from 'next-auth/providers/github'
@@ -8,7 +8,6 @@ import prisma from '@/api/models'
 import nodemailer from 'nodemailer'
 import { PrismaAdapter } from '@auth/prisma-adapter'
 import { encode as encodeJWT } from 'next-auth/jwt'
-import { schnorr } from '@noble/curves/secp256k1'
 import { notifyReferral } from '@/lib/webPush'
 import { hashEmail, maskEmail } from '@/lib/crypto'
 import { encryptEmail } from '@/lib/emailCrypto'
@@ -22,6 +21,7 @@ import { isSafeRedirectPath, parseSafeHost, isOnionOriginUrl, mirrorAuthRedirect
 import { checkEmailSendAllowance, checkPubkeySignupAllowance } from '@/lib/auth-send-limiter'
 import { consumeChallenge } from '@/api/resolvers/phrase'
 import { verifyChallengeSignature } from '@/lib/recoveryPhrase'
+import { verifyNostrAuthEvent, allowedAuthOrigins } from '@/lib/nostrAuth'
 import { BECH32_CHARSET, USER_ID } from '@/lib/constants'
 import { isAnonPlaceholderId } from '@/lib/anon-principal'
 import { COPY } from '@/lib/rebrand-copy'
@@ -222,8 +222,29 @@ class NoAccountError extends Error {
   }
 }
 
+async function createNostrUser (pubkey) {
+  const candidates = [
+    pubkey.slice(0, 10),
+    `${pubkey.slice(0, 8)}_${randomBytes(2).toString('hex')}`,
+    `${pubkey.slice(0, 8)}_${randomBytes(3).toString('hex')}`
+  ]
+  for (let i = 0; i < candidates.length; i++) {
+    try {
+      return await prisma.user.create({
+        data: { name: candidates[i], nostrAuthPubkey: pubkey, hideNostr: false }
+      })
+    } catch (error) {
+      const target = error?.meta?.target
+      const isNameCollision = error?.code === 'P2002' &&
+        (Array.isArray(target) ? target.includes('name') : String(target || '').includes('name'))
+      if (!isNameCollision || i === candidates.length - 1) throw error
+    }
+  }
+}
+
 async function pubkeyAuth (credentials, req, res, pubkeyColumnName) {
   const { k1, pubkey } = credentials
+  const isNostr = pubkeyColumnName === 'nostrAuthPubkey'
 
   // are we trying to add a new account for switching between?
   const multiAuth = typeof req.body.multiAuth === 'string' ? req.body.multiAuth === 'true' : !!req.body.multiAuth
@@ -242,6 +263,11 @@ async function pubkeyAuth (credentials, req, res, pubkeyColumnName) {
     // the acting session through the shared validator (placeholder refusal +
     // custom-domain binding), cookies only on this cookie-authenticated route
     const token = await getValidatedSessionToken(req, { cookieOnly: true })
+
+    if (isNostr && token?.id && !multiAuth) {
+      return user && user.id === token.id ? user : null
+    }
+
     if (!user) {
       // we have not seen this pubkey before
 
@@ -258,7 +284,15 @@ async function pubkeyAuth (credentials, req, res, pubkeyColumnName) {
         }
         // phrase/nostr signups cost an attacker nothing — brake bot farms
         if (!checkPubkeySignupAllowance({ headers: req.headers })) return null
-        user = await prisma.user.create({ data: { name: pubkey.slice(0, 10), [pubkeyColumnName]: pubkey } })
+        if (isNostr) {
+          user = await createNostrUser(pubkey)
+          res?.appendHeader?.(
+            'Set-Cookie',
+            cookie.serialize('nostr_import', String(user.id), cookieOptions({ req, httpOnly: false, maxAge: 300 }))
+          )
+        } else {
+          user = await prisma.user.create({ data: { name: pubkey.slice(0, 10), [pubkeyColumnName]: pubkey } })
+        }
       }
     }
 
@@ -277,36 +311,6 @@ async function phraseAuth ({ k1, pubkey, sig }) {
   if (!verifyChallengeSignature({ k1, pubkey, sig })) {
     throw new Error('invalid challenge signature')
   }
-  return { k1, pubkey }
-}
-
-async function nostrEventAuth (event) {
-  // parse event
-  const e = JSON.parse(event)
-
-  // is the event id a hash of this event
-  const id = createHash('sha256').update(
-    JSON.stringify(
-      [0, e.pubkey, e.created_at, e.kind, e.tags, e.content]
-    )
-  ).digest('hex')
-  if (id !== e.id) {
-    throw new Error('invalid event id')
-  }
-
-  // is the signature valid
-  if (!(await schnorr.verify(e.sig, e.id, e.pubkey))) {
-    throw new Error('invalid signature')
-  }
-
-  // is the challenge present in the event
-  if (!(e.tags[0].length === 2 && e.tags[0][0] === 'challenge')) {
-    throw new Error('expected tags = [["challenge", <challenge>]]')
-  }
-
-  const pubkey = e.pubkey
-  const k1 = e.tags[0][1]
-
   return { k1, pubkey }
 }
 
@@ -335,7 +339,8 @@ const getProviders = (req, res) => [
           event: { label: 'event', type: 'text' }
         },
         authorize: async ({ event }, req) => {
-          const credentials = await nostrEventAuth(event)
+          const allowedOrigins = await allowedAuthOrigins(req)
+          const credentials = verifyNostrAuthEvent(event, { allowedOrigins })
           return await pubkeyAuth(credentials, req, res, 'nostrAuthPubkey')
         }
       })]

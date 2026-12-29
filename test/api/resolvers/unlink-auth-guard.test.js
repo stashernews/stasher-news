@@ -143,4 +143,25 @@ describe('Mutation.unlinkAuth last-method guard', () => {
     await expect(userResolvers.Mutation.unlinkAuth(null, { authType: 'phrase' }, { models: exploding, me: null }))
       .rejects.toMatchObject({ extensions: { code: E_UNAUTHENTICATED } })
   })
+
+  test('unlinking nostr clears matching nostrPubkey case-insensitively', async () => {
+    const { models, state } = makeModels({
+      user: { phrasePubkey: PUBKEY, nostrAuthPubkey: 'a'.repeat(64), nostrPubkey: 'A'.repeat(64), hideNostr: false }
+    })
+    await userResolvers.Mutation.unlinkAuth(null, { authType: 'nostr' }, { models, me: ME })
+    expect(state.user.nostrAuthPubkey).toBeNull()
+    expect(state.user.hideNostr).toBe(true)
+    expect(state.user.nostrPubkey).toBeNull()
+  })
+
+  test('unlinking nostr preserves a different manually configured nostrPubkey', async () => {
+    const other = 'b'.repeat(64)
+    const { models, state } = makeModels({
+      user: { phrasePubkey: PUBKEY, nostrAuthPubkey: 'a'.repeat(64), nostrPubkey: other, hideNostr: false }
+    })
+    await userResolvers.Mutation.unlinkAuth(null, { authType: 'nostr' }, { models, me: ME })
+    expect(state.user.nostrAuthPubkey).toBeNull()
+    expect(state.user.hideNostr).toBe(true)
+    expect(state.user.nostrPubkey).toBe(other)
+  })
 })
