@@ -46,6 +46,9 @@ function CrosspostStatusBox ({ controller }) {
           Nostr cross-post signed and queued — it will publish automatically once the fee confirms.
         </div>
       )}
+      {controller.status === 'already-linked' && (
+        <div className='small text-success'>Nostr note already linked.</div>
+      )}
       {controller.status === 'memory-only' && (
         <div className='small text-warning'>
           Nostr cross-post signed, but browser storage is unavailable — keep this window open until payment confirms, or cross-post from the post menu later.

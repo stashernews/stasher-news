@@ -74,7 +74,9 @@ export function usePostFormShared ({ item, subs, mutation, schemaFn, storageKeyP
   const importedNoteId = carry?.importedNoteId ?? draftExtra.importedNoteId ?? ''
   const defaultCrosspost = !item && !importedNoteId && Boolean(siteSettings?.nostrEnabled && hasLinkedNostr && me?.privates?.nostrCrossposting)
   const initialCrosspost = !item && !importedNoteId && Boolean(siteSettings?.nostrEnabled && hasLinkedNostr)
-    ? (typeof draftExtra.crosspost === 'boolean' ? draftExtra.crosspost : defaultCrosspost)
+    ? (typeof carry?.crosspost === 'boolean'
+        ? carry.crosspost
+        : (typeof draftExtra.crosspost === 'boolean' ? draftExtra.crosspost : defaultCrosspost))
     : false
 
   const initial = {

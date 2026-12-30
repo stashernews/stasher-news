@@ -150,15 +150,21 @@ export default function useItemSubmit (mutation,
               onClose={onClose}
               // fee-paid (not submit) is the moment the publish is durable,
               // so that's when the caller's draft cleanup may run
-              onPaid={() => {
+              onPaid={async () => {
                 onPostingFeePaid?.(data)
                 if (!shouldCrosspost) return
-                const pending = crosspostController?.entry ||
-                  (typeof window !== 'undefined' ? getPendingCrosspost(window.localStorage, postId, me?.id) : null)
+                if (crosspostController?.pendingPromise) {
+                  await crosspostController.pendingPromise
+                }
+                if (crosspostController?.status === 'already-linked') return
+                const stored = typeof window !== 'undefined'
+                  ? getPendingCrosspost(window.localStorage, postId, me?.id)
+                  : null
+                const pending = stored || (crosspostController?.status === 'memory-only' ? crosspostController.entry : null)
                 if (pending && typeof crossposter.publishPrepared === 'function') {
-                  crossposter.publishPrepared(pending, { verifyContent: true })
-                } else {
-                  crossposter(postId)
+                  await crossposter.publishPrepared(pending, { verifyContent: true })
+                } else if (!crosspostController || crosspostController.status === 'idle') {
+                  await crossposter(postId)
                 }
               }}
             />,
@@ -197,6 +203,7 @@ function createCrosspostController ({ postId, crossposter, hasImmediateSigner })
     status: 'idle',
     error: null,
     entry: null,
+    pendingPromise: null,
     hasImmediateSigner,
     listeners: new Set(),
     subscribe (fn) {
@@ -206,29 +213,40 @@ function createCrosspostController ({ postId, crossposter, hasImmediateSigner })
     notify () {
       for (const fn of controller.listeners) fn()
     },
-    async prepare () {
-      if (controller.status === 'signing' || controller.status === 'queued' || controller.status === 'memory-only') {
-        return controller.entry
+    prepare () {
+      if (controller.pendingPromise) return controller.pendingPromise
+      if (controller.status === 'queued' || controller.status === 'memory-only' || controller.status === 'already-linked') {
+        return Promise.resolve(controller.entry)
       }
       controller.status = 'signing'
       controller.error = null
       controller.notify()
-      try {
-        const entry = await crossposter.prepare(postId)
-        controller.entry = entry
-        const persisted = typeof window !== 'undefined'
-          ? recordPendingCrosspost(window.localStorage, entry)
-          : false
-        controller.status = persisted ? 'queued' : 'memory-only'
-        controller.notify()
-        return entry
-      } catch (err) {
-        console.error(err)
-        controller.status = 'error'
-        controller.error = err?.message || 'Could not sign Nostr cross-post'
-        controller.notify()
-        return null
-      }
+      controller.pendingPromise = (async () => {
+        try {
+          const entry = await crossposter.prepare(postId)
+          if (!entry) {
+            controller.status = 'already-linked'
+            controller.notify()
+            return null
+          }
+          controller.entry = entry
+          const persisted = typeof window !== 'undefined'
+            ? recordPendingCrosspost(window.localStorage, entry)
+            : false
+          controller.status = persisted ? 'queued' : 'memory-only'
+          controller.notify()
+          return entry
+        } catch (err) {
+          console.error(err)
+          controller.status = 'error'
+          controller.error = err?.message || 'Could not sign Nostr cross-post'
+          controller.notify()
+          return null
+        } finally {
+          controller.pendingPromise = null
+        }
+      })()
+      return controller.pendingPromise
     }
   }
   return controller

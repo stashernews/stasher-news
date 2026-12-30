@@ -188,4 +188,25 @@ describe('publishEventToRelays', () => {
     expect(result.successfulRelays).toEqual(['wss://fast.example.com'])
     expect(result.failedRelays.map(f => f.relay)).toEqual(['wss://slow.example.com'])
   })
+
+  it('resolves immediately when the final pending relay succeeds after other relays failed', async () => {
+    mockPublishImpl = (relays) => {
+      if (relays[0] === 'wss://fail.example.com') {
+        return [Promise.reject(new Error('rejected'))]
+      }
+      return [new Promise(resolve => setTimeout(resolve, 20))]
+    }
+
+    const start = Date.now()
+    const result = await publishEventToRelays(
+      { id: '3' },
+      ['wss://fail.example.com', 'wss://ok.example.com'],
+      { timeoutMs: 2000, graceAfterFirstMs: 1500, minSuccesses: 2 }
+    )
+    const elapsed = Date.now() - start
+
+    expect(elapsed).toBeLessThan(400)
+    expect(result.successfulRelays).toEqual(['wss://ok.example.com'])
+    expect(result.failedRelays.map(f => f.relay)).toEqual(['wss://fail.example.com'])
+  })
 })

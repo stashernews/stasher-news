@@ -89,6 +89,17 @@ export function itemToContent (item, { includeTitle = true, baseUrl = siteBaseUr
   return content.trim()
 }
 
+function sortedPollOptions (options = []) {
+  return [...options].sort((a, b) => {
+    const idA = Number(a?.id)
+    const idB = Number(b?.id)
+    if (Number.isFinite(idA) && Number.isFinite(idB) && idA !== idB) {
+      return idA - idB
+    }
+    return String(a?.option ?? '').localeCompare(String(b?.option ?? ''))
+  })
+}
+
 export function buildCrosspostEvent (item, { nowSeconds = Math.floor(Date.now() / 1000), baseUrl = siteBaseUrl() } = {}) {
   const hashtags = hashtagTagsForItem(item)
   const itemUrl = `${baseUrl}/items/${item.id}`
@@ -120,7 +131,7 @@ export function buildCrosspostEvent (item, { nowSeconds = Math.floor(Date.now() 
       kind: 1,
       content: itemToContent(item, { baseUrl }),
       tags: [
-        ['poll', 'single', String(expiresAt), item.title, ...(item.poll?.options || []).map(op => String(op?.option ?? ''))],
+        ['poll', 'single', String(expiresAt), item.title, ...sortedPollOptions(item.poll?.options).map(op => String(op?.option ?? ''))],
         ...hashtags
       ]
     }
@@ -394,6 +405,7 @@ export default function useCrossposter () {
     })
     const item = itemData?.item
     if (!item) throw new Error('Could not load item to crosspost')
+    if (item.noteId) return null
 
     let userRelays = []
     try {
@@ -422,6 +434,7 @@ export default function useCrossposter () {
     if (!itemId) return
     try {
       const prepared = await prepareCrosspost(itemId)
+      if (!prepared) return
       await publishPreparedCrosspost({ client, toaster, entry: prepared })
     } catch (e) {
       console.error(e)

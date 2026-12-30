@@ -279,14 +279,24 @@ describe('relay query filters', () => {
       tags: [],
       content: 'Top-level note'
     }
-    mockSubscribeEvents = [...replies, topLevel]
+    const article = {
+      id: 'd'.repeat(64),
+      kind: 30023,
+      pubkey: PUBKEY,
+      created_at: 1_760_000_050,
+      tags: [['d', 'article-1'], ['title', 'Long Form']],
+      content: 'Article body'
+    }
+    mockSubscribeEvents = [...replies, topLevel, article]
 
     const notes = await fetchNostrNotesFromRelays(PUBKEY, [], { limit: 15 })
     expect(mockSubscribeCalls).toHaveLength(1)
     expect(mockSubscribeCalls[0].filters).toEqual([
-      { kinds: [1, 30023], authors: [PUBKEY], limit: 60 }
+      { kinds: [1], authors: [PUBKEY], limit: 60 },
+      { kinds: [30023], authors: [PUBKEY], limit: 15 }
     ])
-    expect(notes).toHaveLength(1)
+    expect(notes.map(n => n.kind)).toEqual([1, 30023])
     expect(notes[0].text).toBe('Top-level note')
+    expect(notes[1].title).toBe('Long Form')
   })
 })

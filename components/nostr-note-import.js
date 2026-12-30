@@ -108,6 +108,7 @@ function NostrNoteImportModal ({ onImport, hasExistingWork, onClose }) {
     e.preventDefault()
     setLookupError(null)
     setFoundNote(null)
+    setPendingNote(null)
     if (!reference.trim()) return
     try {
       const { data, error } = await lookupNote({ variables: { reference: reference.trim() } })

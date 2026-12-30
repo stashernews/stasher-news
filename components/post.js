@@ -69,7 +69,12 @@ export function PostForm ({ type, subs, children }) {
     const values = valuesRef.current
     if (values) {
       if (values.url !== undefined) urlRef.current = values.url
-      const carried = { title: values.title ?? '', text: values.text ?? '', importedNoteId: values.importedNoteId ?? '' }
+      const carried = {
+        title: values.title ?? '',
+        text: values.text ?? '',
+        importedNoteId: values.importedNoteId ?? '',
+        crosspost: values.crosspost
+      }
       if (TYPES_WITH_URL.includes(next)) carried.url = urlRef.current ?? ''
       // no server draft open -> the forms autosave to localStorage, and the
       // next form's Inputs restore from their own keys on mount (overwriting
@@ -112,7 +117,8 @@ export function PostForm ({ type, subs, children }) {
       carried.url = note.url ?? ''
     }
     if (note.url) urlRef.current = note.url
-    writeLocalFields(target, carried)
+    if (!draftId && target !== formType) moveLocalFields(formType, target, carried)
+    else writeLocalFields(target, carried)
     setCarry({ type: target, draftId: undefined, values: carried })
     setImportNonce(n => n + 1)
 

@@ -1,7 +1,7 @@
 /* eslint-env jest */
 import { runAbandonFeeItemsOnce } from '@/worker/abandonFeeItems'
 
-test('abandonment SQL clears noteId only for freshly abandoned rows', async () => {
+test('abandonment SQL clears noteId for abandoned unpaid items', async () => {
   const capturedSql = []
   const models = {
     item: {
@@ -27,5 +27,5 @@ test('abandonment SQL clears noteId only for freshly abandoned rows', async () =
   const result = await runAbandonFeeItemsOnce({ models })
   expect(result.abandoned).toBe(1)
   const updateSql = capturedSql.find(s => s.includes('UPDATE "Item"'))
-  expect(updateSql).toContain('"noteId" = CASE WHEN "deletedAt" IS NULL THEN NULL ELSE "noteId" END')
+  expect(updateSql).toContain('"noteId" = NULL')
 })

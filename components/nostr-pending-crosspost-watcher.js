@@ -7,6 +7,7 @@ import { useToast } from './toast'
 import { ITEM_FEE_POLL_MS } from '@/fragments/payIn'
 import {
   PENDING_NOSTR_CROSSPOST_EVENT,
+  PENDING_NOSTR_CROSSPOST_KEY,
   getPendingCrosspost,
   readPendingCrossposts,
   removePendingCrosspost
@@ -29,6 +30,7 @@ const PENDING_CROSSPOST_STATUS = gql`
       pollExpiresAt
       poll {
         options {
+          id
           option
         }
       }
@@ -47,6 +49,7 @@ export default function NostrPendingCrosspostWatcher () {
   const timerRef = useRef(null)
   const sweepingRef = useRef(false)
   const needsResweepRef = useRef(false)
+  const generationRef = useRef(0)
 
   const clearTimer = useCallback(() => {
     if (timerRef.current) {
@@ -69,16 +72,19 @@ export default function NostrPendingCrosspostWatcher () {
       return
     }
 
+    const runGen = generationRef.current
     sweepingRef.current = true
     let stillPending = false
     try {
       for (const entry of entries) {
+        if (generationRef.current !== runGen) return
         try {
           const { data } = await client.query({
             query: PENDING_CROSSPOST_STATUS,
             variables: { id: entry.itemId },
             fetchPolicy: 'no-cache'
           })
+          if (generationRef.current !== runGen) return
           const item = data?.item
           if (!item || item.deletedAt || item.noteId) {
             removePendingCrosspost(storage, entry.itemId)
@@ -89,41 +95,51 @@ export default function NostrPendingCrosspostWatcher () {
             continue
           }
           await publishPreparedCrosspost({ client, toaster, entry, storage, currentItem: item })
+          if (generationRef.current !== runGen) return
           if (getPendingCrosspost(storage, entry.itemId, me.id)) {
             stillPending = true
           }
         } catch {
+          if (generationRef.current !== runGen) return
           stillPending = true
         }
       }
     } finally {
       sweepingRef.current = false
-      clearTimer()
-      if (needsResweepRef.current) {
-        needsResweepRef.current = false
-        timerRef.current = setTimeout(() => { sweep() }, 0)
-      } else if (stillPending && readPendingCrossposts(storage, me.id).length > 0) {
-        timerRef.current = setTimeout(() => { sweep() }, ITEM_FEE_POLL_MS)
+      if (generationRef.current === runGen) {
+        clearTimer()
+        if (needsResweepRef.current) {
+          needsResweepRef.current = false
+          timerRef.current = setTimeout(() => { sweep() }, 0)
+        } else if (stillPending && readPendingCrossposts(storage, me.id).length > 0) {
+          timerRef.current = setTimeout(() => { sweep() }, ITEM_FEE_POLL_MS)
+        }
       }
     }
   }, [me?.id, siteSettings?.nostrEnabled, client, toaster, clearTimer])
 
   useEffect(() => {
     if (typeof window === 'undefined' || !me?.id || !siteSettings?.nostrEnabled) return
+    generationRef.current += 1
     sweep()
 
     const onChange = () => { sweep() }
+    const onStorage = (e) => {
+      if (e.key && e.key !== PENDING_NOSTR_CROSSPOST_KEY) return
+      sweep()
+    }
     const onVisible = () => {
       if (document.visibilityState === 'visible') sweep()
     }
     window.addEventListener(PENDING_NOSTR_CROSSPOST_EVENT, onChange)
-    window.addEventListener('storage', onChange)
+    window.addEventListener('storage', onStorage)
     document.addEventListener('visibilitychange', onVisible)
 
     return () => {
+      generationRef.current += 1
       clearTimer()
       window.removeEventListener(PENDING_NOSTR_CROSSPOST_EVENT, onChange)
-      window.removeEventListener('storage', onChange)
+      window.removeEventListener('storage', onStorage)
       document.removeEventListener('visibilitychange', onVisible)
     }
   }, [me?.id, siteSettings?.nostrEnabled, sweep, clearTimer])

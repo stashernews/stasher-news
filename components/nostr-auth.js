@@ -139,12 +139,16 @@ export function NostrAuth ({ text, callbackUrl, multiAuth, signin, onSignedEvent
       multiAuth,
       redirect: false
     })
-    if (result?.error) {
+    if (!result) return
+    if (result.error) {
       const err = new Error(result.error)
       err.authErrorCode = result.error
       throw err
     }
-    window.location.assign(result?.url ?? callbackUrl ?? '/')
+    if (!result.ok) {
+      throw new Error('Nostr authentication failed')
+    }
+    window.location.assign(result.url ?? callbackUrl ?? '/')
   }, [onSignedEvent, callbackUrl, multiAuth])
 
   const buildAuthEvent = useCallback((k1) => ({
