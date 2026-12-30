@@ -15,6 +15,7 @@ import {
   saveNip46Session
 } from '@/lib/nostrConnect'
 import { useToast } from '@/components/toast'
+import { authErrorMessage, authErrorText } from './auth-error-message'
 import { Button, Container } from 'react-bootstrap'
 import { Form, Input, SubmitButton } from '@/components/form'
 import CopyChip from '@/components/copy-chip'
@@ -41,7 +42,7 @@ function NostrError ({ message }) {
   )
 }
 
-export function NostrAuth ({ text, callbackUrl, multiAuth, onSignedEvent }) {
+export function NostrAuth ({ text, callbackUrl, multiAuth, signin, onSignedEvent }) {
   const [status, setStatus] = useState({
     msg: '',
     error: false,
@@ -85,15 +86,20 @@ export function NostrAuth ({ text, callbackUrl, multiAuth, onSignedEvent }) {
 
   const setError = useCallback((e) => {
     if (!mountedRef.current) return
-    const msg = e?.message || e?.toString?.() || 'Nostr authentication failed'
+    const toastMsg = e?.authErrorCode
+      ? authErrorText(e.authErrorCode)
+      : (e?.message || e?.toString?.() || 'Nostr authentication failed')
+    const msg = e?.authErrorCode
+      ? authErrorMessage(e.authErrorCode, signin)
+      : toastMsg
     console.error(e)
-    toaster.danger(msg)
+    toaster.danger(toastMsg)
     setStatus({
       msg,
       error: true,
       loading: false
     })
-  }, [toaster])
+  }, [toaster, signin])
 
   const challengeResolver = useCallback((challenge) => {
     if (!mountedRef.current) return
@@ -130,11 +136,15 @@ export function NostrAuth ({ text, callbackUrl, multiAuth, onSignedEvent }) {
     const result = await signIn('nostr', {
       event: payload,
       callbackUrl,
-      multiAuth
+      multiAuth,
+      redirect: false
     })
     if (result?.error) {
-      throw new Error(result.error)
+      const err = new Error(result.error)
+      err.authErrorCode = result.error
+      throw err
     }
+    window.location.assign(result?.url ?? callbackUrl ?? '/')
   }, [onSignedEvent, callbackUrl, multiAuth])
 
   const buildAuthEvent = useCallback((k1) => ({
@@ -486,10 +496,10 @@ function NostrExplainer ({ text, children }) {
   )
 }
 
-export function NostrAuthWithExplainer ({ text, callbackUrl, multiAuth }) {
+export function NostrAuthWithExplainer ({ text, callbackUrl, multiAuth, signin }) {
   return (
     <NostrExplainer text={text}>
-      <NostrAuth text={text} callbackUrl={callbackUrl} multiAuth={multiAuth} />
+      <NostrAuth text={text} callbackUrl={callbackUrl} multiAuth={multiAuth} signin={signin} />
     </NostrExplainer>
   )
 }

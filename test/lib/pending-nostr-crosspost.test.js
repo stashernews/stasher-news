@@ -3,6 +3,7 @@ import {
   PENDING_NOSTR_CROSSPOST_MAX_AGE_MS,
   claimInFlightCrosspost,
   getPendingCrosspost,
+  markPendingCrosspostPublished,
   readPendingCrossposts,
   recordPendingCrosspost,
   releaseInFlightCrosspost,
@@ -64,5 +65,43 @@ describe('pending-nostr-crosspost ledger', () => {
     releaseInFlightCrosspost(42)
     expect(claimInFlightCrosspost(42)).toBe(true)
     releaseInFlightCrosspost(42)
+  })
+
+  it('reports storage write failures from recordPendingCrosspost', () => {
+    const throwingStorage = {
+      getItem: () => null,
+      setItem: () => { throw new Error('quota exceeded') },
+      removeItem: () => {}
+    }
+    const ok = recordPendingCrosspost(throwingStorage, {
+      itemId: 99,
+      userId: 7,
+      signedEvent: { id: 'e99' },
+      relays: ['wss://nos.lol'],
+      noteId: 'note1x'
+    }, { now: 1000 })
+    expect(ok).toBe(false)
+  })
+
+  it('marks an entry published and increments linkAttempts across retries', () => {
+    const storage = makeStorage()
+    const saved = recordPendingCrosspost(storage, {
+      itemId: 55,
+      userId: 7,
+      signedEvent: { id: 'e55' },
+      relays: ['wss://nos.lol'],
+      noteId: null
+    }, { now: 1000 })
+    expect(saved).toBe(true)
+    expect(getPendingCrosspost(storage, 55, 7, { now: 2000 })).toMatchObject({
+      published: false,
+      linkAttempts: 0
+    })
+
+    const first = markPendingCrosspostPublished(storage, 55, 'note1linked')
+    expect(first).toMatchObject({ published: true, noteId: 'note1linked', linkAttempts: 1 })
+    const second = markPendingCrosspostPublished(storage, 55, 'note1linked')
+    expect(second).toMatchObject({ published: true, noteId: 'note1linked', linkAttempts: 2 })
+    expect(markPendingCrosspostPublished(storage, 999, 'note1missing')).toBeNull()
   })
 })

@@ -7,8 +7,36 @@ import {
   sanitizeSuggestedName,
   validateNoteId,
   normalizeNostrNoteEvent,
-  fetchSafeAvatarBuffer
+  fetchSafeAvatarBuffer,
+  fetchNostrProfileFromRelays,
+  fetchNostrNotesFromRelays
 } from '@/lib/nostrServer'
+
+let mockSubscribeCalls = []
+let mockSubscribeEvents = []
+
+jest.mock('nostr-tools/pool', () => ({
+  AbstractSimplePool: class MockPool {
+    subscribeManyEose (relays, filters, opts) {
+      mockSubscribeCalls.push({ relays, filters })
+      for (const ev of mockSubscribeEvents) {
+        opts.onevent(ev)
+      }
+      opts.onclose()
+      return { close: jest.fn() }
+    }
+
+    destroy () {}
+  }
+}))
+
+jest.mock('nostr-tools', () => {
+  const actual = jest.requireActual('nostr-tools')
+  return {
+    ...actual,
+    verifyEvent: jest.fn(() => true)
+  }
+})
 
 jest.mock('../../lib/fetch', () => ({
   __esModule: true,
@@ -195,5 +223,70 @@ describe('fetchSafeAvatarBuffer', () => {
     expect(meta.width).toBe(200)
     expect(meta.height).toBe(200)
     expect(meta.exif).toBeUndefined()
+  })
+})
+
+describe('relay query filters', () => {
+  beforeEach(() => {
+    mockSubscribeCalls = []
+    mockSubscribeEvents = []
+  })
+
+  it('fetches kind 0 and kind 10002 in separate filters', async () => {
+    mockSubscribeEvents = [
+      {
+        id: '1'.repeat(64),
+        kind: 0,
+        pubkey: PUBKEY,
+        created_at: 1_760_000_000,
+        tags: [],
+        content: JSON.stringify({ name: 'alice' })
+      },
+      {
+        id: '2'.repeat(64),
+        kind: 10002,
+        pubkey: PUBKEY,
+        created_at: 1_760_000_001,
+        tags: [['r', 'wss://nos.lol']],
+        content: ''
+      }
+    ]
+
+    const profile = await fetchNostrProfileFromRelays(PUBKEY)
+    expect(mockSubscribeCalls).toHaveLength(1)
+    expect(mockSubscribeCalls[0].filters).toEqual([
+      { kinds: [0], authors: [PUBKEY], limit: 5 },
+      { kinds: [10002], authors: [PUBKEY], limit: 5 }
+    ])
+    expect(profile.name).toBe('alice')
+    expect(profile.relays).toEqual(['wss://nos.lol'])
+  })
+
+  it('queries a widened limit and returns top-level notes for reply-heavy authors', async () => {
+    const replies = Array.from({ length: 40 }, (_, i) => ({
+      id: i.toString(16).padStart(64, '0'),
+      kind: 1,
+      pubkey: PUBKEY,
+      created_at: 1_760_000_500 - i,
+      tags: [['e', 'f'.repeat(64), '', 'reply']],
+      content: `Reply ${i}`
+    }))
+    const topLevel = {
+      id: 'e'.repeat(64),
+      kind: 1,
+      pubkey: PUBKEY,
+      created_at: 1_760_000_100,
+      tags: [],
+      content: 'Top-level note'
+    }
+    mockSubscribeEvents = [...replies, topLevel]
+
+    const notes = await fetchNostrNotesFromRelays(PUBKEY, [], { limit: 15 })
+    expect(mockSubscribeCalls).toHaveLength(1)
+    expect(mockSubscribeCalls[0].filters).toEqual([
+      { kinds: [1, 30023], authors: [PUBKEY], limit: 60 }
+    ])
+    expect(notes).toHaveLength(1)
+    expect(notes[0].text).toBe('Top-level note')
   })
 })

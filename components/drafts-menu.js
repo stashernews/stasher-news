@@ -167,7 +167,9 @@ export default function DraftsMenu ({ type }) {
         // empty/absent check (not ||) so a numeric 0 behaves predictably
         moneroWallPriceXmr: v.moneroWallEnabled && v.moneroWallPriceXmr != null && v.moneroWallPriceXmr !== '' ? String(v.moneroWallPriceXmr) : null,
         moneroWallThresholdXmr: v.moneroWallEnabled && v.moneroWallThresholdXmr != null && v.moneroWallThresholdXmr !== '' ? String(v.moneroWallThresholdXmr) : null,
-        moneroWallCoversComments: v.moneroWallEnabled ? v.moneroWallCoversComments === true : null
+        moneroWallCoversComments: v.moneroWallEnabled ? v.moneroWallCoversComments === true : null,
+        importedNoteId: v.importedNoteId || null,
+        crosspost: typeof v.crosspost === 'boolean' ? v.crosspost : null
       }
       const { data: saveData } = await upsertDraft({ variables: { input } })
       toaster.success('draft saved')

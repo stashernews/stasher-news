@@ -70,7 +70,8 @@ export async function runAbandonFeeItemsOnce ({ models }) {
           url = CASE WHEN "deletedAt" IS NULL THEN NULL ELSE url END,
           "pollCost" = CASE WHEN "deletedAt" IS NULL THEN NULL ELSE "pollCost" END,
           "imgproxyUrls" = CASE WHEN "deletedAt" IS NULL THEN NULL ELSE "imgproxyUrls" END,
-          "xPreview" = CASE WHEN "deletedAt" IS NULL THEN NULL ELSE "xPreview" END
+          "xPreview" = CASE WHEN "deletedAt" IS NULL THEN NULL ELSE "xPreview" END,
+          "noteId" = CASE WHEN "deletedAt" IS NULL THEN NULL ELSE "noteId" END
         WHERE id = ${item.id}::int
           AND "feeStatus" = 'PENDING_FEE'
           AND "feePayInId" = ${item.feePayInId}::int

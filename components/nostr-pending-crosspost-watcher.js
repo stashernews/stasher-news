@@ -7,6 +7,7 @@ import { useToast } from './toast'
 import { ITEM_FEE_POLL_MS } from '@/fragments/payIn'
 import {
   PENDING_NOSTR_CROSSPOST_EVENT,
+  getPendingCrosspost,
   readPendingCrossposts,
   removePendingCrosspost
 } from '@/lib/pending-nostr-crosspost'
@@ -19,6 +20,21 @@ const PENDING_CROSSPOST_STATUS = gql`
       feeStatus
       deletedAt
       noteId
+      title
+      text
+      url
+      subNames
+      bountyPiconeros
+      pollCost
+      pollExpiresAt
+      poll {
+        options {
+          option
+        }
+      }
+      moneroWall {
+        publiclyUnlocked
+      }
     }
   }
 `
@@ -30,6 +46,7 @@ export default function NostrPendingCrosspostWatcher () {
   const toaster = useToast()
   const timerRef = useRef(null)
   const sweepingRef = useRef(false)
+  const needsResweepRef = useRef(false)
 
   const clearTimer = useCallback(() => {
     if (timerRef.current) {
@@ -40,7 +57,10 @@ export default function NostrPendingCrosspostWatcher () {
 
   const sweep = useCallback(async () => {
     if (typeof window === 'undefined' || !me?.id || !siteSettings?.nostrEnabled) return
-    if (sweepingRef.current) return
+    if (sweepingRef.current) {
+      needsResweepRef.current = true
+      return
+    }
 
     const storage = window.localStorage
     const entries = readPendingCrossposts(storage, me.id)
@@ -68,7 +88,10 @@ export default function NostrPendingCrosspostWatcher () {
             stillPending = true
             continue
           }
-          await publishPreparedCrosspost({ client, toaster, entry, storage })
+          await publishPreparedCrosspost({ client, toaster, entry, storage, currentItem: item })
+          if (getPendingCrosspost(storage, entry.itemId, me.id)) {
+            stillPending = true
+          }
         } catch {
           stillPending = true
         }
@@ -76,7 +99,10 @@ export default function NostrPendingCrosspostWatcher () {
     } finally {
       sweepingRef.current = false
       clearTimer()
-      if (stillPending && readPendingCrossposts(storage, me.id).length > 0) {
+      if (needsResweepRef.current) {
+        needsResweepRef.current = false
+        timerRef.current = setTimeout(() => { sweep() }, 0)
+      } else if (stillPending && readPendingCrossposts(storage, me.id).length > 0) {
         timerRef.current = setTimeout(() => { sweep() }, ITEM_FEE_POLL_MS)
       }
     }

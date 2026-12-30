@@ -63,12 +63,26 @@ export function usePostFormShared ({ item, subs, mutation, schemaFn, storageKeyP
     me?.privates?.authMethods?.nostr || me?.privates?.nostrPubkey
   )
 
+  let draftExtra = {}
+  if (draft?.extra) {
+    try {
+      const parsed = JSON.parse(draft.extra)
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) draftExtra = parsed
+    } catch {}
+  }
+
+  const importedNoteId = carry?.importedNoteId ?? draftExtra.importedNoteId ?? ''
+  const defaultCrosspost = !item && !importedNoteId && Boolean(siteSettings?.nostrEnabled && hasLinkedNostr && me?.privates?.nostrCrossposting)
+  const initialCrosspost = !item && !importedNoteId && Boolean(siteSettings?.nostrEnabled && hasLinkedNostr)
+    ? (typeof draftExtra.crosspost === 'boolean' ? draftExtra.crosspost : defaultCrosspost)
+    : false
+
   const initial = {
     title: item?.title || draft?.title || shareTitle || '',
     text: item?.text || draft?.text || shareText || '',
     url: item?.url || draft?.url || undefined,
-    crosspost: !item && !carry?.importedNoteId && Boolean(siteSettings?.nostrEnabled && hasLinkedNostr && me?.privates?.nostrCrossposting),
-    importedNoteId: carry?.importedNoteId || '',
+    crosspost: initialCrosspost,
+    importedNoteId,
     ...SubSelectInitial({ item, subs }),
     // draft turf wins over URL/turf defaults (incl. the bounty 'bounties'
     // preselect). the formik field is `subNames` (SubSelectInitial), NOT subName

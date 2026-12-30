@@ -90,6 +90,13 @@ export function PostForm ({ type, subs, children }) {
     router.push(`${prefix}/post?${query}`, undefined, { shallow: true })
   }, [formType, draftId, subs, router])
 
+  const hasExistingWork = useCallback(() => Boolean(
+    draftId ||
+    valuesRef.current?.title?.trim() ||
+    valuesRef.current?.text?.trim() ||
+    valuesRef.current?.url?.trim()
+  ), [draftId])
+
   const importNote = useCallback((note) => {
     const preferLink = Boolean(note.url && (!note.text || note.text.length < 400))
     let target = preferLink ? 'link' : 'discussion'
@@ -105,15 +112,17 @@ export function PostForm ({ type, subs, children }) {
       carried.url = note.url ?? ''
     }
     if (note.url) urlRef.current = note.url
-    if (!draftId) moveLocalFields(formType, target, carried)
-    setCarry({ type: target, draftId, values: carried })
+    writeLocalFields(target, carried)
+    setCarry({ type: target, draftId: undefined, values: carried })
     setImportNonce(n => n + 1)
 
     if (target !== formType) {
       const prefix = turfAllowsType(target, subs) ? subsPostPrefix(subs) : ''
       const query = new URLSearchParams({ type: target })
-      if (draftId) query.set('draft', draftId)
       router.push(`${prefix}/post?${query}`, undefined, { shallow: true })
+    } else if (draftId) {
+      const { draft: _draft, ...restQuery } = router.query
+      router.replace({ pathname: router.pathname, query: restQuery }, undefined, { shallow: true })
     }
   }, [formType, draftId, subs, router])
 
@@ -129,7 +138,7 @@ export function PostForm ({ type, subs, children }) {
       {!amaPost && (
         <div className='d-flex align-items-center justify-content-between gap-2 flex-wrap'>
           <PostTypeSwitcher value={formType} subs={subs} onSelect={switchType} />
-          <NostrNoteImport amaPost={amaPost} onImport={importNote} />
+          <NostrNoteImport amaPost={amaPost} hasExistingWork={hasExistingWork} onImport={importNote} />
         </div>
       )}
       <PostCarryContext.Provider value={carried}>
@@ -160,6 +169,16 @@ function moveLocalFields (from, to, values) {
   try {
     for (const field of CARRIED_FIELDS) {
       window.localStorage.removeItem(`${from}-${field}`)
+      const value = values[field]
+      if (value) window.localStorage.setItem(`${to}-${field}`, value)
+      else window.localStorage.removeItem(`${to}-${field}`)
+    }
+  } catch {}
+}
+
+function writeLocalFields (to, values) {
+  try {
+    for (const field of CARRIED_FIELDS) {
       const value = values[field]
       if (value) window.localStorage.setItem(`${to}-${field}`, value)
       else window.localStorage.removeItem(`${to}-${field}`)

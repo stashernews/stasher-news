@@ -1,3 +1,4 @@
+import Link from 'next/link'
 import { StaticLayout } from '@/components/layout'
 import styles from '@/styles/error.module.css'
 import { DISPLAY_FONT } from '@/lib/rebrand'
@@ -40,6 +41,15 @@ export default function AuthError ({ error }) {
     return (
       <StaticLayout>
         <h1 className={[styles.status, styles.smaller].join(' ')} style={{ fontFamily: DISPLAY_FONT }}><span>configuration error</span></h1>
+      </StaticLayout>
+    )
+  } else if (error === 'NostrNoAccount') {
+    return (
+      <StaticLayout>
+        <h2 className='pt-4'>No account matches this Nostr key</h2>
+        <Link href='/signup' className='btn btn-primary btn-lg my-3' style={{ borderWidth: '2px' }}>
+          sign up
+        </Link>
       </StaticLayout>
     )
   }

@@ -1,7 +1,7 @@
 import { useRouter } from 'next/router'
 import { useToast } from './toast'
 import usePayInMutation from '@/components/payIn/hooks/use-pay-in-mutation'
-import useCrossposter, { UPDATE_NOTE_ID } from './use-crossposter'
+import useCrossposter, { UPDATE_NOTE_ID, hasImmediateCrosspostSigner } from './use-crossposter'
 import { getPendingCrosspost, recordPendingCrosspost } from '@/lib/pending-nostr-crosspost'
 import { useApolloClient } from '@apollo/client/react'
 import { useCallback } from 'react'
@@ -104,27 +104,19 @@ export default function useItemSubmit (mutation,
         }
       }
 
-      let preparedCrosspost = null
-      if (shouldCrosspost && feeGated && typeof crossposter.prepare === 'function') {
-        try {
-          preparedCrosspost = await crossposter.prepare(postId)
-          if (typeof window !== 'undefined') {
-            recordPendingCrosspost(window.localStorage, preparedCrosspost)
-          }
-        } catch (err) {
-          console.error(err)
-          toaster.warning('could not sign nostr crosspost now — you can crosspost from the post menu once live', { persistOnNavigate: true })
-        }
-      }
-
       if (shouldCrosspost && !feeGated) {
         await crossposter(postId)
       }
 
       toastUpsertSuccessMessages(toaster, data, Object.keys(data)[0], values.text)
 
-      if (feeGated && preparedCrosspost) {
-        toaster.success('nostr crosspost signed and queued — it will publish automatically once the fee confirms', { persistOnNavigate: true })
+      let crosspostController = null
+      if (shouldCrosspost && feeGated && !item && typeof crossposter.prepare === 'function') {
+        crosspostController = createCrosspostController({
+          postId,
+          crossposter,
+          hasImmediateSigner: hasImmediateCrosspostSigner(me)
+        })
       }
 
       // StasherNews: an ITEM_CREATE beyond the free quota (posts AND replies)
@@ -152,16 +144,19 @@ export default function useItemSubmit (mutation,
         showModal(onClose => item
           ? <UploadFeeModal moneroUri={response.moneroUri} payInId={response.id} itemId={navigateOnSubmit ? item.id : undefined} onClose={onClose} />
           : <PostingFeeModal
-              moneroUri={response.moneroUri} itemId={postId} onClose={onClose}
-              // H2: fee-paid (not submit) is the moment the publish is durable,
+              moneroUri={response.moneroUri}
+              itemId={postId}
+              crosspostController={crosspostController}
+              onClose={onClose}
+              // fee-paid (not submit) is the moment the publish is durable,
               // so that's when the caller's draft cleanup may run
               onPaid={() => {
                 onPostingFeePaid?.(data)
                 if (!shouldCrosspost) return
-                const pending = preparedCrosspost ||
+                const pending = crosspostController?.entry ||
                   (typeof window !== 'undefined' ? getPendingCrosspost(window.localStorage, postId, me?.id) : null)
                 if (pending && typeof crossposter.publishPrepared === 'function') {
-                  crossposter.publishPrepared(pending)
+                  crossposter.publishPrepared(pending, { verifyContent: true })
                 } else {
                   crossposter(postId)
                 }
@@ -195,6 +190,48 @@ export default function useItemSubmit (mutation,
     }, [me, siteSettings?.nostrEnabled, showModal, upsertItem, router, client, toaster, crossposter, item, onSuccessfulSubmit, onPostingFeePaid,
       navigateOnSubmit, extraValues, payInMutationOptions, branding]
   )
+}
+
+function createCrosspostController ({ postId, crossposter, hasImmediateSigner }) {
+  const controller = {
+    status: 'idle',
+    error: null,
+    entry: null,
+    hasImmediateSigner,
+    listeners: new Set(),
+    subscribe (fn) {
+      controller.listeners.add(fn)
+      return () => { controller.listeners.delete(fn) }
+    },
+    notify () {
+      for (const fn of controller.listeners) fn()
+    },
+    async prepare () {
+      if (controller.status === 'signing' || controller.status === 'queued' || controller.status === 'memory-only') {
+        return controller.entry
+      }
+      controller.status = 'signing'
+      controller.error = null
+      controller.notify()
+      try {
+        const entry = await crossposter.prepare(postId)
+        controller.entry = entry
+        const persisted = typeof window !== 'undefined'
+          ? recordPendingCrosspost(window.localStorage, entry)
+          : false
+        controller.status = persisted ? 'queued' : 'memory-only'
+        controller.notify()
+        return entry
+      } catch (err) {
+        console.error(err)
+        controller.status = 'error'
+        controller.error = err?.message || 'Could not sign Nostr cross-post'
+        controller.notify()
+        return null
+      }
+    }
+  }
+  return controller
 }
 
 // a cache whose .modify forces optimistic:false, so a mutation-phase cache write can be re-run in

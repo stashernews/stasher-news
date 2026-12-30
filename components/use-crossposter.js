@@ -7,7 +7,7 @@ import { useToast } from './toast'
 import { useMe } from './me'
 import { useShowModal } from './modal'
 import NostrSignerModal from './nostr-signer-modal'
-import { DEFAULT_CROSSPOSTING_RELAYS } from '@/lib/nostr'
+import { DEFAULT_CROSSPOSTING_RELAYS, hexToBech32 } from '@/lib/nostr'
 import {
   clearNip46Session,
   createClientFromNip46Session,
@@ -16,7 +16,9 @@ import {
   saveNip46Session
 } from '@/lib/nostrConnect'
 import {
+  PENDING_NOSTR_LINK_MAX_ATTEMPTS,
   claimInFlightCrosspost,
+  markPendingCrosspostPublished,
   releaseInFlightCrosspost,
   removePendingCrosspost
 } from '@/lib/pending-nostr-crosspost'
@@ -156,23 +158,131 @@ export function noteIdForEvent (signedEvent) {
   return nip19.noteEncode(signedEvent.id)
 }
 
-export async function publishPreparedCrosspost ({ client, toaster, entry, storage }) {
+const HEX_64_RE = /^[0-9a-f]{64}$/
+
+function formatShortNpub (pubkey) {
+  const clean = typeof pubkey === 'string' ? pubkey.trim().toLowerCase() : ''
+  if (!clean) return 'unknown'
+  if (HEX_64_RE.test(clean)) {
+    try {
+      const npub = hexToBech32(clean, 'npub')
+      return `${npub.slice(0, 12)}...${npub.slice(-6)}`
+    } catch {}
+  }
+  return clean.length > 18 ? `${clean.slice(0, 12)}...${clean.slice(-6)}` : clean
+}
+
+export function hasImmediateCrosspostSigner (me) {
+  if (typeof window === 'undefined') return false
+  if (window.nostr?.signEvent) return true
+  const expectedPubkey = me?.optional?.nostrAuthPubkey || me?.privates?.nostrPubkey
+  return Boolean(loadNip46Session(expectedPubkey))
+}
+
+export function assertExpectedSignerPubkey (actualPubkey, expectedPubkey) {
+  if (!expectedPubkey) return
+  const expected = String(expectedPubkey).trim().toLowerCase()
+  const actual = typeof actualPubkey === 'string' ? actualPubkey.trim().toLowerCase() : ''
+  if (!actual || actual !== expected) {
+    const err = new Error(
+      `Wrong Nostr account active in signer (${formatShortNpub(actual)}). ` +
+      `Switch your extension or remote signer to your linked account (${formatShortNpub(expected)}) and try again.`
+    )
+    err.code = 'NOSTR_PUBKEY_MISMATCH'
+    throw err
+  }
+}
+
+export function crosspostMatchesItem (signedEvent, item, options = {}) {
+  if (!signedEvent || !item) return false
+  const expected = buildCrosspostEvent(item, { ...options, nowSeconds: signedEvent.created_at })
+  return signedEvent.kind === expected.kind &&
+    signedEvent.content === expected.content &&
+    JSON.stringify(signedEvent.tags || []) === JSON.stringify(expected.tags || [])
+}
+
+export async function publishPreparedCrosspost ({ client, toaster, entry, storage, currentItem, verifyContent = false }) {
   if (!entry?.itemId || !entry?.signedEvent) return false
   if (!claimInFlightCrosspost(entry.itemId)) return false
 
   try {
     const relays = entry.relays?.length ? entry.relays : DEFAULT_CROSSPOSTING_RELAYS
     const noteId = entry.noteId || noteIdForEvent(entry.signedEvent)
+
+    if (entry.published) {
+      if (currentItem && (currentItem.deletedAt || currentItem.noteId)) {
+        if (storage) removePendingCrosspost(storage, entry.itemId)
+        return Boolean(currentItem.noteId)
+      }
+      if (!noteId) {
+        if (storage) removePendingCrosspost(storage, entry.itemId)
+        return false
+      }
+      try {
+        await client.mutate({
+          mutation: UPDATE_NOTE_ID,
+          variables: { id: entry.itemId, noteId }
+        })
+        if (storage) removePendingCrosspost(storage, entry.itemId)
+        toaster?.success?.('crossposted to nostr')
+        return true
+      } catch (e) {
+        console.error(e)
+        const updated = storage ? markPendingCrosspostPublished(storage, entry.itemId, noteId) : null
+        if (!updated || updated.linkAttempts >= PENDING_NOSTR_LINK_MAX_ATTEMPTS) {
+          if (storage) removePendingCrosspost(storage, entry.itemId)
+          toaster?.warning?.('crossposted to nostr, but could not link the note on stasher news')
+        }
+        return false
+      }
+    }
+
+    if (currentItem !== undefined || verifyContent) {
+      let latestItem = currentItem
+      if (latestItem === undefined) {
+        const { data: itemData } = await client.query({
+          query: CROSSPOST_ITEM_QUERY,
+          variables: { id: entry.itemId },
+          fetchPolicy: 'no-cache'
+        })
+        latestItem = itemData?.item ?? null
+      }
+      if (!latestItem || latestItem.deletedAt || latestItem.noteId) {
+        if (storage) removePendingCrosspost(storage, entry.itemId)
+        return false
+      }
+      if (!crosspostMatchesItem(entry.signedEvent, latestItem)) {
+        if (storage) removePendingCrosspost(storage, entry.itemId)
+        toaster?.warning?.(
+          'post was edited before confirmation — click "crosspost to nostr" in the post menu to publish the updated version',
+          { persistOnNavigate: true }
+        )
+        return false
+      }
+    }
+
     const { successfulRelays } = await publishEventToRelays(entry.signedEvent, relays)
 
     if (successfulRelays.length > 0 && noteId) {
-      await client.mutate({
-        mutation: UPDATE_NOTE_ID,
-        variables: { id: entry.itemId, noteId }
-      })
-      if (storage) removePendingCrosspost(storage, entry.itemId)
-      toaster?.success?.(`crossposted to nostr (${successfulRelays.length}/${relays.length} relays)`)
-      return true
+      const marked = storage ? markPendingCrosspostPublished(storage, entry.itemId, noteId) : null
+      try {
+        await client.mutate({
+          mutation: UPDATE_NOTE_ID,
+          variables: { id: entry.itemId, noteId }
+        })
+        if (storage) removePendingCrosspost(storage, entry.itemId)
+        toaster?.success?.(`crossposted to nostr (${successfulRelays.length}/${relays.length} relays)`)
+        return true
+      } catch (e) {
+        console.error(e)
+        if (!marked || marked.linkAttempts >= PENDING_NOSTR_LINK_MAX_ATTEMPTS) {
+          if (storage) removePendingCrosspost(storage, entry.itemId)
+          toaster?.warning?.('crossposted to nostr, but could not link the note on stasher news')
+        } else {
+          toaster?.warning?.('crossposted to nostr — retrying link save...')
+        }
+        return false
+      }
     }
 
     if (storage) removePendingCrosspost(storage, entry.itemId)
@@ -199,7 +309,7 @@ export default function useCrossposter () {
       showModal(
         onClose => (
           <NostrSignerModal
-            onClose={onClose}
+            onClose={() => onClose({ back: 1 })}
             onConnected={(signer) => {
               connected = true
               resolve(signer)
@@ -233,21 +343,30 @@ export default function useCrossposter () {
   }, [toaster])
 
   const signEvent = useCallback(async (eventTemplate) => {
+    const expectedPubkey = me?.optional?.nostrAuthPubkey || me?.privates?.nostrPubkey
+
     if (typeof window !== 'undefined' && window.nostr?.signEvent) {
-      return await window.nostr.signEvent(eventTemplate)
+      if (typeof window.nostr.getPublicKey === 'function') {
+        const activePubkey = await window.nostr.getPublicKey()
+        assertExpectedSignerPubkey(activePubkey, expectedPubkey)
+      }
+      const signed = await window.nostr.signEvent(eventTemplate)
+      assertExpectedSignerPubkey(signed?.pubkey, expectedPubkey)
+      return signed
     }
 
-    const expectedPubkey = me?.optional?.nostrAuthPubkey || me?.privates?.nostrPubkey
     const cached = loadNip46Session(expectedPubkey)
     if (cached) {
       let cachedSigner = null
       try {
         cachedSigner = createClientFromNip46Session(cached, { onAuthUrl: notifyAuthUrl })
         const signed = await cachedSigner.signEvent(eventTemplate)
+        assertExpectedSignerPubkey(signed?.pubkey, expectedPubkey)
         saveNip46Session(cachedSigner.toSession(signed.pubkey))
         return signed
-      } catch {
+      } catch (err) {
         clearNip46Session()
+        if (err?.code === 'NOSTR_PUBKEY_MISMATCH') throw err
       } finally {
         cachedSigner?.close()
       }
@@ -258,6 +377,7 @@ export default function useCrossposter () {
       signer = await promptForRemoteSigner()
       signer.onAuthUrl = notifyAuthUrl
       const signed = await signer.signEvent(eventTemplate)
+      assertExpectedSignerPubkey(signed?.pubkey, expectedPubkey)
       saveNip46Session(signer.toSession(signed.pubkey))
       return signed
     } finally {
@@ -312,11 +432,12 @@ export default function useCrossposter () {
   return useMemo(() => {
     const fn = (itemId) => handleCrosspost(itemId)
     fn.prepare = prepareCrosspost
-    fn.publishPrepared = (entry) => publishPreparedCrosspost({
+    fn.publishPrepared = (entry, opts = {}) => publishPreparedCrosspost({
       client,
       toaster,
       entry,
-      storage: typeof window !== 'undefined' ? window.localStorage : undefined
+      storage: typeof window !== 'undefined' ? window.localStorage : undefined,
+      ...opts
     })
     return fn
   }, [handleCrosspost, prepareCrosspost, client, toaster])

@@ -11,13 +11,15 @@ import { OverlayTrigger, Tooltip } from 'react-bootstrap'
 import Button from 'react-bootstrap/Button'
 import * as cookie from 'cookie'
 import { cookieOptions, MULTI_AUTH_ANON, MULTI_AUTH_POINTER } from '@/lib/auth'
-import Link from 'next/link'
 import useCookie from './use-cookie'
+import { authErrorMessage } from './auth-error-message'
 import { AccountChooser } from './account'
 import PhraseLoginForm from './phrase-login-form'
 import { mirrorAuthCallbackUrl } from '@/lib/safe-url'
 import { COPY } from '@/lib/rebrand-copy'
 import { useServiceWorker } from './serviceworker'
+
+export { authErrorMessage }
 
 export function EmailLoginForm ({ text, callbackUrl, multiAuth }) {
   return (
@@ -41,41 +43,6 @@ export function EmailLoginForm ({ text, callbackUrl, multiAuth }) {
       <SubmitButton variant='outline-primary' className={styles.providerButton}>{text || 'Login'} with Email</SubmitButton>
     </Form>
   )
-}
-
-const authErrorMessages = {
-  OAuthSignin: 'Error constructing OAuth URL. Try again or choose a different method.',
-  OAuthCallback: 'Error handling OAuth response. Try again or choose a different method.',
-  OAuthCreateAccount: 'Could not create OAuth account. Try again or choose a different method.',
-  EmailCreateAccount: 'Could not create Email account. Try again or choose a different method.',
-  Callback: 'Could not authenticate. Try again or choose a different method.',
-  OAuthAccountNotLinked: 'This auth method is linked to another account. To link to this account first unlink the other account.',
-  EmailSignin: 'Failed to send email. Make sure you entered your email address correctly.',
-  CredentialsSignin: 'Could not authenticate. Try again or choose a different method.',
-  // thrown by pubkeyAuth when the signature is valid but no account claims
-  // the phrase/nostr key in login mode (phrase space is unenumerable, so no
-  // anti-enumeration theater)
-  PhraseNoAccount: 'no account matches this phrase. sign up first?',
-  NostrNoAccount: 'no account matches this key.',
-  default: 'Auth failed. Try again or choose a different method.'
-}
-
-export function authErrorMessage (error, signin) {
-  if (!error) return null
-
-  const message = error && (authErrorMessages[error] ?? authErrorMessages.default)
-  // workaround for signin/signup awareness due to missing support from next-auth
-  if (signin) {
-    return (
-      <>
-        {message}
-        <br />
-        If you are new to Stasher News, please <Link className='fw-bold' href='/signup'>sign up</Link> first.
-      </>
-    )
-  }
-
-  return message
 }
 
 const multiAuthProviders = ['Nostr', 'Phrase', 'Email']
@@ -128,7 +95,7 @@ export default function Login ({ providers, callbackUrl: callbackUrlProp, multiA
   }
 
   if (router.query.type === 'nostr' && nostrEnabled) {
-    return <NostrAuthWithExplainer callbackUrl={callbackUrl} text={text} multiAuth={multiAuth} />
+    return <NostrAuthWithExplainer callbackUrl={callbackUrl} text={text} multiAuth={multiAuth} signin={signin} />
   }
 
   if (router.query.type === 'phrase' && phraseEnabled) {

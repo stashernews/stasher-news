@@ -6,6 +6,7 @@ import { MAX_POST_TEXT_LENGTH } from '@/lib/constants'
 import { GqlAuthenticationError, GqlInputError } from '@/lib/error'
 import { rateLimit } from '@/lib/rate-limit'
 import { assertDraftCaps, syncDraftPins } from '@/lib/drafts'
+import { validateNoteId } from '@/lib/nostr'
 
 const DRAFT_TYPES = ['DISCUSSION', 'LINK', 'BOUNTY', 'POLL']
 
@@ -18,12 +19,18 @@ function xmrToPiconerosOrNull (s) {
   return BigInt(Math.round(n * 1e12))
 }
 
-function buildExtra ({ bountyPiconeros, pollOptions, pollExpiresAt, randPollOptions }) {
+function buildExtra ({ bountyPiconeros, pollOptions, pollExpiresAt, randPollOptions, importedNoteId, crosspost }) {
   const extra = {}
   if (bountyPiconeros != null && bountyPiconeros !== '') extra.bountyPiconeros = BigInt(bountyPiconeros).toString()
   if (pollOptions != null && pollOptions.length > 0) extra.pollOptions = pollOptions
   if (pollExpiresAt != null) extra.pollExpiresAt = new Date(pollExpiresAt).toISOString()
   if (randPollOptions != null) extra.randPollOptions = randPollOptions
+  if (importedNoteId != null && importedNoteId !== '') {
+    const parsed = validateNoteId(importedNoteId)
+    if (!parsed) throw new GqlInputError('invalid nostr note id')
+    extra.importedNoteId = parsed.noteId
+  }
+  if (typeof crosspost === 'boolean') extra.crosspost = crosspost
   return Object.keys(extra).length > 0 ? extra : null
 }
 

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { gql } from '@apollo/client'
 import { useLazyQuery } from '@apollo/client/react'
+import Alert from 'react-bootstrap/Alert'
 import Badge from 'react-bootstrap/Badge'
 import Button from 'react-bootstrap/Button'
 import FormControl from 'react-bootstrap/FormControl'
@@ -69,11 +70,12 @@ function NoteRow ({ note, onPick }) {
   )
 }
 
-function NostrNoteImportModal ({ onImport, onClose }) {
+function NostrNoteImportModal ({ onImport, hasExistingWork, onClose }) {
   const [tab, setTab] = useState('recent')
   const [reference, setReference] = useState('')
   const [lookupError, setLookupError] = useState(null)
   const [foundNote, setFoundNote] = useState(null)
+  const [pendingNote, setPendingNote] = useState(null)
 
   const [loadRecent, { data: recentData, loading: recentLoading, error: recentError, called: recentCalled }] = useLazyQuery(MY_NOSTR_NOTES, {
     fetchPolicy: 'network-only'
@@ -88,9 +90,18 @@ function NostrNoteImportModal ({ onImport, onClose }) {
     }
   }, [recentCalled, tab, recentLoading, loadRecent])
 
-  const pick = (note) => {
+  const commitImport = (note) => {
     onImport?.(note)
+    setPendingNote(null)
     onClose?.()
+  }
+
+  const pick = (note) => {
+    if (hasExistingWork?.()) {
+      setPendingNote(note)
+      return
+    }
+    commitImport(note)
   }
 
   const handleLookup = async (e) => {
@@ -117,7 +128,15 @@ function NostrNoteImportModal ({ onImport, onClose }) {
   return (
     <div className='p-1'>
       <h4 className='mb-3'>Import from Nostr</h4>
-      <Nav variant='tabs' activeKey={tab} onSelect={k => setTab(k || 'recent')} className='mb-3'>
+      <Nav
+        variant='tabs'
+        activeKey={tab}
+        onSelect={k => {
+          setPendingNote(null)
+          setTab(k || 'recent')
+        }}
+        className='mb-3'
+      >
         <Nav.Item>
           <Nav.Link eventKey='recent'>your recent notes</Nav.Link>
         </Nav.Item>
@@ -125,6 +144,22 @@ function NostrNoteImportModal ({ onImport, onClose }) {
           <Nav.Link eventKey='paste'>paste note link</Nav.Link>
         </Nav.Item>
       </Nav>
+
+      {pendingNote && (
+        <Alert variant='warning' className='py-2 px-3 small'>
+          <div className='mb-2'>
+            Importing this note will replace your current editor content and detach any open draft.
+          </div>
+          <div className='d-flex gap-2'>
+            <Button size='sm' variant='warning' onClick={() => commitImport(pendingNote)}>
+              Replace &amp; import
+            </Button>
+            <Button size='sm' variant='outline-secondary' onClick={() => setPendingNote(null)}>
+              Cancel
+            </Button>
+          </div>
+        </Alert>
+      )}
 
       {tab === 'recent' && (
         <div>
@@ -171,7 +206,7 @@ function NostrNoteImportModal ({ onImport, onClose }) {
   )
 }
 
-export default function NostrNoteImport ({ amaPost, onImport }) {
+export default function NostrNoteImport ({ amaPost, hasExistingWork, onImport }) {
   const { me } = useMe()
   const siteSettings = useSiteSettings()
   const showModal = useShowModal()
@@ -189,7 +224,7 @@ export default function NostrNoteImport ({ amaPost, onImport }) {
       size='sm'
       variant='link'
       className='p-0 text-muted'
-      onClick={() => showModal(onClose => <NostrNoteImportModal onImport={onImport} onClose={onClose} />)}
+      onClick={() => showModal(onClose => <NostrNoteImportModal onImport={onImport} hasExistingWork={hasExistingWork} onClose={onClose} />)}
     >
       import from nostr
     </Button>

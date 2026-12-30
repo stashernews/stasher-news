@@ -7,14 +7,17 @@ import {
   parseBunkerUrl,
   Nip46Client,
   NIP46_SESSION_KEY,
+  publishEventToRelays,
   saveNip46Session,
   loadNip46Session
 } from '@/lib/nostrConnect'
 
+let mockPublishImpl = () => [Promise.resolve()]
+
 jest.mock('nostr-tools/pool', () => ({
   SimplePool: class MockPool {
     subscribe () { return { close: jest.fn() } }
-    publish () { return [Promise.resolve()] }
+    publish (relays, ev) { return mockPublishImpl(relays, ev) }
     destroy () {}
   }
 }))
@@ -138,5 +141,51 @@ describe('NIP-46 sessionStorage helpers', () => {
     expect(loadNip46Session('c'.repeat(64))).toEqual(session)
     expect(loadNip46Session('d'.repeat(64))).toBeNull()
     expect(store.has(NIP46_SESSION_KEY)).toBe(false)
+  })
+})
+
+describe('publishEventToRelays', () => {
+  beforeEach(() => {
+    mockPublishImpl = () => [Promise.resolve()]
+  })
+
+  it('resolves as soon as minSuccesses relays accept without waiting for hanging relays', async () => {
+    const never = new Promise(() => {})
+    mockPublishImpl = (relays) => {
+      if (relays[0] === 'wss://hang.example.com') return [never]
+      return [Promise.resolve()]
+    }
+
+    const start = Date.now()
+    const result = await publishEventToRelays(
+      { id: '1' },
+      ['wss://fast1.example.com', 'wss://fast2.example.com', 'wss://hang.example.com'],
+      { timeoutMs: 2000, graceAfterFirstMs: 500, minSuccesses: 2 }
+    )
+    const elapsed = Date.now() - start
+
+    expect(elapsed).toBeLessThan(300)
+    expect(result.successfulRelays.sort()).toEqual(['wss://fast1.example.com', 'wss://fast2.example.com'])
+    expect(result.failedRelays.map(f => f.relay)).toEqual(['wss://hang.example.com'])
+  })
+
+  it('resolves after graceAfterFirstMs once one relay accepts', async () => {
+    const never = new Promise(() => {})
+    mockPublishImpl = (relays) => {
+      if (relays[0] === 'wss://fast.example.com') return [Promise.resolve()]
+      return [never]
+    }
+
+    const start = Date.now()
+    const result = await publishEventToRelays(
+      { id: '2' },
+      ['wss://fast.example.com', 'wss://slow.example.com'],
+      { timeoutMs: 2000, graceAfterFirstMs: 60, minSuccesses: 2 }
+    )
+    const elapsed = Date.now() - start
+
+    expect(elapsed).toBeLessThan(500)
+    expect(result.successfulRelays).toEqual(['wss://fast.example.com'])
+    expect(result.failedRelays.map(f => f.relay)).toEqual(['wss://slow.example.com'])
   })
 })

@@ -1,6 +1,7 @@
 import Link from 'next/link'
 import { useQuery } from '@apollo/client/react'
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import Button from 'react-bootstrap/Button'
 import { useMe } from './me'
 import { useAnimation } from './animation'
 import { moneroUriAmountPiconeros, piconerosToMXmrDual, underpayHint } from '@/lib/format'
@@ -9,7 +10,60 @@ import MoneroPaymentView from './monero-payment-view'
 import { REQUIRED_CONFIRMATIONS } from '@/lib/constants'
 import { ITEM_FEE_POLL_MS, ITEM_FEE_STATUS } from '@/fragments/payIn'
 
-export default function PostingFeeModal ({ moneroUri, itemId, onPaid, onClose }) {
+function CrosspostStatusBox ({ controller }) {
+  const [, setTick] = useState(0)
+
+  useEffect(() => {
+    if (!controller) return undefined
+    return controller.subscribe(() => setTick(t => t + 1))
+  }, [controller])
+
+  useEffect(() => {
+    if (controller && controller.status === 'idle' && controller.hasImmediateSigner) {
+      controller.prepare()
+    }
+  }, [controller])
+
+  if (!controller) return null
+
+  return (
+    <div className='border rounded p-2 mt-3 text-center w-100'>
+      {controller.status === 'idle' && (
+        <>
+          <div className='small text-muted mb-2'>
+            Sign now to publish automatically even if you close this window.
+          </div>
+          <Button size='sm' variant='outline-primary' onClick={() => controller.prepare()}>
+            Sign &amp; queue Nostr cross-post
+          </Button>
+        </>
+      )}
+      {controller.status === 'signing' && (
+        <div className='small text-muted'>Waiting for Nostr signer...</div>
+      )}
+      {controller.status === 'queued' && (
+        <div className='small text-success'>
+          Nostr cross-post signed and queued — it will publish automatically once the fee confirms.
+        </div>
+      )}
+      {controller.status === 'memory-only' && (
+        <div className='small text-warning'>
+          Nostr cross-post signed, but browser storage is unavailable — keep this window open until payment confirms, or cross-post from the post menu later.
+        </div>
+      )}
+      {controller.status === 'error' && (
+        <>
+          <div className='small text-warning mb-2'>{controller.error}</div>
+          <Button size='sm' variant='outline-primary' onClick={() => controller.prepare()}>
+            Retry signing
+          </Button>
+        </>
+      )}
+    </div>
+  )
+}
+
+export default function PostingFeeModal ({ moneroUri, itemId, crosspostController, onPaid, onClose }) {
   const { me } = useMe()
   const animate = useAnimation()
   const expectedPiconeros = moneroUriAmountPiconeros(moneroUri) ??
@@ -35,12 +89,12 @@ export default function PostingFeeModal ({ moneroUri, itemId, onPaid, onClose })
   const displayUri = data?.item?.feeTopUpUri ?? moneroUri
   const displayPiconeros = moneroUriAmountPiconeros(displayUri) ?? expectedPiconeros
 
-  // strike the lightning once the posting fee is detected on-chain
-  // H2 (2026-09-26 review): the fee-gated publish only becomes durable now —
-  // fire the caller's cleanup (server-draft deletion; the draft is the only
-  // durable copy until the fee lands, because abandonFeeItems blanks the
-  // unpaid PENDING_FEE item after 1 day). The ref keeps it exactly-once per
-  // mount across poll re-renders and changing onPaid identities.
+  // strike the lightning once the posting fee is detected on-chain;
+  // the fee-gated publish only becomes durable now — fire the caller's cleanup
+  // (server-draft deletion; the draft is the only durable copy until the fee
+  // lands, because abandonFeeItems blanks unpaid PENDING_FEE items after 1 day).
+  // The ref keeps it exactly-once per mount across poll re-renders and changing
+  // onPaid identities.
   const paidFiredRef = useRef(false)
   useEffect(() => {
     if (phase !== 'paid' || paidFiredRef.current) return
@@ -67,7 +121,7 @@ export default function PostingFeeModal ({ moneroUri, itemId, onPaid, onClose })
   }
 
   // Fully observed but not yet chain-verified enough to flip: show the waiting
-  // state, never a fresh QR for the full amount (the 2026-09-19 re-quote bug).
+  // state, never a fresh QR for the full amount.
   if (phase === 'detected') {
     return (
       <div className='d-flex flex-column align-items-center text-center'>
@@ -78,6 +132,7 @@ export default function PostingFeeModal ({ moneroUri, itemId, onPaid, onClose })
             payments cover the full amount. The next block usually takes about 2 minutes.
           </small>
         </p>
+        <CrosspostStatusBox controller={crosspostController} />
       </div>
     )
   }
@@ -101,6 +156,7 @@ export default function PostingFeeModal ({ moneroUri, itemId, onPaid, onClose })
       <p className='text-muted text-center mt-3'>
         <small>The posting fee clears once mined payments cover the full amount.</small>
       </p>
+      <CrosspostStatusBox controller={crosspostController} />
     </MoneroPaymentView>
   )
 }

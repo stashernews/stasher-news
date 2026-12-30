@@ -35,6 +35,8 @@ export default gql`
     moneroWallPriceXmr: String
     moneroWallThresholdXmr: String
     moneroWallCoversComments: Boolean
+    importedNoteId: String
+    crosspost: Boolean
   }
 
   extend type Query {
