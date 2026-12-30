@@ -5,6 +5,7 @@ import FeeButton, { FeeButtonProvider } from './fee-button'
 import { gql } from '@apollo/client'
 import { useApolloClient, useLazyQuery } from '@apollo/client/react'
 import { useCallback, useMemo, useState } from 'react'
+import { number } from '@/lib/yup'
 import { useRouter } from 'next/router'
 import { MAX_TERRITORY_DESC_LENGTH, POST_TYPES, POST_TYPE_LABELS, DEFAULT_POST_TYPES, DOMAIN_BETA_IDS } from '@/lib/constants'
 import { territorySchema, filterXmrValidator } from '@/lib/validate'
@@ -14,6 +15,7 @@ import Info from './info'
 import { piconerosToXmrDecimal, piconerosToMXmr, signedXmrToPiconeros, snapToFilterGrid } from '@/lib/format'
 import {
   MAX_TURF_PREMIUM_PICONEROS,
+  PREMIUM_STEP_PICONEROS,
   effectivePremiumPiconeros,
   lowestPremiumPiconeros,
   maxTurfDiscountPiconeros
@@ -180,18 +182,21 @@ export default function TerritoryForm ({ sub, gift, onClaimed }) {
   const commentFloorPiconeros = BigInt(me?.privates?.commentFeePiconeros || 0)
   const toXmr = p => Number(piconerosToXmrDecimal(p))
   const maxPremiumPiconeros = BigInt(siteSettings?.maxTurfPremiumPiconeros ?? MAX_TURF_PREMIUM_PICONEROS)
-  const maxPremiumXmr = toXmr(maxPremiumPiconeros)
+  const maxSliderPiconeros = (maxPremiumPiconeros / PREMIUM_STEP_PICONEROS) * PREMIUM_STEP_PICONEROS
+  const maxPremiumXmr = toXmr(maxSliderPiconeros)
   const postLowest = lowestPremiumPiconeros(postFloorPiconeros, 'post')
   const commentLowest = lowestPremiumPiconeros(commentFloorPiconeros, 'comment')
   const initialPostPiconeros = sub?.postPremiumPiconeros == null ? null : BigInt(sub.postPremiumPiconeros)
   const initialCommentPiconeros = sub?.commentPremiumPiconeros == null ? null : BigInt(sub.commentPremiumPiconeros)
   const initialPostXmr = sub ? toXmr(initialPostPiconeros ?? 0n) : null
   const initialCommentXmr = sub ? toXmr(initialCommentPiconeros ?? 0n) : null
-  // the filter and premium/discount fields live in form state as XMR decimals,
-  // so swap their piconero-bound validators for plain XMR-number bounds;
-  // untouched stored values on an existing turf are allowed through and
-  // omitted on submit so non-price edits never rewrite stored prices.
-  const turfAdjustmentXmrValidator = (min, max, lowest, kind, initialVal) => filterXmrValidator
+  // the premium/discount fields live in form state as XMR decimals; validate
+  // directly against the live admin cap (not filterXmrValidator's 0.01 XMR
+  // feed-filter ceiling). Untouched stored values on an existing turf pass
+  // through and are omitted on submit so non-price edits never rewrite them.
+  const turfAdjustmentXmrValidator = (min, max, lowest, kind, initialVal) => number()
+    .typeError('must be a number')
+    .nullable()
     .test('turf-adjustment-bounds', 'must be within allowed bounds', function (value) {
       if (value == null) return true
       if (sub && value === initialVal) return true
@@ -203,7 +208,7 @@ export default function TerritoryForm ({ sub, gift, onClaimed }) {
         })
       }
       if (value > max) {
-        return this.createError({ message: `must be at most ${piconerosToMXmr(maxPremiumPiconeros)}` })
+        return this.createError({ message: `must be at most ${piconerosToXmrDecimal(maxSliderPiconeros)} XMR` })
       }
       return true
     })

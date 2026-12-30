@@ -180,6 +180,17 @@ describe('territorySchema premium and discount bounds', () => {
     await expect(territorySchema(args).validate({ ...base, postPremiumPiconeros: 10_000_000_001n }))
       .rejects.toThrow('must be at most 0.01 XMR')
   })
+  it('honors raised and lowered maxTurfPremiumPiconeros from fee config', async () => {
+    const raised = argsWith({ postingFeeFloorPiconeros: 1_000_000_000n, commentFeePiconeros: 600_000_000n, maxTurfPremiumPiconeros: 50_000_000_000n })
+    await expect(territorySchema(raised).validate({ ...base, postPremiumPiconeros: 30_000_000_000n }))
+      .resolves.toBeTruthy()
+    await expect(territorySchema(raised).validate({ ...base, postPremiumPiconeros: 50_000_000_001n }))
+      .rejects.toThrow('must be at most 0.05 XMR')
+
+    const lowered = argsWith({ postingFeeFloorPiconeros: 1_000_000_000n, commentFeePiconeros: 600_000_000n, maxTurfPremiumPiconeros: 2_000_000_000n })
+    await expect(territorySchema(lowered).validate({ ...base, postPremiumPiconeros: 2_000_000_001n }))
+      .rejects.toThrow('must be at most 0.002 XMR')
+  })
   it('still enforces the static limits when no fee config is reachable', async () => {
     const noConfig = { models: { sub: { findMany: async () => [] } } }
     await expect(territorySchema(noConfig).validate({ ...base, postPremiumPiconeros: -300_000_001n }))

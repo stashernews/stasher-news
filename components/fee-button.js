@@ -8,7 +8,7 @@ import { useQuery } from '@apollo/client/react'
 import { FAST_POLL_INTERVAL_MS, SSR } from '@/lib/constants'
 import { useSiteSettings } from './site-settings'
 import { piconerosToMXmr } from '@/lib/format'
-import { effectivePremiumPiconeros } from '@/lib/turfPremium'
+import { MAX_TURF_PREMIUM_PICONEROS, effectivePremiumPiconeros } from '@/lib/turfPremium'
 import { useMe } from './me'
 import AnonIcon from '@/svgs/spy-fill.svg'
 import { useShowModal } from './modal'
@@ -112,7 +112,7 @@ export function postCommentBaseLineItems ({ comment = false, bio = false, me, su
     // adjustment follows the root's single non-owned turf (its home turf) and
     // is quoted only when that turf's fees go to its owner.
     const commentAdjustment = nonOwnedSubs.length === 1 && nonOwnedSubs[0]?.feesToOwner
-      ? effectivePremiumPiconeros(nonOwnedSubs[0].commentPremiumPiconeros, commentFee, siteSettings.maxTurfPremiumPiconeros, 'comment')
+      ? effectivePremiumPiconeros(nonOwnedSubs[0].commentPremiumPiconeros, commentFee, siteSettings.maxTurfPremiumPiconeros ?? MAX_TURF_PREMIUM_PICONEROS, 'comment')
       : 0n
     return {
       commentFee: {
@@ -179,7 +179,7 @@ export function postCommentBaseLineItems ({ comment = false, bio = false, me, su
   // upload fees also take the platform leg, but their fee is unknown until
   // submit.)
   const postAdjustmentPiconeros = postNonOwned.length === 1 && postNonOwned[0]?.feesToOwner
-    ? effectivePremiumPiconeros(postNonOwned[0].postPremiumPiconeros, feePiconeros, siteSettings.maxTurfPremiumPiconeros, 'post')
+    ? effectivePremiumPiconeros(postNonOwned[0].postPremiumPiconeros, feePiconeros, siteSettings.maxTurfPremiumPiconeros ?? MAX_TURF_PREMIUM_PICONEROS, 'post')
     : 0n
   const platformFeePiconeros = feePiconeros * BigInt(postMultiplier)
   const scaledFeePiconeros = platformFeePiconeros + postAdjustmentPiconeros

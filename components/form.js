@@ -794,7 +794,10 @@ export function Range ({
             if (allOption && val < min) {
               helpers.setValue(null)
             } else {
-              helpers.setValue(val)
+              const next = typeof snapValue === 'function'
+                ? Math.min(max, Math.max(min, snapValue(val)))
+                : val
+              helpers.setValue(next)
             }
             onChange && onChange(e)
           }}

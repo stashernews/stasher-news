@@ -243,6 +243,34 @@ describe('TerritoryForm turf premiums', () => {
     expect(container.textContent).toMatch(/post fee in your turf: 2\.5 mXMR/)
   })
 
+  test('allows saving a raised cap above 0.01 XMR', async () => {
+    mockSiteSettings = { maxTurfPremiumPiconeros: '50000000000' }
+    await renderForm()
+    await setPostPremium('0.03')
+    await submitForm()
+    expect(submittedVariables().postPremiumPiconeros).toBe('30000000000')
+  })
+
+  test('allows unrelated edits when an untouched stored premium exceeds 0.01 XMR and the lowered cap', async () => {
+    mockSiteSettings = { maxTurfPremiumPiconeros: '5000000000' }
+    await renderForm({ sub: { ...SUB, postPremiumPiconeros: 20000000000n } })
+    expect(container.querySelector('input[name="postPremiumPiconeros"]').value).toBe('0.02')
+    await submitForm()
+    const variables = submittedVariables()
+    expect(variables).not.toHaveProperty('postPremiumPiconeros')
+    expect(variables).not.toHaveProperty('commentPremiumPiconeros')
+  })
+
+  test('floors an off-grid admin cap onto the 0.1 mXMR grid for slider max and submit', async () => {
+    mockSiteSettings = { maxTurfPremiumPiconeros: '1550000000' }
+    await renderForm()
+    expect(container.querySelector('input[name="postPremiumPiconeros"]').getAttribute('max')).toBe('0.0015')
+    await setPostPremium('0.00155')
+    expect(container.querySelector('input[name="postPremiumPiconeros"]').value).toBe('0.0015')
+    await submitForm()
+    expect(submittedVariables().postPremiumPiconeros).toBe('1500000000')
+  })
+
   test('typed off-grid value snaps to 0.1 mXMR grid for both preview and submit', async () => {
     await renderForm()
     await setPostPremium('0.00034')

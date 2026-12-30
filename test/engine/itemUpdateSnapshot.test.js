@@ -35,6 +35,9 @@ const BASE_ITEM = {
   moneroWallThresholdPiconeros: 2_000_000_000n,
   pollExpiresAt: new Date('2027-01-15T12:00:00.000Z'),
   randPollOptions: false,
+  company: 'Acme',
+  location: 'Remoteville',
+  remote: true,
   deletedAt: null,
   subNames: ['monero'],
   threadSubscriptions: [],
@@ -74,7 +77,10 @@ describe('itemUpdate deferred edit snapshots', () => {
       moneroWallPricePiconeros: { $bigint: '500000000' },
       moneroWallThresholdPiconeros: { $bigint: '2000000000' },
       pollExpiresAt: '2027-01-15T12:00:00.000Z',
-      randPollOptions: false
+      randPollOptions: false,
+      company: 'Acme',
+      location: 'Remoteville',
+      remote: true
     })
   })
 
@@ -85,7 +91,10 @@ describe('itemUpdate deferred edit snapshots', () => {
     ['moneroWallPricePiconeros', { moneroWallPricePiconeros: 900_000_000n }, { moneroWallPricePiconeros: 600_000_000n }],
     ['moneroWallThresholdPiconeros', { moneroWallThresholdPiconeros: 3_000_000_000n }, { moneroWallThresholdPiconeros: 2_500_000_000n }],
     ['pollExpiresAt', { pollExpiresAt: new Date('2027-02-01T00:00:00.000Z') }, { pollExpiresAt: new Date('2027-01-20T00:00:00.000Z') }],
-    ['randPollOptions', { randPollOptions: true }, { randPollOptions: true }]
+    ['randPollOptions', { randPollOptions: true }, { randPollOptions: true }],
+    ['company', { company: 'NewCo' }, { company: 'OtherCo' }],
+    ['location', { location: 'Berlin' }, { location: 'Zurich' }],
+    ['remote', { remote: false }, { remote: false }]
   ])('applyItemUpdate rejects stale deferred edit when %s changed concurrently', async (field, editPatch, concurrentPatch) => {
     const previousContent = {
       url: BASE_ITEM.url,
@@ -96,7 +105,10 @@ describe('itemUpdate deferred edit snapshots', () => {
       moneroWallPricePiconeros: BASE_ITEM.moneroWallPricePiconeros,
       moneroWallThresholdPiconeros: BASE_ITEM.moneroWallThresholdPiconeros,
       pollExpiresAt: BASE_ITEM.pollExpiresAt.toISOString(),
-      randPollOptions: BASE_ITEM.randPollOptions
+      randPollOptions: BASE_ITEM.randPollOptions,
+      company: BASE_ITEM.company,
+      location: BASE_ITEM.location,
+      remote: BASE_ITEM.remote
     }
     const pending = {
       oldText: BASE_ITEM.text,
@@ -142,5 +154,30 @@ describe('itemUpdate deferred edit snapshots', () => {
     const result = await applyItemUpdate(tx, { piconeros: 0n }, editArgs, pending)
     expect(result).toEqual({ id: '55' })
     expect(tx.item.update).toHaveBeenCalledTimes(1)
+  })
+
+  test('applyItemUpdate rejects pre-deploy pending rows missing newly snapshotted keys when item updated', async () => {
+    const pending = {
+      oldText: BASE_ITEM.text,
+      createdAt: new Date('2026-12-20T00:00:00.000Z'),
+      args: serializePayInArgs({
+        id: '55',
+        userId: 7,
+        status: 'STOPPED',
+        previousContent: { url: BASE_ITEM.url, title: BASE_ITEM.title }
+      })
+    }
+    const tx = {
+      item: {
+        findUnique: jest.fn(async () => ({
+          ...BASE_ITEM,
+          updatedAt: new Date('2026-12-21T00:00:00.000Z')
+        }))
+      }
+    }
+
+    await expect(
+      applyItemUpdate(tx, { piconeros: 0n }, { id: '55', userId: 7, status: 'STOPPED' }, pending)
+    ).rejects.toThrow('item changed while edit was pending')
   })
 })

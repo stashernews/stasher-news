@@ -14,7 +14,7 @@ import { SSR } from '@/lib/constants'
 import { useSiteSettings } from './site-settings'
 import { itemPostType } from '@/lib/subs'
 import { piconerosToMXmr } from '@/lib/format'
-import { effectivePremiumPiconeros } from '@/lib/turfPremium'
+import { MAX_TURF_PREMIUM_PICONEROS, effectivePremiumPiconeros } from '@/lib/turfPremium'
 import { getPayIn, isPostingFeeSubmit } from '@/lib/pay-in'
 import RepostFeeModal from './repost-fee-modal'
 
@@ -45,7 +45,7 @@ export function quoteTurfAddition (sub, me, siteSettings) {
   const owned = Number(sub.userId) === Number(me?.id)
   const floor = BigInt(me?.privates?.postingFeeFloorPiconeros || 0)
   const premium = sub.feesToOwner
-    ? effectivePremiumPiconeros(sub.postPremiumPiconeros, floor, siteSettings?.maxTurfPremiumPiconeros, 'post')
+    ? effectivePremiumPiconeros(sub.postPremiumPiconeros, floor, siteSettings?.maxTurfPremiumPiconeros ?? MAX_TURF_PREMIUM_PICONEROS, 'post')
     : 0n
   return { owned, amount: owned ? 0n : floor + premium }
 }

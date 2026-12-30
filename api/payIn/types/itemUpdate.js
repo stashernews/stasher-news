@@ -118,7 +118,10 @@ const SNAPSHOT_FIELDS = [
   'moneroWallPricePiconeros',
   'moneroWallThresholdPiconeros',
   'pollExpiresAt',
-  'randPollOptions'
+  'randPollOptions',
+  'company',
+  'location',
+  'remote'
 ]
 
 function previousValuesEqual (a, b) {
@@ -246,7 +249,9 @@ export async function applyItemUpdate (tx, payIn, args, pending) {
     // Older pending edits only recorded the original text.
     const rawPrevious = pending.args?.previousContent
     const previousContent = rawPrevious ? deserializePayInArgs(rawPrevious) : null
-    const legacySnapshotEdit = !previousContent && SNAPSHOT_FIELDS.some(key => data[key] !== undefined)
+    const legacySnapshotEdit = SNAPSHOT_FIELDS.some(
+      key => data[key] !== undefined && (!previousContent || !(key in previousContent))
+    )
     if (legacySnapshotEdit && old.updatedAt > pending.createdAt) throw new GqlInputError(ITEM_CHANGED)
     const previous = { text: pending.oldText, ...(previousContent || {}) }
     if (Object.keys(previous).some(key => data[key] !== undefined && !previousValuesEqual(old[key], previous[key]))) {
