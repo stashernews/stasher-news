@@ -756,15 +756,16 @@ export function CheckboxGroup ({ label, groupClassName, children, ...props }) {
 
 export function Range ({
   label, groupClassName, hint, min, max, step = 1, onChange,
-  suffix, allOption, labels, inputWidth = '4rem', ...props
+  suffix, allOption, labels, inputWidth = '4rem', preserveUntouched = false, snapValue, ...props
 }) {
   const [field, meta, helpers] = useField(props)
   const isAll = allOption && field.value == null
   const sliderMin = allOption ? min - step : min
 
-  // Clamp value when min/max changes
+  // Clamp value when min/max changes unless the caller preserves an untouched initial value
   useEffect(() => {
     if (field.value == null) return
+    if (preserveUntouched && field.value === meta.initialValue) return
     if (field.value < min) {
       helpers.setValue(min)
     } else if (field.value > max) {
@@ -820,7 +821,16 @@ export function Range ({
                 onBlur={(e) => {
                   const val = Number(e.target.value)
                   if (!isNaN(val)) {
-                    helpers.setValue(Math.min(max, Math.max(min, val)))
+                    const untouched = preserveUntouched &&
+                      field.value === meta.initialValue &&
+                      val === meta.initialValue
+                    if (!untouched) {
+                      let next = Math.min(max, Math.max(min, val))
+                      if (typeof snapValue === 'function') {
+                        next = Math.min(max, Math.max(min, snapValue(next)))
+                      }
+                      helpers.setValue(next)
+                    }
                   }
                   field.onBlur(e)
                 }}

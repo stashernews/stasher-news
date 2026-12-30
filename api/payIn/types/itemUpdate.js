@@ -109,6 +109,36 @@ export async function getInitial (models, { id, uploadIds = [], bio, subNames },
   }
 }
 
+const SNAPSHOT_FIELDS = [
+  'url',
+  'title',
+  'status',
+  'bountyPiconeros',
+  'uploadId',
+  'moneroWallPricePiconeros',
+  'moneroWallThresholdPiconeros',
+  'pollExpiresAt',
+  'randPollOptions'
+]
+
+function previousValuesEqual (a, b) {
+  if (a == null && b == null) return true
+  if (a == null || b == null) return false
+  if (a instanceof Date || b instanceof Date) {
+    const ta = new Date(a).getTime()
+    const tb = new Date(b).getTime()
+    return Number.isFinite(ta) && Number.isFinite(tb) && ta === tb
+  }
+  if (typeof a === 'bigint' || typeof b === 'bigint') {
+    try {
+      return BigInt(a) === BigInt(b)
+    } catch {
+      return false
+    }
+  }
+  return a === b
+}
+
 export async function onBegin (tx, payInId, args) {
   const payIn = await tx.payIn.findUnique({ where: { id: payInId } })
 
@@ -117,24 +147,31 @@ export async function onBegin (tx, payInId, args) {
   // single added turf's fee+premium; legacy edits carry a fee subaddress) is
   // NOT applied here.
   // The edit is stored and rewardsWalletObserver.flipPendingToLive applies it
-  // once the covering fee is observed on the rewards wallet — applying at
-  // creation let a user attach >10MB media for free by dismissing the fee QR
-  // (found 2026-09-17 on post 351432). A never-paid row is purged after
-  // FEE_ITEM_ABANDON_DAYS and its unattached upload is reaped by
-  // deleteUnusedImages.
+  // once the covering fee is observed on the rewards wallet. A never-paid row
+  // is purged after FEE_ITEM_ABANDON_DAYS and its unattached upload is reaped
+  // by deleteUnusedImages.
   if (payIn.moneroSubaddressMajor != null || payIn.moneroPaymentId != null) {
+    const select = { userId: true, text: true }
+    for (const field of SNAPSHOT_FIELDS) select[field] = true
     const item = await tx.item.findUnique({
       where: { id: parseInt(args.id) },
-      select: { userId: true, text: true, url: true, title: true }
+      select
     })
     if (!item) throw new GqlInputError('item not found')
+
+    const previousContent = {}
+    for (const field of SNAPSHOT_FIELDS) {
+      previousContent[field] = field === 'pollExpiresAt' && item[field] instanceof Date
+        ? item[field].toISOString()
+        : item[field]
+    }
 
     await tx.pendingItemUpdate.create({
       data: {
         itemId: parseInt(args.id),
         payInId,
         oldText: item.text,
-        args: serializePayInArgs({ ...args, previousContent: { url: item.url, title: item.title } })
+        args: serializePayInArgs({ ...args, previousContent })
       }
     })
 
@@ -207,10 +244,12 @@ export async function applyItemUpdate (tx, payIn, args, pending) {
   if (old.deletedAt) throw new GqlInputError(ITEM_DELETED)
   if (pending) {
     // Older pending edits only recorded the original text.
-    const legacyLinkEdit = !pending.args.previousContent && (data.url !== undefined || data.title !== undefined)
-    if (legacyLinkEdit && old.updatedAt > pending.createdAt) throw new GqlInputError(ITEM_CHANGED)
-    const previous = { text: pending.oldText, ...pending.args.previousContent }
-    if (Object.keys(previous).some(key => data[key] !== undefined && old[key] !== previous[key])) {
+    const rawPrevious = pending.args?.previousContent
+    const previousContent = rawPrevious ? deserializePayInArgs(rawPrevious) : null
+    const legacySnapshotEdit = !previousContent && SNAPSHOT_FIELDS.some(key => data[key] !== undefined)
+    if (legacySnapshotEdit && old.updatedAt > pending.createdAt) throw new GqlInputError(ITEM_CHANGED)
+    const previous = { text: pending.oldText, ...(previousContent || {}) }
+    if (Object.keys(previous).some(key => data[key] !== undefined && !previousValuesEqual(old[key], previous[key]))) {
       throw new GqlInputError(ITEM_CHANGED)
     }
     // Merge memberships against the locked row so paid reposts remain additive.

@@ -34,6 +34,13 @@ describe('turf premium and discount grid', () => {
     expect(effectivePremiumPiconeros(-200000000, 600000000n)).toBe(-200_000_000n)
   })
 
+  test('effective adjustment honors operator premium cap and kind discount limit', () => {
+    expect(effectivePremiumPiconeros(5_000_000_000n, 1_000_000_000n, 1_500_000_000n, 'post')).toBe(1_500_000_000n)
+    expect(effectivePremiumPiconeros(-400_000_000n, 1_000_000_000n, 1_500_000_000n, 'post')).toBe(-300_000_000n)
+    expect(effectivePremiumPiconeros(-300_000_000n, 600_000_000n, 1_500_000_000n, 'comment')).toBe(-200_000_000n)
+    expect(effectivePremiumPiconeros(-300_000_000n, 200_000_000n, 1_500_000_000n, 'post')).toBe(0n)
+  })
+
   test('runtime clamp to the static bounds', () => {
     expect(clampPremiumPiconeros(-400_000_000n, 10_000_000_000n, 'post')).toBe(-300_000_000n)
     expect(clampPremiumPiconeros(-200_000_001n, 10_000_000_000n, 'comment')).toBe(-200_000_000n)

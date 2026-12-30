@@ -112,7 +112,7 @@ export function postCommentBaseLineItems ({ comment = false, bio = false, me, su
     // adjustment follows the root's single non-owned turf (its home turf) and
     // is quoted only when that turf's fees go to its owner.
     const commentAdjustment = nonOwnedSubs.length === 1 && nonOwnedSubs[0]?.feesToOwner
-      ? effectivePremiumPiconeros(nonOwnedSubs[0].commentPremiumPiconeros, commentFee)
+      ? effectivePremiumPiconeros(nonOwnedSubs[0].commentPremiumPiconeros, commentFee, siteSettings.maxTurfPremiumPiconeros, 'comment')
       : 0n
     return {
       commentFee: {
@@ -179,7 +179,7 @@ export function postCommentBaseLineItems ({ comment = false, bio = false, me, su
   // upload fees also take the platform leg, but their fee is unknown until
   // submit.)
   const postAdjustmentPiconeros = postNonOwned.length === 1 && postNonOwned[0]?.feesToOwner
-    ? effectivePremiumPiconeros(postNonOwned[0].postPremiumPiconeros, feePiconeros)
+    ? effectivePremiumPiconeros(postNonOwned[0].postPremiumPiconeros, feePiconeros, siteSettings.maxTurfPremiumPiconeros, 'post')
     : 0n
   const platformFeePiconeros = feePiconeros * BigInt(postMultiplier)
   const scaledFeePiconeros = platformFeePiconeros + postAdjustmentPiconeros
@@ -289,7 +289,7 @@ function sortHelper (a, b) {
 const DEFAULT_BASE_LINE_ITEMS = {}
 const DEFAULT_USE_REMOTE_LINE_ITEMS = () => null
 
-function applicableFeeLines (lines) {
+export function applicableFeeLines (lines) {
   if (!lines.uploadFees || lines.uploadFees.omit) return lines
   const result = { ...lines }
   delete result.turfDiscount

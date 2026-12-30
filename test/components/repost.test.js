@@ -25,4 +25,7 @@ describe('quoteTurfAddition', () => {
   test('owned turfs are free', () => {
     expect(quoteTurfAddition(turf(-300000000, true, 7), me)).toEqual({ owned: true, amount: 0n })
   })
+  test('caps quoted turf premiums at siteSettings.maxTurfPremiumPiconeros', () => {
+    expect(quoteTurfAddition(turf(5_000_000_000), me, { maxTurfPremiumPiconeros: '1500000000' }).amount).toBe(2_500_000_000n)
+  })
 })

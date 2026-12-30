@@ -8,7 +8,7 @@ export const SITE_SETTINGS = gql`
       maxItemTurfs itemEditSeconds homepagePostsFilterPiconeros
       defaultPostsFilterPiconeros defaultCommentsFilterPiconeros
       anonPostFeeMultiplier anonCommentFeeMultiplier
-      postingFeeFloorPiconeros commentFeePiconeros
+      postingFeeFloorPiconeros commentFeePiconeros maxTurfPremiumPiconeros
       minTipPiconeros downvoteMinPiconeros defaultDownvotePiconeros
       itemSpamIntervalMinutes spamEscalationNumerator spamEscalationDenominator
     }

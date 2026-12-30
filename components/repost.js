@@ -41,10 +41,12 @@ export function filterRepostCandidates (candidates, query) {
 // discount taken off — only when the turf's fees actually go to its owner; a
 // discount never takes the fee to zero (mirrors the server charge). An owned
 // turf is free.
-export function quoteTurfAddition (sub, me) {
+export function quoteTurfAddition (sub, me, siteSettings) {
   const owned = Number(sub.userId) === Number(me?.id)
   const floor = BigInt(me?.privates?.postingFeeFloorPiconeros || 0)
-  const premium = sub.feesToOwner ? effectivePremiumPiconeros(sub.postPremiumPiconeros, floor) : 0n
+  const premium = sub.feesToOwner
+    ? effectivePremiumPiconeros(sub.postPremiumPiconeros, floor, siteSettings?.maxTurfPremiumPiconeros, 'post')
+    : 0n
   return { owned, amount: owned ? 0n : floor + premium }
 }
 
@@ -75,7 +77,7 @@ export function RepostModal ({ item, onClose }) {
   )
   const filtered = filterRepostCandidates(candidates, query)
 
-  const quote = sub => quoteTurfAddition(sub, me)
+  const quote = sub => quoteTurfAddition(sub, me, siteSettings)
 
   const selectedQuote = selected ? quote(selected) : null
 

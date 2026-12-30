@@ -15,6 +15,7 @@ import TerritoryPendingFeeModal from '@/components/territory-pending-fee-modal'
 
 jest.mock('next/router', () => ({ useRouter: () => ({ push: mockRouterPush }) }))
 jest.mock(`${process.cwd()}/components/me`, () => ({ useMe: () => ({ me: mockMe }) }))
+jest.mock(`${process.cwd()}/components/site-settings`, () => ({ useSiteSettings: () => mockSiteSettings }))
 jest.mock(`${process.cwd()}/components/modal`, () => ({ useShowModal: () => mockShowModal }))
 jest.mock(`${process.cwd()}/components/territory-branding`, () => ({
   __esModule: true,
@@ -52,6 +53,7 @@ jest.mock(`${process.cwd()}/svgs/arrow-right-s-fill.svg`, () => ({
 // let, not const: reassigned per-test; jest.mock factories reference these
 // lazily (mock*-prefixed per babel-plugin-jest-hoist), so TDZ never applies.
 let mockMe
+let mockSiteSettings
 let mockRouterPush
 let mockShowModal
 let mockUpsertSub
@@ -102,6 +104,9 @@ beforeEach(() => {
       postingFeeFloorPiconeros: 1000000000n,
       commentFeePiconeros: 600000000n
     }
+  }
+  mockSiteSettings = {
+    maxTurfPremiumPiconeros: '10000000000'
   }
   mockRouterPush = jest.fn()
   mockShowModal = jest.fn()
@@ -220,9 +225,31 @@ describe('TerritoryForm turf premiums', () => {
     expect(submittedVariables().postPremiumPiconeros).toBe('-100000000')
   })
 
-  test('a stored discount the site fee no longer covers is clamped to the slider floor on open', async () => {
+  test('a stored discount the site fee no longer covers stays unchanged on open and is omitted on save', async () => {
     await renderForm({ sub: { ...SUB, postPremiumPiconeros: -300000000n }, fees: { postingFeeFloorPiconeros: 200000000n } })
-    expect(container.querySelector('input[name="postPremiumPiconeros"]').value).toBe('-0.0001')
+    expect(container.querySelector('input[name="postPremiumPiconeros"]').value).toBe('-0.0003')
+    expect(container.textContent).toMatch(/post fee in your turf: 0\.2 mXMR/)
+    await submitForm()
+    const variables = submittedVariables()
+    expect(variables).not.toHaveProperty('postPremiumPiconeros')
+    expect(variables).not.toHaveProperty('commentPremiumPiconeros')
+  })
+
+  test('slider max and fee preview follow siteSettings.maxTurfPremiumPiconeros', async () => {
+    mockSiteSettings = { maxTurfPremiumPiconeros: '1500000000' }
+    await renderForm({ sub: { ...SUB, postPremiumPiconeros: 5000000000n } })
+    expect(container.querySelector('input[name="postPremiumPiconeros"]').getAttribute('max')).toBe('0.0015')
+    expect(container.querySelector('input[name="postPremiumPiconeros"]').value).toBe('0.005')
+    expect(container.textContent).toMatch(/post fee in your turf: 2\.5 mXMR/)
+  })
+
+  test('typed off-grid value snaps to 0.1 mXMR grid for both preview and submit', async () => {
+    await renderForm()
+    await setPostPremium('0.00034')
+    expect(container.querySelector('input[name="postPremiumPiconeros"]').value).toBe('0.0003')
+    expect(container.textContent).toMatch(/post fee in your turf: 1\.3 mXMR/)
+    await submitForm()
+    expect(submittedVariables().postPremiumPiconeros).toBe('300000000')
   })
 
   test('hides premium editors and the blurb when turfOwnerFees is false', async () => {
@@ -245,21 +272,20 @@ describe('TerritoryForm turf premiums', () => {
     // JSON.stringify throw "Do not know how to serialize a BigInt")
     expect(variables.postPremiumPiconeros).toBe('1000000000')
     expect(typeof variables.postPremiumPiconeros).toBe('string')
-    // untouched comment premium submits as '0', not a Number
-    expect(variables.commentPremiumPiconeros).toBe('0')
-    expect(typeof variables.commentPremiumPiconeros).toBe('string')
+    // untouched comment premium is omitted on edit
+    expect(variables).not.toHaveProperty('commentPremiumPiconeros')
     // the filter field keeps its existing Number() conversion
     expect(variables.postsPiconerosFilter).toBe(1000000000)
     expect(mockRouterPush).toHaveBeenCalledWith('/~testturf')
   })
 
-  test('submit without touching the fields carries the sub initial premium as STRING piconeros', async () => {
+  test('submit without touching the fields omits both premiums on edit', async () => {
     await renderForm({ turfOwnerFees: true })
     await submitForm()
 
     const variables = submittedVariables()
-    expect(variables.postPremiumPiconeros).toBe('500000000')
-    expect(variables.commentPremiumPiconeros).toBe('0')
+    expect(variables).not.toHaveProperty('postPremiumPiconeros')
+    expect(variables).not.toHaveProperty('commentPremiumPiconeros')
   })
 })
 

@@ -14,6 +14,7 @@ export default gql`
     anonCommentFeeMultiplier: Int!
     postingFeeFloorPiconeros: BigInt!
     commentFeePiconeros: BigInt!
+    maxTurfPremiumPiconeros: BigInt!
     minTipPiconeros: BigInt!
     downvoteMinPiconeros: BigInt!
     defaultDownvotePiconeros: BigInt!
