@@ -119,6 +119,11 @@ export default function PostingFeeModal ({ moneroUri, itemId, crosspostControlle
             final confirmation takes about {REQUIRED_CONFIRMATIONS} blocks
           </small>
         </p>
+        {crosspostController?.status === 'error' && (
+          <p className='text-warning mt-2 mb-0'>
+            <small>Nostr cross-post was skipped — you can cross-post from the post menu.</small>
+          </p>
+        )}
       </div>
     )
   }

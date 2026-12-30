@@ -91,12 +91,18 @@ export function itemToContent (item, { includeTitle = true, baseUrl = siteBaseUr
 
 function sortedPollOptions (options = []) {
   return [...options].sort((a, b) => {
-    const idA = Number(a?.id)
-    const idB = Number(b?.id)
-    if (Number.isFinite(idA) && Number.isFinite(idB) && idA !== idB) {
-      return idA - idB
+    const hasIdA = a?.id != null && a?.id !== ''
+    const hasIdB = b?.id != null && b?.id !== ''
+    if (hasIdA && hasIdB) {
+      const idA = Number(a.id)
+      const idB = Number(b.id)
+      if (Number.isFinite(idA) && Number.isFinite(idB) && idA !== idB) {
+        return idA - idB
+      }
     }
-    return String(a?.option ?? '').localeCompare(String(b?.option ?? ''))
+    const optA = String(a?.option ?? '')
+    const optB = String(b?.option ?? '')
+    return optA < optB ? -1 : optA > optB ? 1 : 0
   })
 }
 
@@ -434,7 +440,10 @@ export default function useCrossposter () {
     if (!itemId) return
     try {
       const prepared = await prepareCrosspost(itemId)
-      if (!prepared) return
+      if (!prepared) {
+        toaster.success('already linked to nostr')
+        return
+      }
       await publishPreparedCrosspost({ client, toaster, entry: prepared })
     } catch (e) {
       console.error(e)

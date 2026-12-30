@@ -83,7 +83,6 @@ export function usePostFormShared ({ item, subs, mutation, schemaFn, storageKeyP
     title: item?.title || draft?.title || shareTitle || '',
     text: item?.text || draft?.text || shareText || '',
     url: item?.url || draft?.url || undefined,
-    crosspost: initialCrosspost,
     importedNoteId,
     ...SubSelectInitial({ item, subs }),
     // draft turf wins over URL/turf defaults (incl. the bounty 'bounties'
@@ -92,7 +91,8 @@ export function usePostFormShared ({ item, subs, mutation, schemaFn, storageKeyP
     ...extras,
     // a type switch's carried title/text/url win over the draft and share
     // prefill: they are what the author typed a moment ago
-    ...(item ? {} : carry)
+    ...(item ? {} : carry),
+    crosspost: initialCrosspost
   }
 
   // kill the localStorage draft machinery while a server draft is open (or

@@ -219,6 +219,36 @@ describe('crosspostMatchesItem', () => {
     expect(crosspostMatchesItem(entry.signedEvent, reshuffled)).toBe(true)
     expect(crosspostMatchesItem(entry.signedEvent, edited)).toBe(false)
   })
+
+  it('sorts poll options deterministically when ids are null or empty', () => {
+    const first = {
+      ...BASE_ITEM,
+      pollCost: 1,
+      pollExpiresAt: '2027-01-10T00:00:00.000Z',
+      poll: {
+        options: [
+          { id: '', option: 'Charlie' },
+          { id: null, option: 'Alpha' },
+          { id: '1', option: 'Bravo' }
+        ]
+      }
+    }
+    const entry = makeSignedEntry(first)
+    const reordered = {
+      ...first,
+      poll: {
+        options: [
+          { id: '1', option: 'Bravo' },
+          { id: '', option: 'Charlie' },
+          { id: null, option: 'Alpha' }
+        ]
+      }
+    }
+
+    expect(crosspostMatchesItem(entry.signedEvent, reordered)).toBe(true)
+    const pollTag = entry.signedEvent.tags.find(t => t[0] === 'poll')
+    expect(pollTag.slice(4)).toEqual(['Alpha', 'Bravo', 'Charlie'])
+  })
 })
 
 describe('publishPreparedCrosspost', () => {

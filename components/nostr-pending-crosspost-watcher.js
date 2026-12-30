@@ -50,6 +50,8 @@ export default function NostrPendingCrosspostWatcher () {
   const sweepingRef = useRef(false)
   const needsResweepRef = useRef(false)
   const generationRef = useRef(0)
+  const activeRef = useRef(false)
+  const sweepRef = useRef(null)
 
   const clearTimer = useCallback(() => {
     if (timerRef.current) {
@@ -110,21 +112,29 @@ export default function NostrPendingCrosspostWatcher () {
         clearTimer()
         if (needsResweepRef.current) {
           needsResweepRef.current = false
-          timerRef.current = setTimeout(() => { sweep() }, 0)
+          timerRef.current = setTimeout(() => { sweepRef.current?.() }, 0)
         } else if (stillPending && readPendingCrossposts(storage, me.id).length > 0) {
-          timerRef.current = setTimeout(() => { sweep() }, ITEM_FEE_POLL_MS)
+          timerRef.current = setTimeout(() => { sweepRef.current?.() }, ITEM_FEE_POLL_MS)
         }
+      } else if (activeRef.current && needsResweepRef.current) {
+        needsResweepRef.current = false
+        clearTimer()
+        timerRef.current = setTimeout(() => { sweepRef.current?.() }, 0)
       }
     }
   }, [me?.id, siteSettings?.nostrEnabled, client, toaster, clearTimer])
 
+  sweepRef.current = sweep
+
   useEffect(() => {
     if (typeof window === 'undefined' || !me?.id || !siteSettings?.nostrEnabled) return
+    activeRef.current = true
     generationRef.current += 1
     sweep()
 
     const onChange = () => { sweep() }
     const onStorage = (e) => {
+      if (e.storageArea && e.storageArea !== window.localStorage) return
       if (e.key && e.key !== PENDING_NOSTR_CROSSPOST_KEY) return
       sweep()
     }
@@ -136,7 +146,9 @@ export default function NostrPendingCrosspostWatcher () {
     document.addEventListener('visibilitychange', onVisible)
 
     return () => {
+      activeRef.current = false
       generationRef.current += 1
+      needsResweepRef.current = false
       clearTimer()
       window.removeEventListener(PENDING_NOSTR_CROSSPOST_EVENT, onChange)
       window.removeEventListener('storage', onStorage)
