@@ -18,6 +18,7 @@ import {
 import {
   PENDING_NOSTR_LINK_MAX_ATTEMPTS,
   claimInFlightCrosspost,
+  getBrowserLocalStorage,
   markPendingCrosspostPublished,
   releaseInFlightCrosspost,
   removePendingCrosspost
@@ -458,7 +459,7 @@ export default function useCrossposter () {
       client,
       toaster,
       entry,
-      storage: typeof window !== 'undefined' ? window.localStorage : undefined,
+      storage: getBrowserLocalStorage() ?? undefined,
       ...opts
     })
     return fn

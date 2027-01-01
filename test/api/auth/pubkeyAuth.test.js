@@ -76,9 +76,22 @@ jest.mock('@auth/prisma-adapter', () => ({
 }))
 
 // provider list is env-gated; the gate is read when getAuthOptions is called
-process.env.PHRASE_AUTH = '1'
-process.env.NOSTR_AUTH = '1'
-process.env.NEXT_PUBLIC_URL = 'https://stasher.news'
+const ENV_KEYS = ['PHRASE_AUTH', 'NOSTR_AUTH', 'NEXT_PUBLIC_URL']
+let savedEnv
+
+beforeAll(() => {
+  savedEnv = Object.fromEntries(ENV_KEYS.map(key => [key, process.env[key]]))
+  process.env.PHRASE_AUTH = '1'
+  process.env.NOSTR_AUTH = '1'
+  process.env.NEXT_PUBLIC_URL = 'https://stasher.news'
+})
+
+afterAll(() => {
+  for (const key of ENV_KEYS) {
+    if (savedEnv[key] === undefined) delete process.env[key]
+    else process.env[key] = savedEnv[key]
+  }
+})
 
 const PUBKEY = 'a'.repeat(64)
 

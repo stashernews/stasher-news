@@ -15,11 +15,20 @@ export default function NostrSignerModal ({ onConnected, onClose }) {
   const [connecting, setConnecting] = useState(false)
   const [authUrl, setAuthUrl] = useState(null)
   const [error, setError] = useState(null)
+  const mountedRef = useRef(true)
   const settledRef = useRef(false)
   const sessionRef = useRef(null)
 
+  useEffect(() => {
+    mountedRef.current = true
+    settledRef.current = false
+    return () => {
+      mountedRef.current = false
+    }
+  }, [])
+
   const handleAuthUrl = (url) => {
-    setAuthUrl(url)
+    if (mountedRef.current) setAuthUrl(url)
   }
 
   useEffect(() => {
@@ -39,7 +48,7 @@ export default function NostrSignerModal ({ onConnected, onClose }) {
 
     session.waitForConnect({ timeoutMs: 180_000 })
       .then((client) => {
-        if (cancelled || settledRef.current) {
+        if (cancelled || !mountedRef.current || settledRef.current) {
           client.close()
           return
         }
@@ -49,7 +58,7 @@ export default function NostrSignerModal ({ onConnected, onClose }) {
         onClose?.()
       })
       .catch((err) => {
-        if (cancelled || settledRef.current) return
+        if (cancelled || !mountedRef.current || settledRef.current) return
         if (/timed out/i.test(err?.message || '')) {
           setQrExpired(true)
         }
@@ -76,7 +85,7 @@ export default function NostrSignerModal ({ onConnected, onClose }) {
     setError(null)
     try {
       const client = await connectBunker(values.token, { onAuthUrl: handleAuthUrl })
-      if (settledRef.current) {
+      if (!mountedRef.current || settledRef.current) {
         client.close()
         return
       }
@@ -88,9 +97,9 @@ export default function NostrSignerModal ({ onConnected, onClose }) {
       onConnected?.(client)
       onClose?.()
     } catch (err) {
-      setError(err?.message || 'Could not connect to remote signer')
+      if (mountedRef.current) setError(err?.message || 'Could not connect to remote signer')
     } finally {
-      setConnecting(false)
+      if (mountedRef.current) setConnecting(false)
     }
   }
 

@@ -2,7 +2,7 @@ import { useRouter } from 'next/router'
 import { useToast } from './toast'
 import usePayInMutation from '@/components/payIn/hooks/use-pay-in-mutation'
 import useCrossposter, { UPDATE_NOTE_ID, hasImmediateCrosspostSigner } from './use-crossposter'
-import { getPendingCrosspost, recordPendingCrosspost } from '@/lib/pending-nostr-crosspost'
+import { getBrowserLocalStorage, getPendingCrosspost, recordPendingCrosspost } from '@/lib/pending-nostr-crosspost'
 import { useApolloClient } from '@apollo/client/react'
 import { useCallback } from 'react'
 import { toastUpsertSuccessMessages } from '@/lib/form'
@@ -157,8 +157,9 @@ export default function useItemSubmit (mutation,
                   await crosspostController.pendingPromise
                 }
                 if (crosspostController?.status === 'already-linked') return
-                const stored = typeof window !== 'undefined'
-                  ? getPendingCrosspost(window.localStorage, postId, me?.id)
+                const storage = getBrowserLocalStorage()
+                const stored = storage
+                  ? getPendingCrosspost(storage, postId, me?.id)
                   : null
                 const pending = stored || (crosspostController?.status === 'memory-only' ? crosspostController.entry : null)
                 if (pending && typeof crossposter.publishPrepared === 'function') {
@@ -230,8 +231,9 @@ function createCrosspostController ({ postId, crossposter, hasImmediateSigner })
             return null
           }
           controller.entry = entry
-          const persisted = typeof window !== 'undefined'
-            ? recordPendingCrosspost(window.localStorage, entry)
+          const storage = getBrowserLocalStorage()
+          const persisted = storage
+            ? recordPendingCrosspost(storage, entry)
             : false
           controller.status = persisted ? 'queued' : 'memory-only'
           controller.notify()

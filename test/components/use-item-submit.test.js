@@ -29,6 +29,7 @@ jest.mock(`${process.cwd()}/components/territory-branding`, () => ({
 jest.mock(`${process.cwd()}/components/use-crossposter`, () => ({
   __esModule: true,
   UPDATE_NOTE_ID: 'UPDATE_NOTE_ID',
+  hasImmediateCrosspostSigner: (...args) => mockHasImmediateSigner(...args),
   default: () => mockCrossposter
 }))
 jest.mock(`${process.cwd()}/components/payIn/hooks/use-pay-in-mutation`, () => ({
@@ -58,6 +59,7 @@ let mockSiteSettings
 let mockShowModal
 let mockToaster
 let mockCrossposter
+let mockHasImmediateSigner
 let mockClientMutate
 let mockMutate
 let submitRef
@@ -100,6 +102,7 @@ beforeEach(() => {
   mockShowModal = jest.fn()
   mockToaster = { success: jest.fn(), warning: jest.fn(), danger: jest.fn() }
   mockCrossposter = jest.fn()
+  mockHasImmediateSigner = jest.fn(() => false)
   mockClientMutate = jest.fn(async () => ({}))
   mockMutate = jest.fn()
 })
@@ -238,11 +241,11 @@ describe('useItemSubmit fee modal selection', () => {
     expect(mockCrossposter).not.toHaveBeenCalled()
     const element = openedModal()
     expect(element.type).toBe(PostingFeeModal)
-    element.props.onPaid()
+    await element.props.onPaid()
     expect(mockCrossposter).toHaveBeenCalledWith(99)
   })
 
-  test('crosspost on a fee-gated create pre-signs, queues in localStorage, and publishes prepared entry onPaid', async () => {
+  test('crosspost on a fee-gated create opens modal first, prepares via controller, queues in localStorage, and publishes onPaid with verifyContent', async () => {
     const prepared = {
       itemId: '99',
       userId: '7',
@@ -258,16 +261,59 @@ describe('useItemSubmit fee modal selection', () => {
       values: { title: 'fee-gated post', text: 'body', crosspost: true }
     })
 
-    expect(mockCrossposter.prepare).toHaveBeenCalledWith(99)
-    expect(getPendingCrosspost(global.window.localStorage, 99, 7)).toMatchObject(prepared)
-    expect(mockToaster.success).toHaveBeenCalledWith(
-      expect.stringContaining('signed and queued'),
-      expect.objectContaining({ persistOnNavigate: true })
-    )
+    expect(mockCrossposter.prepare).not.toHaveBeenCalled()
     const element = openedModal()
     expect(element.type).toBe(PostingFeeModal)
-    element.props.onPaid()
-    expect(mockCrossposter.publishPrepared).toHaveBeenCalledWith(prepared)
+    expect(element.props.crosspostController).toBeDefined()
+
+    await act(async () => {
+      await element.props.crosspostController.prepare()
+    })
+    expect(mockCrossposter.prepare).toHaveBeenCalledWith(99)
+    expect(getPendingCrosspost(global.window.localStorage, 99, 7)).toMatchObject(prepared)
+    expect(element.props.crosspostController.status).toBe('queued')
+
+    await element.props.onPaid()
+    expect(mockCrossposter.publishPrepared).toHaveBeenCalledWith(
+      expect.objectContaining(prepared),
+      { verifyContent: true }
+    )
+    expect(mockCrossposter).not.toHaveBeenCalled()
+  })
+
+  test('onPaid awaits an in-flight crosspostController.prepare() instead of double-signing', async () => {
+    const prepared = {
+      itemId: '99',
+      userId: '7',
+      signedEvent: { id: 'b'.repeat(64) },
+      relays: ['wss://nos.lol'],
+      noteId: 'note1inflight'
+    }
+    let resolvePrepare
+    mockCrossposter.prepare = jest.fn(() => new Promise(resolve => { resolvePrepare = resolve }))
+    mockCrossposter.publishPrepared = jest.fn(async () => true)
+    mockMutate.mockResolvedValue({ data: { upsertDiscussion: payInResponse(17665) } })
+    await submit({
+      item: undefined,
+      values: { title: 'fee-gated post', text: 'body', crosspost: true }
+    })
+
+    const element = openedModal()
+    const preparePromise = element.props.crosspostController.prepare()
+    const paidPromise = element.props.onPaid()
+
+    expect(mockCrossposter).not.toHaveBeenCalled()
+    expect(mockCrossposter.publishPrepared).not.toHaveBeenCalled()
+
+    resolvePrepare(prepared)
+    await preparePromise
+    await paidPromise
+
+    expect(mockCrossposter).not.toHaveBeenCalled()
+    expect(mockCrossposter.publishPrepared).toHaveBeenCalledWith(
+      expect.objectContaining(prepared),
+      { verifyContent: true }
+    )
   })
 
   test('crosspost does not run when nostrEnabled is false in site settings', async () => {

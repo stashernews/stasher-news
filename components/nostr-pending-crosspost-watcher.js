@@ -8,6 +8,7 @@ import { ITEM_FEE_POLL_MS } from '@/fragments/payIn'
 import {
   PENDING_NOSTR_CROSSPOST_EVENT,
   PENDING_NOSTR_CROSSPOST_KEY,
+  getBrowserLocalStorage,
   getPendingCrosspost,
   readPendingCrossposts,
   removePendingCrosspost
@@ -67,7 +68,11 @@ export default function NostrPendingCrosspostWatcher () {
       return
     }
 
-    const storage = window.localStorage
+    const storage = getBrowserLocalStorage()
+    if (!storage) {
+      clearTimer()
+      return
+    }
     const entries = readPendingCrossposts(storage, me.id)
     if (!entries.length) {
       clearTimer()
@@ -134,7 +139,9 @@ export default function NostrPendingCrosspostWatcher () {
 
     const onChange = () => { sweep() }
     const onStorage = (e) => {
-      if (e.storageArea && e.storageArea !== window.localStorage) return
+      const localStorage = getBrowserLocalStorage()
+      if (!localStorage) return
+      if (e.storageArea && e.storageArea !== localStorage) return
       if (e.key && e.key !== PENDING_NOSTR_CROSSPOST_KEY) return
       sweep()
     }

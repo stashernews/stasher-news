@@ -8,6 +8,7 @@ import {
   Nip46Client,
   NIP46_SESSION_KEY,
   publishEventToRelays,
+  clearNip46Session,
   saveNip46Session,
   loadNip46Session
 } from '@/lib/nostrConnect'
@@ -142,11 +143,36 @@ describe('NIP-46 sessionStorage helpers', () => {
     expect(loadNip46Session('d'.repeat(64))).toBeNull()
     expect(store.has(NIP46_SESSION_KEY)).toBe(false)
   })
+
+  it('no-ops safely when window.sessionStorage getter throws', () => {
+    const win = {}
+    Object.defineProperty(win, 'sessionStorage', {
+      configurable: true,
+      get: () => { throw new Error('SecurityError') }
+    })
+    global.window = win
+    const session = {
+      clientSecretKeyHex: bytesToHex(generateSecretKey()),
+      remoteSignerPubkey: 'b'.repeat(64),
+      userPubkey: 'c'.repeat(64),
+      relays: ['wss://relay.nsec.app'],
+      cipher: 'nip44'
+    }
+
+    expect(() => saveNip46Session(session)).not.toThrow()
+    expect(loadNip46Session('c'.repeat(64))).toBeNull()
+    expect(() => clearNip46Session()).not.toThrow()
+  })
 })
 
 describe('publishEventToRelays', () => {
   beforeEach(() => {
+    jest.useFakeTimers()
     mockPublishImpl = () => [Promise.resolve()]
+  })
+
+  afterEach(() => {
+    jest.useRealTimers()
   })
 
   it('resolves as soon as minSuccesses relays accept without waiting for hanging relays', async () => {
@@ -156,15 +182,19 @@ describe('publishEventToRelays', () => {
       return [Promise.resolve()]
     }
 
-    const start = Date.now()
-    const result = await publishEventToRelays(
+    let settled = false
+    const promise = publishEventToRelays(
       { id: '1' },
       ['wss://fast1.example.com', 'wss://fast2.example.com', 'wss://hang.example.com'],
       { timeoutMs: 2000, graceAfterFirstMs: 500, minSuccesses: 2 }
-    )
-    const elapsed = Date.now() - start
+    ).then(res => {
+      settled = true
+      return res
+    })
 
-    expect(elapsed).toBeLessThan(300)
+    await jest.advanceTimersByTimeAsync(0)
+    expect(settled).toBe(true)
+    const result = await promise
     expect(result.successfulRelays.sort()).toEqual(['wss://fast1.example.com', 'wss://fast2.example.com'])
     expect(result.failedRelays.map(f => f.relay)).toEqual(['wss://hang.example.com'])
   })
@@ -176,15 +206,21 @@ describe('publishEventToRelays', () => {
       return [never]
     }
 
-    const start = Date.now()
-    const result = await publishEventToRelays(
+    let settled = false
+    const promise = publishEventToRelays(
       { id: '2' },
       ['wss://fast.example.com', 'wss://slow.example.com'],
       { timeoutMs: 2000, graceAfterFirstMs: 60, minSuccesses: 2 }
-    )
-    const elapsed = Date.now() - start
+    ).then(res => {
+      settled = true
+      return res
+    })
 
-    expect(elapsed).toBeLessThan(500)
+    await jest.advanceTimersByTimeAsync(59)
+    expect(settled).toBe(false)
+    await jest.advanceTimersByTimeAsync(1)
+    expect(settled).toBe(true)
+    const result = await promise
     expect(result.successfulRelays).toEqual(['wss://fast.example.com'])
     expect(result.failedRelays.map(f => f.relay)).toEqual(['wss://slow.example.com'])
   })
@@ -197,15 +233,21 @@ describe('publishEventToRelays', () => {
       return [new Promise(resolve => setTimeout(resolve, 20))]
     }
 
-    const start = Date.now()
-    const result = await publishEventToRelays(
+    let settled = false
+    const promise = publishEventToRelays(
       { id: '3' },
       ['wss://fail.example.com', 'wss://ok.example.com'],
       { timeoutMs: 2000, graceAfterFirstMs: 1500, minSuccesses: 2 }
-    )
-    const elapsed = Date.now() - start
+    ).then(res => {
+      settled = true
+      return res
+    })
 
-    expect(elapsed).toBeLessThan(400)
+    await jest.advanceTimersByTimeAsync(19)
+    expect(settled).toBe(false)
+    await jest.advanceTimersByTimeAsync(1)
+    expect(settled).toBe(true)
+    const result = await promise
     expect(result.successfulRelays).toEqual(['wss://ok.example.com'])
     expect(result.failedRelays.map(f => f.relay)).toEqual(['wss://fail.example.com'])
   })

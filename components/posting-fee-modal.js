@@ -66,6 +66,22 @@ function CrosspostStatusBox ({ controller }) {
   )
 }
 
+function PaidCrosspostNotice ({ controller }) {
+  const [, setTick] = useState(0)
+
+  useEffect(() => {
+    if (!controller) return undefined
+    return controller.subscribe(() => setTick(t => t + 1))
+  }, [controller])
+
+  if (controller?.status !== 'error') return null
+  return (
+    <p className='text-warning mt-2 mb-0'>
+      <small>Nostr cross-post was skipped — you can cross-post from the post menu.</small>
+    </p>
+  )
+}
+
 export default function PostingFeeModal ({ moneroUri, itemId, crosspostController, onPaid, onClose }) {
   const { me } = useMe()
   const animate = useAnimation()
@@ -119,11 +135,7 @@ export default function PostingFeeModal ({ moneroUri, itemId, crosspostControlle
             final confirmation takes about {REQUIRED_CONFIRMATIONS} blocks
           </small>
         </p>
-        {crosspostController?.status === 'error' && (
-          <p className='text-warning mt-2 mb-0'>
-            <small>Nostr cross-post was skipped — you can cross-post from the post menu.</small>
-          </p>
-        )}
+        <PaidCrosspostNotice controller={crosspostController} />
       </div>
     )
   }

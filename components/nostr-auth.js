@@ -148,6 +148,7 @@ export function NostrAuth ({ text, callbackUrl, multiAuth, signin, onSignedEvent
     if (!result.ok) {
       throw new Error('Nostr authentication failed')
     }
+    if (!mountedRef.current) return
     window.location.assign(result.url ?? callbackUrl ?? '/')
   }, [onSignedEvent, callbackUrl, multiAuth])
 
@@ -165,11 +166,13 @@ export function NostrAuth ({ text, callbackUrl, multiAuth, signin, onSignedEvent
   const completeWithNip46Client = useCallback(async (client) => {
     setStatus({ msg: 'Requesting approval to sign in', error: false, loading: true })
     const { data, error } = await createAuth()
+    if (!mountedRef.current) return
     if (error) throw error
     const k1 = data?.createAuth?.k1
     if (!k1) throw new Error('Error generating challenge')
 
     const signedEvent = await client.signEvent(buildAuthEvent(k1))
+    if (!mountedRef.current) return
     const session = client.toSession(signedEvent.pubkey)
 
     setStatus({ msg: onSignedEvent ? 'Linking Nostr key' : 'Signing in', error: false, loading: true })
@@ -262,11 +265,13 @@ export function NostrAuth ({ text, callbackUrl, multiAuth, signin, onSignedEvent
 
     try {
       const { data, error } = await createAuth()
+      if (!mountedRef.current) return
       if (error) throw error
       const k1 = data?.createAuth?.k1
       if (!k1) throw new Error('Error generating challenge')
 
       const signedEvent = await window.nostr.signEvent(buildAuthEvent(k1))
+      if (!mountedRef.current) return
       setStatus({ msg: onSignedEvent ? 'Linking Nostr key' : 'Signing in', error: false, loading: true })
       await finishWithSignedEvent(signedEvent)
     } catch (e) {
@@ -287,6 +292,7 @@ export function NostrAuth ({ text, callbackUrl, multiAuth, signin, onSignedEvent
     try {
       setSuggestionWithTimer('Having trouble? Make sure you used a fresh token or valid NIP-05 address')
       client = await connectBunker(nip46token, { onAuthUrl: challengeResolver })
+      if (!mountedRef.current) return
       clearSuggestionTimer()
       await completeWithNip46Client(client)
     } catch (e) {
